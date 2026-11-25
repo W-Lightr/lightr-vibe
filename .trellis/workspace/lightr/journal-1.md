@@ -214,3 +214,27 @@
 ### Status
 
 [OK] **Completed**
+
+## Session 10: 内置 Lightr Agent（goose ACP）
+<!-- trellis-session: v=2 fp=8b6e3f2e5d034715 -->
+
+**Date**: 2026-11-23
+**Task**: 内置 goose ACP 引擎（Lightr Agent）
+**Branch**: `main`
+
+### Summary
+
+新增 `AgentType::LightrAgent`（wire `lightr_agent`）与 `LaunchKind::Bundled`，把 goose 官方 lean ACP 二进制 `goose-acp` v1.60.2 作为随安装包分发的内置引擎：构建期 `ensure-goose-acp.mjs` 按 sha256 拉取，Tauri `externalBin` 打进主程序同目录，运行时四段解析（env/同级/resource/debug）。隔离 `GOOSE_PATH_ROOT` 到应用命名空间，按 provider 注入专属变量（anthropic → ANTHROPIC_API_KEY/HOST，实机验证通用 `GOOSE_PROVIDER__*` 不被识别）；新增专属设置卡与 `lightr_agent_*` 命令。品牌化：蓝底白色 L 图标、system prompt 覆盖（不提 goose/供应商）、`AgentInfo.name` 对内置引擎覆写为 Lightr Agent。短技能目录 `~/.lightr-vibe/lightr-vibe/skills` 在启动时同步到 `<root>/config/skills`。默认引擎：新装内置，老用户保持 open_code。cargo test 166 passed，pnpm build 通过，nsis 安装包 12.18 MiB 且包含 goose-acp.exe；真实网关冒烟返回 PONG 且身份为 Lightr Agent。
+
+已知问题：goose-acp 的 MCP 客户端先发 `server/discover`（2026-07-28 协议），实测 config.yaml extensions 与 ACP mcpServers 均未加载成功；`lightr-ask-mcp` 可能同样不兼容，提问卡/子代理委派待专项验证。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `1a78eb0` | feat(engine): 内置 Lightr Agent（goose ACP） |
+| `2348254` | chore(task): archive 11-23-builtin-goose-acp |
+
+### Status
+
+[OK] **Completed（MCP 握手待专项修复；GUI/provider 手工冒烟待执行）**
