@@ -18,6 +18,9 @@ dist-ssr
 # 调试符号（sidecar 构建产物）
 *.pdb
 
+# 内置 Agent 二进制（构建期由 scripts/ensure-goose-acp.mjs 拉取，不入库）
+src-tauri/binaries/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

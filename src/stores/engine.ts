@@ -12,6 +12,15 @@ import { engineService } from '../services/engineService'
 /** 静态兜底列表：Tauri 缺席 / 拉取失败且无缓存时使用（照 codeg 静态回退）。 */
 const FALLBACK_AGENTS: AcpAgentInfo[] = [
   {
+    agentType: 'lightr_agent',
+    name: 'Lightr Agent',
+    description: '内置编码 Agent，无需安装',
+    enabled: true,
+    sortOrder: -1,
+    available: true,
+    installedVersion: null,
+  },
+  {
     agentType: 'open_code',
     name: 'OpenCode',
     description: '支持 ACP（Agent Client Protocol）的开源编码 Agent',

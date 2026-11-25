@@ -15,6 +15,15 @@ import { isTauri } from '../utils/isTauri'
 function mockList(): AcpAgentInfo[] {
   return [
     {
+      agentType: 'lightr_agent',
+      name: 'Lightr Agent',
+      description: '内置编码 Agent，无需安装',
+      enabled: true,
+      sortOrder: -1,
+      available: true,
+      installedVersion: '1.60.2 (mock)',
+    },
+    {
       agentType: 'open_code',
       name: 'OpenCode',
       description: '支持 ACP（Agent Client Protocol）的开源编码 Agent',
@@ -44,8 +53,8 @@ function mockList(): AcpAgentInfo[] {
   ]
 }
 
-/** mock 默认引擎内存态（刷新页面重置） */
-let mockDefaultEngineId: EngineWire = DEFAULT_ENGINE_WIRE
+/** mock 默认引擎内存态（刷新页面重置）；新装默认内置引擎（D2） */
+let mockDefaultEngineId: EngineWire = 'lightr_agent'
 
 export const engineService = {
   /** 列出所有内置引擎（含可用性） */

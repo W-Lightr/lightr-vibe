@@ -328,6 +328,9 @@ fn command_from_spawn_spec(
             "acp:-32603 未安装 {} 的适配器命令，请运行 `npm i -g {}`（需要 Node.js）",
             display_name, hint
         )),
+        engine::SpawnSpec::MissingBundled { detail } => {
+            Err(format!("acp:-32603 {} 不可用：{}", display_name, detail))
+        }
     }
 }
 
@@ -335,23 +338,29 @@ fn command_from_spawn_spec(
 /// 严格按 `AcpAgentMeta` 取参：bin 候选 / subcommand / env 清洗列表均来自声明，
 /// 协议路由代码不引用引擎名（AC8）。
 ///
-/// 分发形态经 `SpawnSpec` 收敛为通用三态（不出现引擎名）：
+/// 分发形态经 `SpawnSpec` 收敛为通用四态（不出现引擎名）：
 /// - Exe(path)：直接 spawn 真身；subcommand 非空时追加（opencode `acp`；适配器为空）。
 /// - CmdFallback：`cmd /C <bare_bin> [subcommand]` 末选（.cmd 无法 CreateProcess）。
 /// - NotInstalled：适配器未安装 → 返回 Err（含 `npm i -g <package>` 指引），**不 spawn**。
+/// - MissingBundled：随包二进制缺失 → 返回 Err（含修复指引），**不 spawn**。
 ///
 /// env_strip 剔除父进程可能继承的 server 凭据（如 opencode 的
 /// `OPENCODE_SERVER_USERNAME/PASSWORD`）：泄漏给子进程会让 Zen 免费通道上游鉴权失败
 /// （`-32603 ... Invalid credential`）。剔除后回到干净态，与 codeg 独立启动等价。
-fn build_acp_command(meta: &AcpAgentMeta) -> Result<Command, String> {
+fn build_acp_command(app: &AppHandle, meta: &AcpAgentMeta) -> Result<Command, String> {
+    let bundle_dir = app.path().resource_dir().ok();
     let mut cmd = command_from_spawn_spec(
-        engine::resolve_spawn(meta),
+        engine::resolve_spawn(meta, bundle_dir.as_deref()),
         meta.name,
         engine::bare_bin_name(meta),
         meta.launch.acp_subcommand,
     )?;
     for var in meta.launch.env_strip {
         cmd.env_remove(var);
+    }
+    // 内置引擎专属环境（目录隔离 + provider）；其他引擎 env_profile=None 完全不变。
+    if meta.launch.env_profile == engine::EngineEnvProfile::LightrAgent {
+        crate::lightr_agent::apply_env(&mut cmd)?;
     }
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -1463,10 +1472,21 @@ pub struct PromptResult {
     pub usage: Value,
 }
 
-fn agent_info_from(v: &Value) -> Option<AgentInfo> {
+/// 内置引擎对客户端统一使用注册表显示名（避免把底层 vendor 名，如 `goose`，透出到 UI）。
+fn engine_display_override(engine: AgentType) -> Option<&'static str> {
+    let meta = engine::get_agent_meta(engine);
+    match meta.launch.kind {
+        engine::LaunchKind::Bundled { .. } => Some(meta.name),
+        _ => None,
+    }
+}
+
+fn agent_info_from(v: &Value, name_override: Option<&str>) -> Option<AgentInfo> {
+    let name = v.get("name")?.as_str()?.to_string();
+    let version = v.get("version")?.as_str()?.to_string();
     Some(AgentInfo {
-        name: v.get("name")?.as_str()?.to_string(),
-        version: v.get("version")?.as_str()?.to_string(),
+        name: name_override.map(str::to_string).unwrap_or(name),
+        version,
     })
 }
 
@@ -1957,14 +1977,14 @@ fn connect_inner(
         return Ok(StartResult {
             status: "ready".into(),
             protocol_version: conn.protocol().as_u64(),
-            agent_info: agent_info_from(&info),
+            agent_info: agent_info_from(&info, engine_display_override(engine)),
         });
     }
 
     ensure_idle_sweep(&app);
 
     let meta = engine::get_agent_meta(engine);
-    let mut cmd = build_acp_command(&meta)?;
+    let mut cmd = build_acp_command(&app, &meta)?;
     // ACP 自身 cwd 与会话 cwd 无关（session/new 传 cwd），无需 --cwd
 
     let mut child = cmd
@@ -2034,7 +2054,7 @@ fn connect_inner(
     Ok(StartResult {
         status: "ready".into(),
         protocol_version: protocol.as_u64(),
-        agent_info: agent_info_from(&info),
+        agent_info: agent_info_from(&info, engine_display_override(engine)),
     })
 }
 
@@ -2317,7 +2337,7 @@ impl Drop for ProbeChild {
 
 /// 探针主体（阻塞，必须在 spawn_blocking 内跑）：
 /// resolve_spawn → initialize → session/new → 取 configOptions → 清理子进程。
-fn probe_options_inner(cwd: Option<String>, engine: AgentType) -> Result<ProbeResult, String> {
+fn probe_options_inner(app: &AppHandle, cwd: Option<String>, engine: AgentType) -> Result<ProbeResult, String> {
     // cwd 必须为存在的绝对路径（协议 §9），否则 session/new 回 -32602
     let work_dir: PathBuf = match cwd {
         Some(dir) if !dir.trim().is_empty() => PathBuf::from(dir),
@@ -2327,7 +2347,7 @@ fn probe_options_inner(cwd: Option<String>, engine: AgentType) -> Result<ProbeRe
     let cwd_str = work_dir.to_string_lossy().into_owned();
 
     let meta = engine::get_agent_meta(engine);
-    let mut cmd = build_acp_command(&meta)?;
+    let mut cmd = build_acp_command(app, &meta)?;
 
     let mut child = cmd
         .spawn()
@@ -2872,7 +2892,7 @@ pub fn acp_status(conn_id: String) -> StatusResult {
             conn_id,
             status: "ready".into(),
             reason: None,
-            agent_info: agent_info_from(&info),
+            agent_info: agent_info_from(&info, engine_display_override(conn.engine)),
         };
     }
     let reason = conns()
@@ -2894,6 +2914,7 @@ pub fn acp_status(conn_id: String) -> StatusResult {
 /// cwd 缺省用临时目录（协议要求存在的绝对 cwd）。
 #[tauri::command]
 pub async fn acp_probe_options(
+    app: AppHandle,
     cwd: Option<String>,
     engine_id: Option<String>,
 ) -> Result<ProbeResult, String> {
@@ -2902,7 +2923,7 @@ pub async fn acp_probe_options(
             .ok_or_else(|| format!("acp:-32602 未知引擎: {}", id))?,
         None => AgentType::OpenCode,
     };
-    tauri::async_runtime::spawn_blocking(move || probe_options_inner(cwd, engine))
+    tauri::async_runtime::spawn_blocking(move || probe_options_inner(&app, cwd, engine))
         .await
         .map_err(|e| format!("acp 任务执行失败: {}", e))?
 }

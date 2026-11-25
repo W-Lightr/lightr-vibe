@@ -72,7 +72,11 @@ export const useAgentStore = defineStore('agent', () => {
   const prechecks = computed<PrecheckItem[]>(() => {
     const d = detectResult.value
     if (!d) return []
-    return [
+    // 内置 Lightr Agent 用专属设置卡，不用通用配置文件编辑器：
+    // 「配置文件」一行改为描述该事实，避免误报失败；
+    // 「Platform」行会暴露内部 goose-acp.exe 路径，对内置引擎不展示。
+    const isLightrAgent = activeEngineId.value === 'lightr_agent'
+    const rows: PrecheckItem[] = [
       {
         id: 'version',
         label: '版本状态',
@@ -88,8 +92,12 @@ export const useAgentStore = defineStore('agent', () => {
       {
         id: 'config',
         label: '配置文件',
-        status: d.configExists ? 'pass' : 'fail',
-        detail: d.configExists ? d.configPath : `${d.configPath || '该引擎无独立配置文件'}（不存在）`,
+        status: isLightrAgent ? (d.installed ? 'pass' : 'fail') : d.configExists ? 'pass' : 'fail',
+        detail: isLightrAgent
+          ? '由「Lightr Agent」设置卡管理（provider / 模型 / API Key）'
+          : d.configExists
+            ? d.configPath
+            : `${d.configPath || '该引擎无独立配置文件'}（不存在）`,
       },
       {
         id: 'acp',
@@ -98,6 +106,7 @@ export const useAgentStore = defineStore('agent', () => {
         detail: d.acpOk ? 'ACP 能力探测通过（仅探测，未启动服务）' : 'ACP 能力探测失败',
       },
     ]
+    return isLightrAgent ? rows.filter((row) => row.id !== 'platform') : rows
   })
 
   /**

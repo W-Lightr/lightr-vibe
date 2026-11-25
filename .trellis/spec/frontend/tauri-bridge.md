@@ -1785,3 +1785,101 @@ shouldQueueDirectSend(fromFlush, queueLength) // fromFlush → false；否则 qu
 `commitEdit` **先**把 `editing = false` 置位再 `emit`：Enter 提交后 textarea 卸载
 触发 blur，若状态还开着会二次 emit；取消按钮的 click 也会先被 blur 提交掉。
 `@mousedown.prevent` 只用于「保存 / 取消」两个按钮（click 仍要触发）。
+
+## 内置引擎 Lightr Agent（task 11-23-builtin-goose-acp）
+
+内置引擎 = 上游 goose 的 lean ACP 二进制 `goose-acp`（固定 v1.60.2，随安装包分发）。
+对外展示名 **Lightr Agent**，wire 名 **`lightr_agent`**（落盘不可变）。
+
+### LaunchKind::Bundled（第四种分发形态）
+
+```rust
+LaunchKind::Bundled { bin_name: &'static str }  // 当前仅 goose-acp
+```
+
+- **不走 PATH、不走 npm、不下载**。`resolve_bundled()` 的解析顺序：
+  1. 环境变量 `LIGHTR_GOOSE_ACP`（开发/排障覆盖）
+  2. `current_exe()` 同级（安装包：Tauri 把 `externalBin` 放在主程序同目录）
+  3. Tauri `resource_dir()`
+  4. `#[cfg(debug_assertions)]` `CARGO_MANIFEST_DIR/binaries/goose-acp-<triple>[.exe]`
+  5. 全未命中 → `SpawnSpec::MissingBundled { detail }`（spawn 前返回清晰 Err）
+- `acp.rs` 的 `build_acp_command(app, meta)` 把 `resource_dir` 传给解析器；
+  **协议层不得出现引擎名字符串分支**，只读 `LaunchSpec` 数据。
+- `agent_detect` / `acp_list_agents` 都接收 `AppHandle`，用同一解析判定
+  `available` / `installed`；缺失时 detail 提示重新安装。
+
+### 打包链（externalBin）
+
+- 构建期 `scripts/ensure-goose-acp.mjs` 下载固定版本、校验 sha256、解包到
+  `src-tauri/binaries/goose-acp-<triple>[.exe]`（幂等，`.sha256` 标记跳过）。
+- `tauri.conf.json`：`bundle.externalBin = ["binaries/goose-acp"]`。
+- `prepare-tauri-build.mjs` 在 `pnpm build` 前调用 ensure；
+  `tauri-dev.bat` 在 `tauri dev` 前调用 ensure。
+- `src-tauri/binaries/` **不入库**（`.gitignore`）。
+- 关键事实：Tauri 会把同一 package 的其它 `[[bin]]`（`lightr-ask-mcp`）和
+  `externalBin` 都放到主程序同目录；`goose-acp` 是预编译产物，只能走
+  `externalBin`，不能作为本 crate 的 `[[bin]]`。
+
+### EngineEnvProfile（只影响内置引擎）
+
+```rust
+EngineEnvProfile::None | LightrAgent
+```
+
+`acp.rs::build_acp_command` 在 `env_strip` 之后按 profile 调用
+`lightr_agent::apply_env(&mut cmd)`；其他引擎完全不经过该分支（零回归）。
+
+注入变量（`lightr_agent.rs`）：
+
+| 变量 | 值 |
+|---|---|
+| `GOOSE_PATH_ROOT` | `~/.lightr-vibe/lightr-vibe/engines/lightr`（绝对路径，启动前建目录） |
+| `CONTEXT_FILE_NAMES` | `[".lightvibe/RULES.md","AGENTS.md"]`（JSON 数组字符串） |
+| `GOOSE_DISABLE_KEYRING` | `1`（key 由设置卡管理，避免钥匙串弹窗/双源） |
+| `GOOSE_PROVIDER` / `GOOSE_MODEL` | 非空才设 |
+| `GOOSE_PROVIDER__API_KEY` / `GOOSE_PROVIDER__HOST` | 非空才设（通用，前向兼容） |
+| provider 专属 | anthropic → `ANTHROPIC_API_KEY` / `ANTHROPIC_HOST`；openai → `OPENAI_API_KEY` / `OPENAI_HOST`；google → `GOOGLE_API_KEY` / `GOOGLE_HOST`；openrouter → `OPENROUTER_API_KEY` / `OPENROUTER_HOST`；ollama → `OLLAMA_HOST` |
+
+> **Warning**: goose 各 provider 只读自己的变量名（实机：`anthropic` 读
+> `ANTHROPIC_API_KEY`，不认 `GOOSE_PROVIDER__API_KEY`）。设置卡保存 provider 后，
+> `apply_env` 必须按上表注入专属变量，只写通用变量会得到
+> `Configuration value not found: ANTHROPIC_API_KEY`。
+
+### 身份品牌化（system prompt）
+
+goose 的自我认知来自内置 `system.md`；ACP `session/new` 不接收客户端 systemPrompt。
+可用的官方覆盖点是用户模板：`<GOOSE_PATH_ROOT>/config/prompts/system.md`。
+
+- 模板资源：`src-tauri/assets/lightr-system.md`（只改身份行，保留 jinja 占位符）。
+- `lightr_agent::ensure_branded_prompts(root)` 在缺失时写入；已存在则不动，
+  以免覆盖用户自定义；写入失败只告警，不阻断启动。
+- 模板还要求模型始终自称 Lightr Agent，不提运行时/模型供应商。
+- `acp.rs::engine_display_override` 对 `LaunchKind::Bundled` 把
+  `AgentInfo.name` 覆写为注册表显示名（否则 UI 健康芯片会显示 `goose`）。
+- 升级 goose 版本时必须同步该模板，否则会丢掉新版提示段。
+
+### 技能目录短路径
+
+goose 只扫描 `<GOOSE_PATH_ROOT>/config/skills` 等固定根。设置页展示的短目录
+`~/.lightr-vibe/lightr-vibe/skills` 由 `apply_env` 在启动前
+**覆盖复制**到 `<root>/config/skills`（`sync_skills`，递归、不删目标多余文件）。
+命令 `lightr_agent_skills_dir` 返回并创建该短目录；前端用 `fsService.openFolder` 打开。
+技能格式 `<name>/SKILL.md`；新建/重连会话后生效。
+`~/.claude/skills` 与项目 `.agents/skills` 仍被 goose 直接读取。
+
+### 设置卡与命令
+
+- 存储：`~/.lightr-vibe/lightr-vibe/lightr-agent.json`
+  `{ provider, model, apiKey, baseUrl }`（camelCase，原子写，损坏回退空值）。
+- 命令：`lightr_agent_settings_get` / `lightr_agent_settings_set`（注册在 `lib.rs`）。
+- 前端唯一入口 `services/lightrAgentService.ts`（Tauri/mock 双通道）；
+  详情组件 `LightrAgentDetail.vue`，由 `AgentManageView` 按 wire 分流。
+- `config_path = None`：该引擎不参与通用配置文件读写；
+  `stores/agent.ts` 的「配置文件」预检行对 `lightr_agent` 改为说明由设置卡管理。
+
+### 默认引擎迁移（D2）
+
+`default_engine_wire()`：显式 `defaultEngineId` → 原样；
+否则有既有应用数据（`projects.json` / `sessions-index.json` / `tasks.json` /
+`settings.json` / `agent-env.json` 任一）→ `open_code`；否则 → `lightr_agent`。
+不写回、不迁移数据，纯函数 `default_engine_for()` 可单测。

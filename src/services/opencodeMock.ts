@@ -58,8 +58,21 @@ export const MOCK_CONFIG_TEXT = `{
 /** 浏览器 dev 下应显示「未安装」的引擎：其 ACP 适配器需用户自己 npm i -g */
 const MOCK_NOT_INSTALLED = new Set(['claude_code', 'codex'])
 
-/** mock 检测：opencode 恒通过；claude/codex 复现「外部适配器未安装」语义 */
+/** mock 检测：opencode 恒通过；claude/codex 复现「外部适配器未安装」语义；
+ *  lightr_agent 是随包内置，恒可用（无独立配置文件，由专属设置卡管理）。 */
 export function mockDetect(engineId?: string): DetectResult {
+  if (engineId === 'lightr_agent') {
+    return {
+      installed: true,
+      version: '1.60.2',
+      binPath: '<bundle>/lightr-agent (mock)',
+      platform: 'win32 / x86_64 (mock)',
+      acpOk: true,
+      configPath: '',
+      configExists: false,
+      detail: null,
+    }
+  }
   if (engineId && MOCK_NOT_INSTALLED.has(engineId)) {
     return {
       installed: false,

@@ -1,11 +1,13 @@
 // 引擎静态元数据注册表（照 codeg `acp/registry.rs` 裁剪）。
 // 新增引擎 = 加一个 `AgentType` 变体 + 一条 `get_agent_meta` match 臂；所有
 // spawn/检测/配置路径/context-window 规则都从 `AcpAgentMeta` 数据取出，避免代码分支膨胀。
-// 现有 opencode / claude_code / codex 三条（后两者为 ExternalAdapter 分发形态）。
+// 现有 opencode / claude_code / codex / lightr_agent 四条；
+// 后两者分别为 ExternalAdapter（用户自装适配器）与 Bundled（随包 goose-acp）。
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use tauri::Manager;
 
 use crate::agent_type::{AgentType, BUILTIN_AGENT_TYPES};
 
@@ -14,8 +16,17 @@ use crate::agent_type::{AgentType, BUILTIN_AGENT_TYPES};
 pub enum ContextWindowSource {
     /// opencode：用户配置（config.json/opencode.json/opencode.jsonc）→ models.dev 缓存目录
     OpenCodeConfigAndCatalog,
-    /// 无已知来源：返回 None（前端保持既有分母，不臆造）。claude/codex 当前使用。
+    /// 无已知来源：返回 None（前端保持既有分母，不臆造）。claude/codex/lightr 当前使用。
     None,
+}
+
+/// 引擎专属的启动期环境变量注入策略（只有内置 Agent 需要，其他引擎完全不动环境）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EngineEnvProfile {
+    /// 不注入任何额外变量（既有三引擎语义，行为不变）。
+    None,
+    /// 内置 Lightr Agent：注入 `GOOSE_*` 目录隔离 + provider 凭据（见 lightr_agent.rs）。
+    LightrAgent,
 }
 
 /// 一个引擎的静态 launch 元数据。
@@ -28,10 +39,13 @@ pub struct AcpAgentMeta {
     /// 显示名（UI 文案）
     pub name: &'static str,
     pub description: &'static str,
+    /// UI 排序权重（小的在前；前端按 sortOrder + name 排序）。既有引擎恒 0，
+    /// 内置 Lightr Agent 用 -1 置顶。
+    pub sort_order: i32,
     pub launch: LaunchSpec,
 }
 
-/// 引擎的分发形态（照 codeg AgentDistribution 裁剪，仅保留 launch 必需两态）。
+/// 引擎的分发形态（照 codeg AgentDistribution 裁剪，保留三种 launch 必需形态）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LaunchKind {
     /// 直接启动 PATH 上的可执行/子命令（opencode：`opencode acp`）。
@@ -40,6 +54,9 @@ pub enum LaunchKind {
     /// 外部适配器命令（用户自装）：命令真身在 PATH 或 npm 全局 bin。
     /// spawn 时：PATH 命令 → npm 全局 bin 命令；全未命中 → 报「未安装适配器」。
     ExternalAdapter,
+    /// 随应用分发的内置二进制（如 `goose-acp`）：按 bundle/exe 同级目录解析，
+    /// 不走 PATH 扫描，也不下载。`bin_name` 为打包后的文件名（不含 `.exe`）。
+    Bundled { bin_name: &'static str },
 }
 
 /// 引擎专属的启动/检测/配置声明式规则。
@@ -66,6 +83,8 @@ pub struct LaunchSpec {
     /// **仅用于错误提示里的安装命令指引**（`npm i -g <package>`），不触发任何下载。
     /// DirectCommand 时为 None。
     pub install_hint: Option<&'static str>,
+    /// 启动期环境变量注入策略（`None` = 完全不改环境；内置引擎走 LightrAgent）。
+    pub env_profile: EngineEnvProfile,
 }
 
 /// opencode 声明（承载 acp.rs:133-206、agent.rs:76/103/193/201、acp.rs:943-1079 的常量）。
@@ -73,6 +92,7 @@ const OPENCODE_META: AcpAgentMeta = AcpAgentMeta {
     agent_type: AgentType::OpenCode,
     name: "OpenCode",
     description: "支持 ACP（Agent Client Protocol）的开源编码 Agent",
+    sort_order: 0,
     launch: LaunchSpec {
         // Windows 需覆盖 version-fox 的 .cmd/.bat shim；类 Unix 只有裸名
         bin_candidates: if cfg!(windows) {
@@ -90,6 +110,7 @@ const OPENCODE_META: AcpAgentMeta = AcpAgentMeta {
         context_window: ContextWindowSource::OpenCodeConfigAndCatalog,
         kind: LaunchKind::DirectCommand,
         install_hint: None,
+        env_profile: EngineEnvProfile::None,
     },
 };
 
@@ -101,6 +122,7 @@ const CLAUDE_CODE_META: AcpAgentMeta = AcpAgentMeta {
     agent_type: AgentType::ClaudeCode,
     name: "Claude Code",
     description: "Anthropic Claude 的 ACP 适配器（用户自装 claude-agent-acp）",
+    sort_order: 0,
     launch: LaunchSpec {
         // npm 全局装的适配器命令在 Windows 上是 .cmd/.ps1 shim（无裸名/无 .exe）
         bin_candidates: if cfg!(windows) {
@@ -121,6 +143,7 @@ const CLAUDE_CODE_META: AcpAgentMeta = AcpAgentMeta {
         context_window: ContextWindowSource::None,
         kind: LaunchKind::ExternalAdapter,
         install_hint: Some("@agentclientprotocol/claude-agent-acp"),
+        env_profile: EngineEnvProfile::None,
     },
 };
 
@@ -130,6 +153,7 @@ const CODEX_META: AcpAgentMeta = AcpAgentMeta {
     agent_type: AgentType::Codex,
     name: "Codex CLI",
     description: "OpenAI Codex 的 ACP 适配器（用户自装 codex-acp）",
+    sort_order: 0,
     launch: LaunchSpec {
         bin_candidates: if cfg!(windows) {
             &[
@@ -149,6 +173,36 @@ const CODEX_META: AcpAgentMeta = AcpAgentMeta {
         context_window: ContextWindowSource::None,
         kind: LaunchKind::ExternalAdapter,
         install_hint: Some("@agentclientprotocol/codex-acp"),
+        env_profile: EngineEnvProfile::None,
+    },
+};
+
+/// 内置 Lightr Agent：随安装包分发的 goose-acp（LaunchKind::Bundled）。
+/// 不走 PATH / npm，不下载；由 `resolve_bundled` 在 bundle 目录或可执行文件同级解析。
+/// 用户目录与 provider 由 `lightr_agent.rs` 通过环境变量注入（env_profile）。
+const LIGHTR_AGENT_META: AcpAgentMeta = AcpAgentMeta {
+    agent_type: AgentType::LightrAgent,
+    name: "Lightr Agent",
+    description: "内置编码 Agent，无需安装",
+    sort_order: -1, // UI 列表置顶
+    launch: LaunchSpec {
+        // Bundled 不使用 PATH 扫描；保留裸名供 `bare_bin_name` / 诊断文案复用
+        bin_candidates: if cfg!(windows) {
+            &["goose-acp.exe", "goose-acp"]
+        } else {
+            &["goose-acp"]
+        },
+        acp_subcommand: "",
+        env_strip: &[],
+        detect_args: &["--version"],
+        acp_probe_args: &["--version"],
+        config_path: None, // 专属设置卡（lightr-agent.json），不用通用配置编辑器
+        context_window: ContextWindowSource::None,
+        kind: LaunchKind::Bundled {
+            bin_name: "goose-acp",
+        },
+        install_hint: None,
+        env_profile: EngineEnvProfile::LightrAgent,
     },
 };
 
@@ -158,6 +212,7 @@ pub fn get_agent_meta(agent_type: AgentType) -> AcpAgentMeta {
         AgentType::OpenCode => OPENCODE_META,
         AgentType::ClaudeCode => CLAUDE_CODE_META,
         AgentType::Codex => CODEX_META,
+        AgentType::LightrAgent => LIGHTR_AGENT_META,
     }
 }
 
@@ -181,18 +236,19 @@ pub struct AcpAgentInfo {
 /// 列出所有内置引擎；available/installed_version 由实机检测填充。
 /// `available` 与 `agent_detect` 口径一致（PATH **或** npm 全局 bin 可解析，D5）：
 /// 仅装在 npm 全局 bin 的外部适配器（claude/codex）不会在新建弹窗里被误标「未安装」。
-pub fn list_agents() -> Vec<AcpAgentInfo> {
+/// `bundle_dir` 仅 Bundled 引擎使用（Tauri resource dir）；其他引擎忽略。
+pub fn list_agents(bundle_dir: Option<&Path>) -> Vec<AcpAgentInfo> {
     BUILTIN_AGENT_TYPES
         .iter()
         .map(|&agent_type| {
             let meta = get_agent_meta(agent_type);
-            let available = resolve_bin_for_detect(&meta).is_some();
+            let available = resolve_bin_for_detect(&meta, bundle_dir).is_some();
             AcpAgentInfo {
                 agent_type,
                 name: meta.name.to_string(),
                 description: meta.description.to_string(),
                 enabled: true,
-                sort_order: 0,
+                sort_order: meta.sort_order,
                 available,
                 installed_version: None,
             }
@@ -286,6 +342,8 @@ pub enum SpawnSpec {
     CmdFallback,
     /// ExternalAdapter 全未命中：适配器未安装，携带安装指引，spawn 时报错（不 spawn 进程）。
     NotInstalled { hint: String },
+    /// Bundled 全未命中：内置二进制缺失/架构不支持，spawn 前报错并给出修复指引。
+    MissingBundled { detail: String },
 }
 
 /// npm 全局 bin 目录形态：Windows 下即 `<prefix>`，类 Unix 下为 `<prefix>/bin`。
@@ -354,16 +412,108 @@ fn resolve_bin_in_npm_dir(meta: &AcpAgentMeta) -> Option<String> {
     candidate_in_dir(&dir, meta.launch.bin_candidates)
 }
 
-/// 检测用 resolve：PATH 命中优先；ExternalAdapter 再退 npm 全局 bin。
-/// DirectCommand 只走 PATH（保持现状语义）。
-pub fn resolve_bin_for_detect(meta: &AcpAgentMeta) -> Option<String> {
-    if let Some(bin) = resolve_bin(meta) {
-        return Some(bin);
-    }
+/// 检测用 resolve：Bundled 只查 bundle/exe 同级；其余 PATH 命中优先，
+/// ExternalAdapter 再退 npm 全局 bin；DirectCommand 只走 PATH（保持现状语义）。
+pub fn resolve_bin_for_detect(meta: &AcpAgentMeta, bundle_dir: Option<&Path>) -> Option<String> {
     match meta.launch.kind {
-        LaunchKind::ExternalAdapter => resolve_bin_in_npm_dir(meta),
-        LaunchKind::DirectCommand => None,
+        LaunchKind::Bundled { .. } => {
+            resolve_bundled(meta, bundle_dir).map(|p| p.to_string_lossy().into_owned())
+        }
+        LaunchKind::DirectCommand | LaunchKind::ExternalAdapter => {
+            if let Some(bin) = resolve_bin(meta) {
+                return Some(bin);
+            }
+            match meta.launch.kind {
+                LaunchKind::ExternalAdapter => resolve_bin_in_npm_dir(meta),
+                LaunchKind::DirectCommand => None,
+                LaunchKind::Bundled { .. } => None,
+            }
+        }
     }
+}
+
+/// 内置二进制的目标三元组（仅 debug 态用于从 `src-tauri/binaries/` 定位产物）。
+#[cfg(debug_assertions)]
+fn host_target_triple() -> Option<&'static str> {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("windows", "x86_64") => Some("x86_64-pc-windows-msvc"),
+        ("windows", "aarch64") => Some("aarch64-pc-windows-msvc"),
+        ("macos", "x86_64") => Some("x86_64-apple-darwin"),
+        ("macos", "aarch64") => Some("aarch64-apple-darwin"),
+        ("linux", "x86_64") => Some("x86_64-unknown-linux-gnu"),
+        ("linux", "aarch64") => Some("aarch64-unknown-linux-gnu"),
+        _ => None,
+    }
+}
+
+/// 打包后内置二进制的文件名（`bin_name` + 平台后缀）。
+pub fn bundled_bin_file_name(meta: &AcpAgentMeta) -> String {
+    let base = match meta.launch.kind {
+        LaunchKind::Bundled { bin_name } => bin_name,
+        _ => bare_bin_name(meta),
+    };
+    if cfg!(windows) {
+        format!("{}.exe", base)
+    } else {
+        base.to_string()
+    }
+}
+
+/// 解析随包分发的内置二进制（纯路径判断，不 spawn、不下载）：
+/// 1) 环境变量 `LIGHTR_GOOSE_ACP`（开发/排障覆盖）
+/// 2) 主程序同级（安装包：Tauri 把 externalBin 放在这）
+/// 3) Tauri resource dir（历史/资源打包回退）
+/// 4) debug 态 `CARGO_MANIFEST_DIR/binaries/goose-acp-<triple>[.exe]`
+pub fn resolve_bundled(meta: &AcpAgentMeta, bundle_dir: Option<&Path>) -> Option<PathBuf> {
+    let LaunchKind::Bundled { bin_name } = meta.launch.kind else {
+        return None;
+    };
+    let file_name = bundled_bin_file_name(meta);
+    // release 构建没有 debug 产物回退，bin_name 只在 debug 分支使用
+    #[cfg(not(debug_assertions))]
+    let _ = bin_name;
+
+    // 1) 显式覆盖（测试/排障）
+    if let Ok(value) = std::env::var("LIGHTR_GOOSE_ACP") {
+        let candidate = PathBuf::from(value);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+
+    // 2) 主程序同级（安装包 / `cargo run` 均可）
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let candidate = dir.join(&file_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+
+    // 3) resource 目录
+    if let Some(dir) = bundle_dir {
+        let candidate = dir.join(&file_name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+
+    // 4) 开发态源码树内的构建产物
+    #[cfg(debug_assertions)]
+    {
+        if let Some(triple) = host_target_triple() {
+            let suffix = if cfg!(windows) { ".exe" } else { "" };
+            let candidate = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("binaries")
+                .join(format!("{}-{}{}", bin_name, triple, suffix));
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+
+    None
 }
 
 /// 把已解析到的路径转成 SpawnSpec：.cmd/.bat shim 尝试提取真身 exe，裸 exe 直接 spawn，
@@ -402,7 +552,8 @@ fn spawn_spec_from_path(bin: &str) -> SpawnSpec {
 /// spawn 解析链（按 meta.launch.kind 分派，**不引用任何引擎名**）：
 /// - DirectCommand：PATH bin_candidates → shim 提取真身 → cmd /C 末选（现状不变）。
 /// - ExternalAdapter：PATH → npm 全局 bin → 全未命中 NotInstalled（携带安装指引）。
-pub fn resolve_spawn(meta: &AcpAgentMeta) -> SpawnSpec {
+/// - Bundled：bundle/exe 同级 → resource → debug 产物 → 全未命中 MissingBundled。
+pub fn resolve_spawn(meta: &AcpAgentMeta, bundle_dir: Option<&Path>) -> SpawnSpec {
     match meta.launch.kind {
         LaunchKind::DirectCommand => {
             if let Some(bin) = resolve_bin(meta) {
@@ -427,6 +578,12 @@ pub fn resolve_spawn(meta: &AcpAgentMeta) -> SpawnSpec {
                 .unwrap_or_else(|| meta.name.to_string());
             SpawnSpec::NotInstalled { hint }
         }
+        LaunchKind::Bundled { .. } => match resolve_bundled(meta, bundle_dir) {
+            Some(path) => SpawnSpec::Exe(path),
+            None => SpawnSpec::MissingBundled {
+                detail: "内置引擎文件缺失，请重新安装应用。".to_string(),
+            },
+        },
     }
 }
 
@@ -442,7 +599,7 @@ struct SettingsFile {
     default_engine_id: Option<String>,
 }
 
-fn home_dir() -> Result<PathBuf, String> {
+pub(crate) fn home_dir() -> Result<PathBuf, String> {
     #[cfg(target_os = "windows")]
     let key = "USERPROFILE";
     #[cfg(not(target_os = "windows"))]
@@ -451,12 +608,15 @@ fn home_dir() -> Result<PathBuf, String> {
     Ok(PathBuf::from(value))
 }
 
+/// 本应用命名空间：`~/.lightr-vibe/lightr-vibe/`（命名空间硬规则，只写这里）。
+/// 内置 Agent 的设置与 goose 数据目录都从这里派生，避免碰 `Block/goose`。
+pub(crate) fn app_namespace_dir() -> Result<PathBuf, String> {
+    Ok(home_dir()?.join(".lightr-vibe").join("lightr-vibe"))
+}
+
 /// 全局设置文件路径：~/.lightr-vibe/lightr-vibe/settings.json
 fn settings_path() -> Result<PathBuf, String> {
-    Ok(home_dir()?
-        .join(".lightr-vibe")
-        .join("lightr-vibe")
-        .join("settings.json"))
+    Ok(app_namespace_dir()?.join("settings.json"))
 }
 
 /// 读取全局设置；文件缺失/损坏 → 默认值（不报错）。
@@ -483,12 +643,42 @@ fn write_settings(settings: &SettingsFile) -> Result<(), String> {
     })
 }
 
-/// 读取默认引擎 wire 值；未设置/非法回退 opencode 的 wire（首个内置引擎）。
-pub fn default_engine_wire() -> String {
-    read_settings()
+/// 判断一个应用命名空间目录是否已有“老用户”数据。
+/// 任一 marker 存在即视为升级安装（保持既有默认引擎，不突然切到内置引擎）。
+fn has_legacy_app_data(ns_dir: &Path) -> bool {
+    const MARKERS: &[&str] = &[
+        "projects.json",
+        "sessions-index.json",
+        "tasks.json",
+        "settings.json",
+        "agent-env.json",
+    ];
+    MARKERS.iter().any(|name| ns_dir.join(name).exists())
+}
+
+/// 默认引擎决策（可注入命名空间目录，便于单测）：
+/// 1) settings 里显式且合法 → 原样使用；
+/// 2) 有既有应用数据 → `open_code`（老用户不变）；
+/// 3) 全新安装 → `lightr_agent`（开箱即用）。
+fn default_engine_for(ns_dir: Option<&Path>, settings: &SettingsFile) -> String {
+    if let Some(id) = settings
         .default_engine_id
+        .as_deref()
         .filter(|id| AgentType::from_wire(id).is_some())
-        .unwrap_or_else(|| AgentType::OpenCode.as_wire().to_string())
+    {
+        return id.to_string();
+    }
+    match ns_dir {
+        Some(dir) if !has_legacy_app_data(dir) => AgentType::LightrAgent.as_wire().to_string(),
+        _ => AgentType::OpenCode.as_wire().to_string(),
+    }
+}
+
+/// 读取默认引擎 wire 值；未设置时按“新装 / 老用户”分流（见 `default_engine_for`）。
+pub fn default_engine_wire() -> String {
+    let settings = read_settings();
+    let ns_dir = app_namespace_dir().ok();
+    default_engine_for(ns_dir.as_deref(), &settings)
 }
 
 /// 写默认引擎（校验为合法 wire 名，否则报错）。
@@ -504,9 +694,11 @@ pub fn set_default_engine_wire(wire: &str) -> Result<(), String> {
 // ---------- Tauri commands ----------
 
 /// 列出所有内置引擎（含实机可用性）。
+/// Bundled 引擎用 Tauri resource dir 作为额外解析位置（安装包布局）。
 #[tauri::command]
-pub fn acp_list_agents() -> Vec<AcpAgentInfo> {
-    list_agents()
+pub fn acp_list_agents(app: tauri::AppHandle) -> Vec<AcpAgentInfo> {
+    let bundle_dir = app.path().resource_dir().ok();
+    list_agents(bundle_dir.as_deref())
 }
 
 /// 读取默认引擎（wire 值）。
@@ -630,11 +822,104 @@ mod tests {
     /// list_agents 覆盖所有内置变体。
     #[test]
     fn list_agents_covers_builtins() {
-        let agents = list_agents();
+        let agents = list_agents(None);
         assert_eq!(agents.len(), BUILTIN_AGENT_TYPES.len());
         assert_eq!(agents[0].agent_type.as_wire(), "open_code");
         assert!(agents.iter().any(|a| a.agent_type.as_wire() == "claude_code"));
         assert!(agents.iter().any(|a| a.agent_type.as_wire() == "codex"));
+        let lightr = agents
+            .iter()
+            .find(|a| a.agent_type.as_wire() == "lightr_agent")
+            .expect("list_agents 应包含内置 Lightr Agent");
+        assert_eq!(lightr.name, "Lightr Agent");
+        assert_eq!(lightr.sort_order, -1);
+    }
+
+    /// 内置引擎声明：Bundled + 专属 env profile + 无数值安装指引。
+    #[test]
+    fn lightr_meta_declares_bundled() {
+        let meta = get_agent_meta(AgentType::LightrAgent);
+        assert_eq!(
+            meta.launch.kind,
+            LaunchKind::Bundled {
+                bin_name: "goose-acp"
+            }
+        );
+        assert_eq!(meta.launch.env_profile, EngineEnvProfile::LightrAgent);
+        assert_eq!(meta.launch.config_path, None);
+        assert_eq!(meta.launch.context_window, ContextWindowSource::None);
+        assert_eq!(meta.launch.install_hint, None);
+        assert_eq!(meta.launch.detect_args, &["--version"]);
+        assert_eq!(meta.launch.acp_probe_args, &["--version"]);
+        assert_eq!(meta.sort_order, -1);
+        assert_eq!(bare_bin_name(&meta), "goose-acp");
+    }
+
+    /// Bundled 优先从给定 bundle 目录解析（安装包布局）。
+    #[test]
+    fn bundled_resolves_from_bundle_dir() {
+        let dir = std::env::temp_dir().join("lightr-vibe-bundled-test");
+        let _ = std::fs::create_dir_all(&dir);
+        let meta = get_agent_meta(AgentType::LightrAgent);
+        let file = dir.join(bundled_bin_file_name(&meta));
+        std::fs::write(&file, b"stub").unwrap();
+
+        let found = resolve_bundled(&meta, Some(&dir));
+        assert_eq!(found, Some(file));
+
+        let _ = std::fs::remove_file(&dir.join(bundled_bin_file_name(&meta)));
+        let _ = std::fs::remove_dir(&dir);
+    }
+
+    /// 非 Bundled 引擎完全忽略 bundle 目录。
+    #[test]
+    fn non_bundled_ignores_bundle_dir() {
+        let dir = std::env::temp_dir();
+        let meta = get_agent_meta(AgentType::OpenCode);
+        assert_eq!(resolve_bundled(&meta, Some(&dir)), None);
+    }
+
+    /// 默认引擎：全新安装 → 内置 Lightr Agent。
+    #[test]
+    fn default_engine_new_install_is_lightr() {
+        let dir = std::env::temp_dir().join("lightr-vibe-default-new");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let settings = SettingsFile::default();
+        assert_eq!(
+            default_engine_for(Some(&dir), &settings),
+            "lightr_agent"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 默认引擎：检测到既有应用数据 → 保持 open_code（老用户不变）。
+    #[test]
+    fn default_engine_legacy_install_stays_opencode() {
+        let dir = std::env::temp_dir().join("lightr-vibe-default-legacy");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("sessions-index.json"), "[]").unwrap();
+        let settings = SettingsFile::default();
+        assert_eq!(default_engine_for(Some(&dir), &settings), "open_code");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 默认引擎：显式设置优先于新装/老用户分流，非法值被忽略。
+    #[test]
+    fn default_engine_explicit_setting_wins() {
+        let dir = std::env::temp_dir().join("lightr-vibe-default-explicit");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let settings = SettingsFile {
+            default_engine_id: Some("claude_code".into()),
+        };
+        assert_eq!(default_engine_for(Some(&dir), &settings), "claude_code");
+        let invalid = SettingsFile {
+            default_engine_id: Some("bogus".into()),
+        };
+        assert_eq!(default_engine_for(Some(&dir), &invalid), "lightr_agent");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// 裸名去扩展（cmd /C 回退用）。

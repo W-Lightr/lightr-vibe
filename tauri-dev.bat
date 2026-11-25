@@ -7,6 +7,9 @@ set "PATH=%MSVC%\bin\Hostx64\x64;%PATH%"
 set "INCLUDE=%MSVC%\include;%SDK%\Include\%SDKVER%\ucrt;%SDK%\Include\%SDKVER%\um;%SDK%\Include\%SDKVER%\shared;%SDK%\Include\%SDKVER%\winrt"
 set "LIB=%MSVC%\lib\x64;%SDK%\Lib\%SDKVER%\ucrt\x64;%SDK%\Lib\%SDKVER%\um\x64"
 cd /d "%~dp0"
+rem 内置 Agent：确保 goose-acp 存在于 src-tauri/binaries（幂等，已存在则跳过）
+node scripts\ensure-goose-acp.mjs
+if errorlevel 1 exit /b %errorlevel%
 pushd src-tauri
 cargo build --bin lightr-ask-mcp
 if errorlevel 1 exit /b %errorlevel%

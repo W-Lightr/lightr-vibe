@@ -1,0 +1,10 @@
+{"file": ".trellis/tasks/11-23-builtin-goose-acp/prd.md", "reason": "需求、决策与验收标准（R1-R13 / AC1-AC11）"}
+{"file": ".trellis/tasks/11-23-builtin-goose-acp/design.md", "reason": "引擎元数据、LaunchKind::Bundled、解析链、env 注入、前端契约"}
+{"file": ".trellis/tasks/11-23-builtin-goose-acp/implement.md", "reason": "分步执行清单、验证命令、Gate 与回滚点"}
+{"file": ".trellis/tasks/11-23-builtin-goose-acp/research/goose-acp-research.md", "reason": "goose-acp 资产、sha256、目录与规则文件事实"}
+{"file": ".trellis/spec/frontend/tauri-bridge.md", "reason": "Rust 命令契约、双通道服务、引擎启动与伴生进程既有模式"}
+{"file": ".trellis/spec/frontend/type-safety.md", "reason": "EngineWire 联合类型扩展与 settings 类型约定"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "Pinia setup store 与 service 边界，设置卡的取数方式"}
+{"file": ".trellis/spec/frontend/directory-structure.md", "reason": "新增 service/types/组件/资源文件应放置的位置"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "设置卡组件写法（script setup、defineProps、naive-ui 用法）"}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "跨层数据流：设置卡 → 命令 → 子进程 env → ACP 事件"}

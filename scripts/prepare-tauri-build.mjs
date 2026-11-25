@@ -45,6 +45,11 @@ function runLine(line, cwd = projectRoot) {
   run('sh', ['-c', line], { cwd });
 }
 
+// 内置 Agent（Lightr Agent）：Tauri 打包前必须把 goose-acp 放到
+// src-tauri/binaries/goose-acp-<triple>[.exe]，否则 externalBin 校验失败。
+// 已存在且 sha256 命中时该脚本幂等跳过。
+run('node', [path.join(projectRoot, 'scripts', 'ensure-goose-acp.mjs')]);
+
 runLine('pnpm build');
 
 // CI 交叉编译（如 macOS 构建另一个架构）必须把 ask-mcp 编到同一目标架构。

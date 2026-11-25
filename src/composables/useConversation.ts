@@ -23,6 +23,7 @@ import type { EngineWire } from '../types/engine'
 import { DEFAULT_ENGINE_WIRE } from '../types/engine'
 import { acpService } from '../services/acpService'
 import { onUpdate, onStatus, onConfigRejected } from '../services/acpEvents'
+import { lightrAgentService } from '../services/lightrAgentService'
 import { useSessionStore } from '../stores/session'
 import { useWorkspaceStore } from '../stores/workspace'
 import { useAgentStore } from '../stores/agent'
@@ -360,6 +361,8 @@ function authHintFor(engineId: string): string {
       return '当前模型需要凭据：请在终端运行 `claude` 完成登录后重试（凭据共享 ~/.claude）'
     case 'codex':
       return '当前模型需要凭据：请在终端运行 `codex` 完成登录后重试（凭据共享 ~/.codex）'
+    case 'lightr_agent':
+      return 'Lightr Agent 尚未配置模型：请在 设置 → Agent → Lightr Agent 填写 provider、模型与 API Key'
     default:
       return '当前模型需要凭据：请先完成引擎认证后重试'
   }
@@ -374,6 +377,8 @@ function engineDisplayName(engineId: string): string {
       return 'Claude Code'
     case 'codex':
       return 'Codex CLI'
+    case 'lightr_agent':
+      return 'Lightr Agent'
     default:
       return engineId
   }
@@ -822,8 +827,19 @@ export function useConversation() {
 
   ensureSubscribed()
 
+  /** 桌面端弹独立设置窗口；非 Tauri（或失败）回退页内 /settings */
+  function openAgentSettings(): void {
+    void openSettingsWindow()
+      .then((handled) => {
+        if (!handled) void router.push('/settings')
+      })
+      .catch(() => {
+        void router.push('/settings')
+      })
+  }
+
   /** 发送门禁（Q1）：Tauri 环境要求 installed && acpOk，否则引导跳设置页且不产生消息。
-   * 检测按会话绑定的引擎执行（engineId）。 */
+   * 检测按会话绑定的引擎执行（engineId）。内置引擎额外要求 provider/model 已配置。 */
   async function passGate(engineId: string): Promise<boolean> {
     if (!isTauri()) return true
     if (!agentStore.detectResults[engineId]) {
@@ -834,16 +850,22 @@ export function useConversation() {
       }
     }
     const d = agentStore.detectResults[engineId]
-    if (d && d.installed && d.acpOk) return true
+    if (d && d.installed && d.acpOk) {
+      if (engineId === 'lightr_agent') {
+        try {
+          const settings = await lightrAgentService.get()
+          if (settings.provider.trim() && settings.model.trim()) return true
+        } catch {
+          // 读取失败按未配置处理
+        }
+        message.warning('Lightr Agent 尚未配置模型：请先填写 provider 与 model')
+        openAgentSettings()
+        return false
+      }
+      return true
+    }
     message.warning(`未检测到可用的 ${engineDisplayName(engineId)}，请先到设置页完成配置`)
-    // 桌面端弹独立设置窗口；非 Tauri（或失败）回退页内 /settings
-    void openSettingsWindow()
-      .then((handled) => {
-        if (!handled) void router.push('/settings')
-      })
-      .catch(() => {
-        void router.push('/settings')
-      })
+    openAgentSettings()
     return false
   }
 

@@ -13,6 +13,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::agent_type::AgentType;
 use crate::engine::{self, AcpAgentMeta};
+use tauri::Manager;
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -318,7 +319,7 @@ fn parse_engine(engine_id: Option<&str>) -> Result<AgentType, String> {
 /// why async + spawn_blocking: 检测最多串行两条外部命令（各 5s 超时），
 /// 不能阻塞主线程/async runtime。
 #[tauri::command]
-pub async fn agent_detect(engine_id: Option<String>) -> DetectResult {
+pub async fn agent_detect(app: tauri::AppHandle, engine_id: Option<String>) -> DetectResult {
     let engine = match parse_engine(engine_id.as_deref()) {
         Ok(e) => e,
         Err(msg) => {
@@ -335,12 +336,18 @@ pub async fn agent_detect(engine_id: Option<String>) -> DetectResult {
         }
     };
     let meta = engine::get_agent_meta(engine);
-    match tauri::async_runtime::spawn_blocking(move || detect_inner(&meta)).await {
+    let bundle_dir = app.path().resource_dir().ok();
+    let detect_bundle_dir = bundle_dir.clone();
+    match tauri::async_runtime::spawn_blocking(move || {
+        detect_inner(&meta, detect_bundle_dir.as_deref())
+    })
+    .await
+    {
         Ok(result) => result,
         Err(e) => DetectResult {
             installed: false,
             version: None,
-            bin_path: engine::resolve_bin_for_detect(&meta),
+            bin_path: engine::resolve_bin_for_detect(&meta, bundle_dir.as_deref()),
             platform: format!("{} / {}", std::env::consts::OS, std::env::consts::ARCH),
             acp_ok: false,
             config_path: engine_config_path(&meta)
@@ -354,8 +361,8 @@ pub async fn agent_detect(engine_id: Option<String>) -> DetectResult {
     }
 }
 
-fn detect_inner(meta: &AcpAgentMeta) -> DetectResult {
-    let bin_path = engine::resolve_bin_for_detect(meta);
+fn detect_inner(meta: &AcpAgentMeta, bundle_dir: Option<&Path>) -> DetectResult {
+    let bin_path = engine::resolve_bin_for_detect(meta, bundle_dir);
     let platform = format!("{} / {}", std::env::consts::OS, std::env::consts::ARCH);
     let (config_path, config_exists) = match engine_config_path(meta) {
         Ok(Some(p)) => {
@@ -407,6 +414,9 @@ fn detect_inner(meta: &AcpAgentMeta) -> DetectResult {
                 "未检测到适配器命令，请运行 `npm i -g {}`（需要 Node.js）",
                 hint
             ));
+        }
+        if matches!(meta.launch.kind, engine::LaunchKind::Bundled { .. }) {
+            problems.push("内置引擎文件缺失，请重新安装应用".into());
         }
     }
 

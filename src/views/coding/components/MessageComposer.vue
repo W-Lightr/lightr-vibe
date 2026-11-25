@@ -318,10 +318,11 @@ const healthLabel = computed(() => HEALTH_META[healthState.value].label)
 const healthClass = computed(() => HEALTH_META[healthState.value].cls)
 /** 连接中：文字用与「正在生成…」同款 shimmer 动效 */
 const healthShimmer = computed(() => healthState.value === 'connecting')
-/** agent 名（无进程信息时按会话引擎取显示名，不写死 OpenCode，R6） */
-const agentName = computed(
-  () => acpHealth.value?.agentInfo?.name ?? engineStore.agentName(session.value?.engineId),
-)
+/** agent 名：优先注册表显示名（内置引擎统一为 Lightr Agent），无会话时退回连接上报 */
+const agentName = computed(() => {
+  if (session.value?.engineId) return engineStore.agentName(session.value.engineId)
+  return acpHealth.value?.agentInfo?.name ?? engineStore.agentName(null)
+})
 
 /** 弹层错误原因（仅异常态显示） */
 const healthReason = computed(() =>

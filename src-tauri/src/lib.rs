@@ -7,6 +7,7 @@ mod automation;
 mod engine;
 mod delegation;
 mod fs;
+mod lightr_agent;
 mod task;
 mod worktree;
 
@@ -41,6 +42,10 @@ pub fn run() {
             engine::acp_list_agents,
             engine::engine_default_get,
             engine::engine_default_set,
+            // 内置 Lightr Agent（goose-acp）：provider 设置读写
+            lightr_agent::lightr_agent_settings_get,
+            lightr_agent::lightr_agent_settings_set,
+            lightr_agent::lightr_agent_skills_dir,
             fs::fs_list_dir,
             fs::fs_read_file,
             fs::fs_write_file,

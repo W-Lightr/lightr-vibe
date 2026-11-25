@@ -1,8 +1,9 @@
 // 引擎身份层：编译期枚举 AgentType + wire 持久化契约（照 codeg `models/agent.rs` 裁剪）。
 // wire 名写入 sessions-index.json 的 engineId，**一旦落盘不可变**（改名会孤立已存会话），
 // 由 `builtin_wire_names_are_unchanged` 单测锁死。
-// 本期内置 `OpenCode` / `ClaudeCode` / `Codex` 三个变体；不含 codeg 的 `Custom`
-// 变体（自定义引擎 Out of Scope）。
+// 本期内置 `OpenCode` / `ClaudeCode` / `Codex` / `LightrAgent` 四个变体；不含 codeg 的
+// `Custom` 变体（自定义引擎 Out of Scope）。`LightrAgent` 由随安装包分发的
+// `goose-acp` 二进制承担（对用户展示为 “Lightr Agent”，wire 名 `lightr_agent`）。
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt;
@@ -15,11 +16,17 @@ pub enum AgentType {
     ClaudeCode,
     /// OpenAI Codex（经官方 ACP 适配器 `codex-acp` 桥接，用户自装）。
     Codex,
+    /// 内置 “Lightr Agent”：随安装包分发的 `goose-acp`（无需用户安装任何外部 CLI）。
+    LightrAgent,
 }
 
 /// 所有内置变体（供单测遍历穷尽性）。
-pub const BUILTIN_AGENT_TYPES: &[AgentType] =
-    &[AgentType::OpenCode, AgentType::ClaudeCode, AgentType::Codex];
+pub const BUILTIN_AGENT_TYPES: &[AgentType] = &[
+    AgentType::OpenCode,
+    AgentType::ClaudeCode,
+    AgentType::Codex,
+    AgentType::LightrAgent,
+];
 
 impl AgentType {
     /// 稳定的 wire/持久化表示（写入 sessions-index.json 的 engineId）。
@@ -30,6 +37,7 @@ impl AgentType {
             AgentType::OpenCode => "open_code",
             AgentType::ClaudeCode => "claude_code",
             AgentType::Codex => "codex",
+            AgentType::LightrAgent => "lightr_agent",
         }
     }
 
@@ -39,6 +47,7 @@ impl AgentType {
             "open_code" => Some(AgentType::OpenCode),
             "claude_code" => Some(AgentType::ClaudeCode),
             "codex" => Some(AgentType::Codex),
+            "lightr_agent" => Some(AgentType::LightrAgent),
             _ => None,
         }
     }
@@ -76,6 +85,8 @@ mod tests {
         assert_eq!(AgentType::OpenCode.as_wire(), "open_code");
         assert_eq!(AgentType::ClaudeCode.as_wire(), "claude_code");
         assert_eq!(AgentType::Codex.as_wire(), "codex");
+        // 新增内置引擎不得复写既有 wire 名；`lightr_agent` 一旦落盘即不可变。
+        assert_eq!(AgentType::LightrAgent.as_wire(), "lightr_agent");
     }
 
     /// as_wire ↔ from_wire 往返；BUILTIN 覆盖所有变体。
@@ -86,13 +97,32 @@ mod tests {
         }
     }
 
-    /// BUILTIN 枚举全部三变体（新增变体忘补 BUILTIN 时此测失败）。
+    /// BUILTIN 枚举全部四个变体（新增变体忘补 BUILTIN 时此测失败）。
     #[test]
     fn builtin_covers_all_variants() {
-        assert_eq!(BUILTIN_AGENT_TYPES.len(), 3);
+        assert_eq!(BUILTIN_AGENT_TYPES.len(), 4);
         assert!(BUILTIN_AGENT_TYPES.contains(&AgentType::OpenCode));
         assert!(BUILTIN_AGENT_TYPES.contains(&AgentType::ClaudeCode));
         assert!(BUILTIN_AGENT_TYPES.contains(&AgentType::Codex));
+        assert!(BUILTIN_AGENT_TYPES.contains(&AgentType::LightrAgent));
+    }
+
+    /// 内置引擎的 wire 往返（新增 `lightr_agent` 必须可稳定落盘/读回）。
+    #[test]
+    fn lightr_agent_wire_roundtrip() {
+        assert_eq!(AgentType::LightrAgent.as_wire(), "lightr_agent");
+        assert_eq!(
+            AgentType::from_wire("lightr_agent"),
+            Some(AgentType::LightrAgent)
+        );
+        assert_eq!(
+            serde_json::to_string(&AgentType::LightrAgent).unwrap(),
+            "\"lightr_agent\""
+        );
+        assert_eq!(
+            serde_json::from_str::<AgentType>("\"lightr_agent\"").unwrap(),
+            AgentType::LightrAgent
+        );
     }
 
     /// 未知 wire 名拒绝解析（不静默回退）。
@@ -101,6 +131,8 @@ mod tests {
         assert_eq!(AgentType::from_wire("claude"), None);
         assert_eq!(AgentType::from_wire("claude_code_x"), None);
         assert_eq!(AgentType::from_wire("codex_acp"), None);
+        assert_eq!(AgentType::from_wire("lightr"), None);
+        assert_eq!(AgentType::from_wire("lightr-agent"), None);
         assert_eq!(AgentType::from_wire(""), None);
         assert_eq!(AgentType::from_wire("OpenCode"), None);
     }

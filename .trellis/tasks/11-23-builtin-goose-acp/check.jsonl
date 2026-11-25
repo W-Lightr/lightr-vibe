@@ -1,0 +1,8 @@
+{"file": ".trellis/tasks/11-23-builtin-goose-acp/prd.md", "reason": "逐条核对 AC1-AC11 是否可观测、可复现"}
+{"file": ".trellis/tasks/11-23-builtin-goose-acp/design.md", "reason": "核对实现是否符合契约、边界与回滚设计"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "验证命令（cargo test、pnpm build）与禁止模式"}
+{"file": ".trellis/spec/frontend/tauri-bridge.md", "reason": "检查命令注册、双通道、伴生进程与默认引擎契约未被破坏"}
+{"file": ".trellis/spec/frontend/type-safety.md", "reason": "确认没有 any / 非空断言，联合类型穷尽"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "确认新组件遵循既有 script setup / props / 状态模式"}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "检查是否重复实现了既有解析、env、设置读写逻辑"}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "检查跨层字段（wire、env、AC 字段）是否只在一处定义"}

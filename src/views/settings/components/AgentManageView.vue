@@ -14,6 +14,7 @@ import { useDelegationStore } from '../../../stores/delegation'
 import AgentListItem from './AgentListItem.vue'
 import OpencodeDetail from './OpencodeDetail.vue'
 import EngineDetail from './EngineDetail.vue'
+import LightrAgentDetail from './LightrAgentDetail.vue'
 
 const agentStore = useAgentStore()
 const engineStore = useEngineStore()
@@ -47,6 +48,9 @@ const selectedAgentId = ref<string>(engineStore.agents[0]?.agentType ?? 'open_co
 
 /** 详情区是否展示 OpenCode 专用面板（唯一带配置编辑的引擎） */
 const showOpencodeDetail = computed(() => selectedAgentId.value === 'open_code')
+
+/** 内置 Lightr Agent 专属面板（provider 设置卡 + 内置状态） */
+const showLightrDetail = computed(() => selectedAgentId.value === 'lightr_agent')
 
 /** 选中引擎的注册表条目（详情头图标/描述用；占位行可能无条目） */
 const selectedAgent = computed(() => agents.value.find((a) => a.id === selectedAgentId.value) ?? null)
@@ -121,6 +125,10 @@ onMounted(async () => {
   try {
     await engineStore.load()
     await delegationStore.load()
+    // 注册表加载完成后，把详情聚焦到“默认引擎”（新装 = Lightr Agent；老用户 = 原默认）
+    if (engineStore.agents.some((a) => a.agentType === engineStore.defaultEngineId)) {
+      selectedAgentId.value = engineStore.defaultEngineId
+    }
     // 初次聚焦即写 activeEngineId（watch 不覆盖初值），保证详情与列表选中一致
     if ((BUILTIN_ENGINE_WIRES as string[]).includes(selectedAgentId.value)) {
       agentStore.activeEngineId = selectedAgentId.value as EngineWire
@@ -198,6 +206,12 @@ onMounted(async () => {
     <!-- 右列：详情独立滚动；滚动职责只在这一层，子组件不再各自 overflow -->
     <div class="min-h-0 min-w-0 flex-1 overflow-y-auto">
       <OpencodeDetail v-if="showOpencodeDetail" class="min-w-0" />
+      <LightrAgentDetail
+        v-else-if="showLightrDetail"
+        :engine-id="selectedAgentId as EngineWire"
+        :icon-svg="selectedAgent?.iconSvg ?? ''"
+        class="min-w-0"
+      />
       <EngineDetail
         v-else-if="selectedAgent?.enabled"
         :engine-id="selectedAgentId as EngineWire"

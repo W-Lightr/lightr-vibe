@@ -6,7 +6,7 @@
 
 ### AI 对话
 
-- 支持 **OpenCode、Claude Code、Codex** 三种 Agent，每个会话可独立选择引擎。
+- 支持 **Lightr Agent（内置）、OpenCode、Claude Code、Codex** 四种 Agent，每个会话可独立选择引擎。
 - 流式展示回答与思考过程，支持 Markdown 渲染、代码高亮与复制。
 - 工具调用以卡片形式呈现，可查看参数、执行状态与结果。
 - Agent 制定计划时展示计划清单，并实时更新每一步的状态。
@@ -85,6 +85,7 @@
 
 | Agent | 能力 |
 |---|---|
+| Lightr Agent（内置） | 对话、工具调用、权限、计划；随应用分发，无需安装 |
 | OpenCode | 对话、工具调用、计划、权限、提问、配置切换 |
 | Claude Code | 对话、思考、工具调用、计划、权限、提问、历史恢复 |
 | Codex | 对话、工具调用、计划、权限、提问 |

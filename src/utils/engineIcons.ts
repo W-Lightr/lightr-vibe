@@ -5,6 +5,7 @@
 import opencodeIcon from '@lobehub/icons-static-svg/icons/opencode.svg?raw'
 import claudecodeIcon from '@lobehub/icons-static-svg/icons/claudecode-color.svg?raw'
 import codexIcon from '@lobehub/icons-static-svg/icons/codex-color.svg?raw'
+import lightrAgentIcon from '../assets/lightr-agent.svg?raw'
 import geminiCliIcon from '@lobehub/icons-static-svg/icons/geminicli-color.svg?raw'
 import clineIcon from '@lobehub/icons-static-svg/icons/cline.svg?raw'
 import cursorIcon from '@lobehub/icons-static-svg/icons/cursor.svg?raw'
@@ -19,6 +20,7 @@ export const ENGINE_ICONS: Record<string, string> = {
   open_code: opencodeIcon,
   claude_code: claudecodeIcon,
   codex: codexIcon,
+  lightr_agent: lightrAgentIcon,
   gemini: geminiCliIcon,
   cline: clineIcon,
   cursor: cursorIcon,
