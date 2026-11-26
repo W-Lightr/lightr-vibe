@@ -24,6 +24,9 @@ use crate::agent_type::AgentType;
 use crate::acp_question::{build_elicitation_result, classify_elicitation, ElicitationPlan, Question};
 use crate::engine::{self, AcpAgentMeta, ContextWindowSource};
 
+/// 伴生 MCP 回环桥（socket / token / 按工具名路由）；ask 业务语义仍在下方本模块。
+mod companion_bridge;
+
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
@@ -1392,7 +1395,7 @@ fn mark_dead(app: &AppHandle, conn: &Arc<AcpConn>, reason: &str) {
     conn.pending_question.lock().unwrap().clear();
     // v2 prompt waiter：drop sender → 等待方立即得到 Disconnected，不挂满 300s。
     conn.prompt_waiters.lock().unwrap().clear();
-    unregister_ask_token(&conn.conn_id);
+    companion_bridge::unregister_tokens(&conn.conn_id);
     let tail: Vec<String> = {
         let t = conn.stderr_tail.lock().unwrap();
         t.iter().rev().take(5).rev().cloned().collect()
@@ -1509,85 +1512,7 @@ fn ensure_idle_sweep(app: &AppHandle) {
     std::thread::spawn(move || idle_sweep_loop(app));
 }
 
-// ---------- 注入的 ask 工具：回环 TCP 监听 + 桥接（task 10-15-acp-ask-tool） ----------
-
-/// 全局 ask 监听：一次性绑定 `127.0.0.1:0`（随机端口），accept 循环处理伴生进程回连。
-/// 附带 connId → 一次性 token 表（校验来源；仅本机）。
-static ASK_LISTENER: OnceLock<AskListener> = OnceLock::new();
-
-struct AskListener {
-    /// `127.0.0.1:<port>`：注入到 `session/new.mcpServers` 的 args 里
-    addr: String,
-    /// connId → token（会话结束移除）
-    tokens: Mutex<HashMap<String, String>>,
-}
-
-/// 确保全局 ask 监听已启动，返回 `127.0.0.1:<port>`（供注入构造 args）。
-fn ensure_ask_listener(app: &AppHandle) -> String {
-    ASK_LISTENER
-        .get_or_init(|| {
-            let listener = std::net::TcpListener::bind("127.0.0.1:0")
-                .expect("bind ask listener 127.0.0.1:0");
-            let addr = listener
-                .local_addr()
-                .map(|a| format!("127.0.0.1:{}", a.port()))
-                .unwrap_or_else(|_| "127.0.0.1:0".to_string());
-            let app = app.clone();
-            std::thread::spawn(move || {
-                for stream in listener.incoming() {
-                    match stream {
-                        Ok(s) => {
-                            let app = app.clone();
-                            std::thread::spawn(move || handle_ask_connection(app, s));
-                        }
-                        Err(_) => continue,
-                    }
-                }
-            });
-            AskListener {
-                addr,
-                tokens: Mutex::new(HashMap::new()),
-            }
-        })
-        .addr
-        .clone()
-}
-
-/// 登记/移除某会话的 ask token（spawn 时登记，会话结束移除）。
-fn register_ask_token(conn_id: &str, token: &str) {
-    if let Some(l) = ASK_LISTENER.get() {
-        l.tokens
-            .lock()
-            .unwrap()
-            .insert(conn_id.to_string(), token.to_string());
-    }
-}
-
-fn unregister_ask_token(conn_id: &str) {
-    if let Some(l) = ASK_LISTENER.get() {
-        l.tokens.lock().unwrap().remove(conn_id);
-    }
-}
-
-/// 进程级随机盐（一次性）：ask token = 盐 + connId 的简单混合。仅本机可见，
-/// 用于防串会话（不是强加密；回环 + 校验足够）。
-fn ask_salt() -> &'static str {
-    static SALT: OnceLock<String> = OnceLock::new();
-    SALT.get_or_init(|| {
-        // 用系统时间 + 地址熵做种子（stdlib 无 OS 随机源依赖）
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let addr = &ASK_LISTENER as *const _ as usize;
-        format!("{:x}{:x}", nanos, addr)
-    })
-}
-
-/// 某会话的 ask token（登记与注入构造共用，保证一致）。
-fn ask_token_for(conn_id: &str) -> String {
-    format!("{}{}", ask_salt(), conn_id)
-}
+// ---------- 注入的 ask 工具：ask 业务语义（回环监听 / token 在 companion_bridge） ----------
 
 /// 定位随应用发布的 `lightr-ask-mcp` companion。
 ///
@@ -1627,11 +1552,20 @@ fn builtin_ask_server(app: &AppHandle, conn_id: &str) -> Option<Value> {
         eprintln!("[acp] companion MCP unavailable for connection {conn_id}; ask/delegation tools were not injected");
         return None;
     };
-    let Some(addr) = ASK_LISTENER.get().map(|l| l.addr.clone()) else {
-        eprintln!("[acp] ask listener not ready for connection {conn_id}; ask/delegation tools were not injected");
+    let addr = match companion_bridge::ensure_listener(app) {
+        Ok(addr) => addr.to_string(),
+        Err(error) => {
+            eprintln!(
+                "[acp] companion bridge unavailable for connection {conn_id} ({error}); ask/delegation tools were not injected"
+            );
+            return None;
+        }
+    };
+    let Some(token) = companion_bridge::token_for(conn_id, companion_bridge::CompanionKind::Ask)
+    else {
+        eprintln!("[acp] ask token not registered for connection {conn_id}; ask/delegation tools were not injected");
         return None;
     };
-    let token = ask_token_for(conn_id);
     let delegation_enabled = crate::delegation::get_settings().enabled;
     eprintln!(
         "[acp] injecting companion MCP for connection {conn_id} (delegation_enabled={delegation_enabled}, path={})",
@@ -1712,43 +1646,21 @@ fn with_session_meta(mut params: Value, engine: AgentType) -> Value {
     params
 }
 
-/// 处理一条伴生进程回连：读一行 `{kind:"ask", token, connId, arguments}` →
-/// 校验 → 映射成 `Question` → 存 pending（Mcp 后端）+ emit `acp://question` →
-/// 阻塞等用户答复 → 写回 `{declined, answer}` 并关闭。
-fn handle_ask_connection(app: AppHandle, stream: std::net::TcpStream) {
-    let mut reader = BufReader::new(match stream.try_clone() {
-        Ok(s) => s,
-        Err(_) => return,
-    });
-    let mut line = String::new();
-    if reader.read_line(&mut line).is_err() {
-        return;
-    }
-    let req: Value = match serde_json::from_str(line.trim()) {
-        Ok(v) => v,
-        Err(_) => return,
-    };
-    let token = req.get("token").and_then(Value::as_str).unwrap_or("");
-    let conn_id = req.get("connId").and_then(Value::as_str).unwrap_or("");
-    let kind = req.get("kind").and_then(Value::as_str).unwrap_or("ask");
-    let arguments = req.get("arguments").cloned().unwrap_or(Value::Null);
-
-    // 校验 token（仅本机；防串会话）
-    let ok = ASK_LISTENER
-        .get()
-        .and_then(|l| l.tokens.lock().unwrap().get(conn_id).cloned())
-        .map(|t| t == token)
-        .unwrap_or(false);
-    if !ok {
-        let _ = write_ask_response(&stream, true, "");
-        return;
-    }
+/// 处理一条**已鉴权**的 ask 类请求（`ask` / `delegate` / `status` / `cancel`）。
+///
+/// 由 `companion_bridge` 在 token/connId/kind 校验通过后调用；本函数只管业务语义：
+/// 参数 → `Question` → 存 pending（Mcp 后端）+ emit `acp://question` → 阻塞等用户答复。
+/// 返回值即写回伴生进程的那一行 JSON（`{declined, answer}` 或 `{ok, result|error}`）。
+pub(crate) fn handle_ask_tool(
+    app: &AppHandle,
+    conn_id: &str,
+    kind: &str,
+    arguments: &Value,
+) -> Value {
     let conn = match get_conn(conn_id) {
-        Some(c) => c,
-        None => {
-            let _ = write_ask_response(&stream, true, "");
-            return;
-        }
+        Some(conn) => conn,
+        // 会话已死/已清：沿用旧的「declined」应答让模型继续
+        None => return json!({ "declined": true, "answer": "" }),
     };
 
     // 委派控制面复用已认证的回环 companion；父连接和 cwd 从主进程取得，
@@ -1776,22 +1688,19 @@ fn handle_ask_connection(app: AppHandle, stream: std::net::TcpStream) {
             }
             _ => {
                 let task_id = arguments.get("task_id").or_else(|| arguments.get("taskId")).and_then(Value::as_str).unwrap_or("");
-                crate::delegation::cancel(&app, conn_id, task_id).and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string()))
+                crate::delegation::cancel(app, conn_id, task_id).and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string()))
             }
         };
-        let payload = match result {
+        return match result {
             Ok(value) => json!({ "ok": true, "result": value }),
             Err(error) => json!({ "ok": false, "error": error }),
         };
-        let _ = write_ask_raw_response(&stream, &payload);
-        return;
     }
 
-    let questions = questions_from_mcp_args(&arguments);
+    let questions = questions_from_mcp_args(arguments);
     if questions.is_empty() {
         // 参数不合法（缺 question）→ 直接 declined，模型据此继续
-        let _ = write_ask_response(&stream, true, "");
-        return;
+        return json!({ "declined": true, "answer": "" });
     }
 
     let request_id = conn.q_next.fetch_add(1, Ordering::SeqCst).to_string();
@@ -1802,7 +1711,7 @@ fn handle_ask_connection(app: AppHandle, stream: std::net::TcpStream) {
         .insert(request_id.clone(), (QuestionReply::Mcp(tx), questions.clone()));
     // 注入的 ask MCP 与原生 elicitation 一样会阻塞 child；若这是委派子会话，
     // 先投影为等待回答，用户才能从父会话的委派卡知道需要打开子会话处理。
-    crate::delegation::mark_child_waiting(&app, conn_id, true);
+    crate::delegation::mark_child_waiting(app, conn_id, true);
     let questions_json = serde_json::to_value(&questions).unwrap_or(Value::Array(Vec::new()));
     let _ = app.emit(
         "acp://question",
@@ -1817,34 +1726,10 @@ fn handle_ask_connection(app: AppHandle, stream: std::net::TcpStream) {
 
     // 阻塞等用户答复（会话关闭/取消时由 decline_elicitation_inner/清理回 declined）
     match rx.recv() {
-        Ok(outcome) => {
-            let _ = write_ask_response(&stream, outcome.declined, &outcome.answer);
-        }
-        Err(_) => {
-            // sender 被丢弃（连接死/会话清）→ 回 declined
-            let _ = write_ask_response(&stream, true, "");
-        }
+        Ok(outcome) => json!({ "declined": outcome.declined, "answer": outcome.answer }),
+        // sender 被丢弃（连接死/会话清）→ 回 declined
+        Err(_) => json!({ "declined": true, "answer": "" }),
     }
-}
-
-fn write_ask_raw_response(mut stream: &std::net::TcpStream, value: &Value) -> std::io::Result<()> {
-    let mut line = value.to_string();
-    line.push('\n');
-    stream.write_all(line.as_bytes())?;
-    stream.flush()
-}
-
-/// 写回一行应答并关闭连接。
-fn write_ask_response(
-    mut stream: &std::net::TcpStream,
-    declined: bool,
-    answer: &str,
-) -> std::io::Result<()> {
-    let resp = json!({ "declined": declined, "answer": answer });
-    let mut line = resp.to_string();
-    line.push('\n');
-    stream.write_all(line.as_bytes())?;
-    stream.flush()
 }
 
 /// 纯函数：MCP `ask_user_question` 参数 → `Question`（一次一问，对齐 ACP 分类产物）。
@@ -2065,10 +1950,13 @@ fn connect_inner(
         .unwrap()
         .insert(conn_id.clone(), conn.clone());
 
-    // 登记 ask token（注入的提问 MCP 伴生进程回连校验用；仅本机）。
+    // 登记 ask/browser token（注入的伴生 MCP 回连校验用；仅本机）。
     // 监听器在此确保启动（拿到 127.0.0.1:<port>）；session/new 注入时复用同一 addr。
-    ensure_ask_listener(&app);
-    register_ask_token(&conn_id, &ask_token_for(&conn_id));
+    // bind 失败不 panic：记 stderr，注入时 `builtin_ask_server` 会因拿不到 addr 而跳过。
+    if let Err(error) = companion_bridge::ensure_listener(&app) {
+        eprintln!("[acp] companion bridge listener unavailable: {error}");
+    }
+    companion_bridge::register_tokens(&conn_id);
 
     std::thread::spawn(move || drain_stderr(stderr, stderr_tail));
     {
@@ -2116,7 +2004,7 @@ fn disconnect_conn(app: &AppHandle, conn_id: &str, conn: &Arc<AcpConn>, reason: 
     for request_id in doomed_q {
         let _ = decline_elicitation_inner(conn, &request_id);
     }
-    unregister_ask_token(conn_id);
+    companion_bridge::unregister_tokens(conn_id);
     // v2 prompt waiter：断连时立即失败等待方（drop sender），不用挂满 300s。
     conn.prompt_waiters.lock().unwrap().clear();
     // 挂起的普通请求（含 v2 prompt ack）也立即以 Disconnected 失败，
