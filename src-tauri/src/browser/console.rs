@@ -16,7 +16,6 @@ pub const RING_CAPACITY: usize = 200;
 pub const RATE_LIMIT_PER_SEC: u32 = 200;
 pub const ENTRY_TEXT_CAP: usize = 4000;
 /// MCP 读取的默认条数（design §6.3）；Tauri 命令显式传 `limit = None`。
-#[allow(dead_code)]
 pub const DEFAULT_LIMIT: usize = 100;
 
 /// 单条日志级别；`serde` 输出 `debug` / `log` / `info` / `warn` / `error`。
@@ -256,15 +255,19 @@ fn epoch_millis() -> i64 {
 
 /// 读取 core：唯一授权检查点是 `read::prepare_read`；这里只做 ring 读取与
 /// origin 复核。每次尝试都发 `browser://activity`。
+///
+/// `opts` 由调用方给出：Tauri 命令用 `ConsoleOptions::default()`（全量、不额外
+/// 按预算截断），MCP 用 `limit = 100`、`text_budget = 40000`（design §6.3）。
 pub fn agent_console_core(
     app: &tauri::AppHandle,
     tab_id: &str,
     since: Option<u64>,
+    opts: ConsoleOptions,
 ) -> Result<ConsoleReadout, BrowserReadError> {
     let settings = super::settings::load();
     let target = read::prepare_read(app, tab_id, &settings, read::ACTION_CONSOLE)?;
 
-    let result = read_console(app, tab_id, since, &target);
+    let result = read_console(app, tab_id, since, opts, &target);
     let outcome = if result.is_ok() { "done" } else { "failed" };
     super::activity::emit(app, tab_id, read::ACTION_CONSOLE, outcome);
     result
@@ -274,15 +277,11 @@ fn read_console(
     app: &tauri::AppHandle,
     tab_id: &str,
     since: Option<u64>,
+    opts: ConsoleOptions,
     target: &read::ReadTarget,
 ) -> Result<ConsoleReadout, BrowserReadError> {
     use tauri::Manager;
 
-    let opts = ConsoleOptions {
-        limit: None,
-        min_level: None,
-        text_budget: 0,
-    };
     let registry = app.state::<super::registry::BrowserRegistry>();
     let tabs = registry.lock();
     let Some(tab) = tabs.get(tab_id) else {

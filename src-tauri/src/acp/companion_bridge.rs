@@ -211,6 +211,34 @@ fn rejection_payload(rejection: Rejection) -> Value {
     json!({ "ok": false, "error": error })
 }
 
+/// 浏览器工具路由：Windows 交给 `browser::mcp::call_tool`（参数错误走
+/// `protocol`，其余策略性失败已在 result 里）。
+///
+/// 非 Windows 的 browser 模块不编译；这里仍写回与成功路径一致的 JSON 形状，
+/// 让伴生进程把工具组视为不可用而不是传输故障。
+#[cfg(target_os = "windows")]
+fn browser_call(app: &AppHandle, tool: &str, arguments: &Value) -> Value {
+    match crate::browser::mcp::call_tool(app, tool, arguments) {
+        Ok(result) => json!({ "ok": true, "result": result }),
+        Err(error) => json!({
+            "ok": false,
+            "protocol": { "code": error.code, "message": error.message }
+        }),
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn browser_call(_app: &AppHandle, _tool: &str, _arguments: &Value) -> Value {
+    json!({
+        "ok": true,
+        "result": {
+            "content": [{ "type": "text", "text": "browser_unavailable: 浏览器工具组不可用" }],
+            "isError": false,
+            "structuredContent": { "error": "browser_unavailable" }
+        }
+    })
+}
+
 /// 读一行请求（含换行符），上限 16 MiB。
 fn read_request_line(stream: &TcpStream) -> Result<String, String> {
     let mut reader = BufReader::new(stream);
@@ -269,8 +297,9 @@ pub fn handle_connection(stream: TcpStream, app: &AppHandle) {
             write_line(&stream, &payload);
         }
         Ok(Dispatch::Browser) => {
-            // 4B 只做 token 隔离；浏览器工具路由在 4C 接入。
-            write_line(&stream, &json!({ "ok": false, "error": "unknown_tool" }));
+            // 只做协议与路由：授权检查在 `browser::mcp::call_tool` → 各 core。
+            let payload = browser_call(app, wire_kind, &arguments);
+            write_line(&stream, &payload);
         }
         Err(rejection) => write_line(&stream, &rejection_payload(rejection)),
     }

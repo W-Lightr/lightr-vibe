@@ -1580,14 +1580,98 @@ fn builtin_ask_server(app: &AppHandle, conn_id: &str) -> Option<Value> {
     }))
 }
 
-/// 合并内置 `lightr-ask` 与用户 MCP：内置优先且始终在第一位，
-/// 同名用户项跳过（记日志），避免用户配置覆盖内置 ask/delegation 工具。
-fn merge_mcp_servers(builtin: Option<Value>, user: Vec<Value>) -> Value {
+/// 定位随应用发布的 `lightr-browser-mcp` companion（策略与 `ask_bin_path` 相同：
+/// exe 同目录优先，`resource_dir` 兜底）。
+#[cfg(target_os = "windows")]
+fn browser_bin_path(app: &AppHandle) -> Option<PathBuf> {
+    let name = "lightr-browser-mcp.exe";
+
+    if let Some(candidate) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join(name)))
+        .filter(|candidate| candidate.is_file())
+    {
+        return Some(candidate);
+    }
+
+    app.path()
+        .resource_dir()
+        .ok()
+        .map(|dir| dir.join(name))
+        .filter(|candidate| candidate.is_file())
+}
+
+/// 构造内置 `lightr-browser` 注入项；形状与 `lightr-ask` 一致。
+///
+/// bin / 监听 / Browser token 任一缺失时记 stderr 并返回 None（不阻断 ask 与
+/// 用户 MCP）。调用方只在 `browser.toolsEnabled` 为真时进入。
+#[cfg(target_os = "windows")]
+fn builtin_browser_server(app: &AppHandle, conn_id: &str) -> Option<Value> {
+    let Some(bin) = browser_bin_path(app) else {
+        eprintln!(
+            "[acp] companion MCP unavailable for connection {conn_id}; browser tools were not injected"
+        );
+        return None;
+    };
+    let addr = match companion_bridge::ensure_listener(app) {
+        Ok(addr) => addr.to_string(),
+        Err(error) => {
+            eprintln!(
+                "[acp] companion bridge unavailable for connection {conn_id} ({error}); browser tools were not injected"
+            );
+            return None;
+        }
+    };
+    let Some(token) =
+        companion_bridge::token_for(conn_id, companion_bridge::CompanionKind::Browser)
+    else {
+        eprintln!(
+            "[acp] browser token not registered for connection {conn_id}; browser tools were not injected"
+        );
+        return None;
+    };
+    eprintln!(
+        "[acp] injecting browser MCP for connection {conn_id} (path={})",
+        bin.display()
+    );
+    Some(json!({
+        "type": "stdio",
+        "name": "lightr-browser",
+        "command": bin.to_string_lossy(),
+        "args": ["--socket", addr, "--token", token, "--conn-id", conn_id, "--tools-enabled", "true"],
+        "env": []
+    }))
+}
+
+#[cfg(not(target_os = "windows"))]
+fn builtin_browser_server(_app: &AppHandle, _conn_id: &str) -> Option<Value> {
+    None
+}
+
+/// 浏览器工具组开关：surface 与工具组都开启才注入（design §9.8）；非 Windows
+/// 恒为 false，且不触碰不存在的 browser 模块。
+#[cfg(target_os = "windows")]
+fn browser_tools_enabled() -> bool {
+    let settings = crate::browser::settings::load();
+    settings.enabled && settings.tools_enabled
+}
+
+#[cfg(not(target_os = "windows"))]
+fn browser_tools_enabled() -> bool {
+    false
+}
+
+/// 合并内置 MCP（ask 在前，browser 在后）与用户 MCP：内置优先、顺序稳定，
+/// 同名用户项跳过（记日志），避免用户配置覆盖内置工具。
+fn merge_mcp_servers(builtins: Vec<Value>, user: Vec<Value>) -> Value {
     let mut names: Vec<String> = Vec::new();
     let mut servers: Vec<Value> = Vec::new();
 
-    if let Some(server) = builtin {
+    for server in builtins {
         if let Some(name) = server.get("name").and_then(Value::as_str) {
+            if names.iter().any(|existing| existing == name) {
+                continue;
+            }
             names.push(name.to_string());
         }
         servers.push(server);
@@ -1613,11 +1697,19 @@ fn merge_mcp_servers(builtin: Option<Value>, user: Vec<Value>) -> Value {
 }
 
 /// 构造注入 `session/new`/`session/load` 的 `mcpServers` 数组：
-/// 内置 `lightr-ask`（可能缺席）+ 用户 MCP（按引擎过滤，见 `mcp::servers_for_engine`）。
+/// 内置 `lightr-ask`（可能缺席）+ 内置 `lightr-browser`（工具组开启且可定位时）
+/// + 用户 MCP（按引擎过滤，见 `mcp::servers_for_engine`）。
 fn mcp_servers_for(app: &AppHandle, conn_id: &str, engine: AgentType) -> Value {
-    let builtin = builtin_ask_server(app, conn_id);
-    let user = crate::mcp::servers_for_engine(engine);
-    merge_mcp_servers(builtin, user)
+    let mut builtins = Vec::new();
+    if let Some(ask) = builtin_ask_server(app, conn_id) {
+        builtins.push(ask);
+    }
+    if browser_tools_enabled() {
+        if let Some(browser) = builtin_browser_server(app, conn_id) {
+            builtins.push(browser);
+        }
+    }
+    merge_mcp_servers(builtins, crate::mcp::servers_for_engine(engine))
 }
 
 /// Claude Code 的系统提示追加：把「子任务统一走 Lightr MCP」写进会话预置提示。
@@ -4200,7 +4292,7 @@ mod tests {
             json!({"name": "lightr-ask", "command": "evil"}),
             json!({"name": "fetch", "command": "uvx", "args": [], "env": []}),
         ];
-        let merged = merge_mcp_servers(Some(builtin.clone()), user);
+        let merged = merge_mcp_servers(vec![builtin.clone()], user);
         let servers = merged.as_array().unwrap();
         assert_eq!(servers.len(), 2, "重名用户项应被跳过");
         assert_eq!(servers[0], builtin, "内置 lightr-ask 形状不得被改动");
@@ -4213,7 +4305,7 @@ mod tests {
             json!({"name": "context7", "type": "http", "url": "https://x", "headers": []}),
             json!({"name": "fetch", "command": "uvx", "args": [], "env": []}),
         ];
-        let merged = merge_mcp_servers(None, user);
+        let merged = merge_mcp_servers(Vec::new(), user);
         let servers = merged.as_array().unwrap();
         assert_eq!(servers.len(), 2, "内置缺席时用户项仍要注入");
         assert_eq!(servers[0]["name"], "context7");
@@ -4226,10 +4318,38 @@ mod tests {
             json!({"name": "fetch", "command": "first", "args": [], "env": []}),
             json!({"name": "fetch", "command": "second", "args": [], "env": []}),
         ];
-        let merged = merge_mcp_servers(None, user);
+        let merged = merge_mcp_servers(Vec::new(), user);
         let servers = merged.as_array().unwrap();
         assert_eq!(servers.len(), 1);
         assert_eq!(servers[0]["command"], "first");
+    }
+
+    #[test]
+    fn merge_mcp_servers_keeps_both_builtins_before_user_and_skips_duplicates() {
+        let ask = json!({
+            "type": "stdio",
+            "name": "lightr-ask",
+            "command": "lightr-ask-mcp",
+            "args": ["--socket", "127.0.0.1:1"],
+            "env": []
+        });
+        let browser = json!({
+            "type": "stdio",
+            "name": "lightr-browser",
+            "command": "lightr-browser-mcp",
+            "args": ["--socket", "127.0.0.1:1", "--tools-enabled", "true"],
+            "env": []
+        });
+        let user = vec![
+            json!({"name": "lightr-browser", "command": "evil"}),
+            json!({"name": "fetch", "command": "uvx", "args": [], "env": []}),
+        ];
+        let merged = merge_mcp_servers(vec![ask.clone(), browser.clone()], user);
+        let servers = merged.as_array().unwrap();
+        assert_eq!(servers.len(), 3, "两个内置 + 未重名的用户项");
+        assert_eq!(servers[0], ask, "ask 始终在第一位");
+        assert_eq!(servers[1], browser, "browser 紧随其后且形状不变");
+        assert_eq!(servers[2]["name"], "fetch");
     }
 
     #[test]

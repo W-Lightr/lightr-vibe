@@ -15,6 +15,7 @@
 //! - `registry`      — `tabId -> BrowserTab`，全模块唯一的锁
 //! - `agent`         — 授权模型：级别比较、origin 判断、grant 应用与撤销
 //! - `listener`      — loopback 监听探测（Windows TCP 表 + 进程路径）
+//! - `mcp`           — 伴生 MCP 适配层：参数解析、core 路由与结果渲染
 //! - `read`          — 读取公共前缀：唯一 grant 检查点与隔离世界求值桥
 //! - `snapshot`      — 懒安装脚本包、aria 快照、宿主保护截断
 //! - `console`       — 每文档 200 行 console ring buffer
@@ -36,6 +37,7 @@ pub mod console;
 pub mod events;
 pub mod hooks;
 pub mod listener;
+pub mod mcp;
 pub mod policy;
 pub mod profile;
 pub mod read;

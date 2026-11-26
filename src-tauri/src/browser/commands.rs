@@ -8,7 +8,7 @@ use tauri::{AppHandle, Manager, WebviewWindow};
 
 use super::agent;
 use super::capture::{self, CaptureOptions, CaptureOutcome, CaptureTarget};
-use super::console::{self, ConsoleReadout};
+use super::console::{self, ConsoleOptions, ConsoleReadout};
 use super::events;
 use super::listener;
 use super::policy;
@@ -464,7 +464,7 @@ pub async fn browser_agent_console(
     since: Option<u64>,
 ) -> Result<ConsoleReadout, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        console::agent_console_core(&app, &tab_id, since)
+        console::agent_console_core(&app, &tab_id, since, ConsoleOptions::default())
     })
     .await
     .map_err(|e| format!("browser_read_failed: 读取任务失败：{e}"))?
