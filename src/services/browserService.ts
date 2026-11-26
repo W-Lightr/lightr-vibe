@@ -1,0 +1,123 @@
+// 浏览器服务层：browser_* 命令 invoke 与 `browser://state` listen 的唯一入口
+// （tauri-bridge spec §2：组件与 store 都不直接 invoke）。
+// isTauri() 双通道：Tauri 走 Rust 原生表面；浏览器 dev 走 browserMock。
+
+import { invoke } from '@tauri-apps/api/core'
+import { listen, type UnlistenFn } from '@tauri-apps/api/event'
+import {
+  BROWSER_SETTINGS_EVENT,
+  BROWSER_STATE_EVENT,
+  type Bounds,
+  type BrowserSettings,
+  type BrowserStatePayload,
+  type BrowserTabState,
+  type TabKind,
+} from '../types/browser'
+import { isTauri } from '../utils/isTauri'
+import { browserMock } from './browserMock'
+
+interface OpenTabArgs {
+  url?: string
+  kind?: TabKind
+}
+
+export const browserService = {
+  /** 新建标签；不传 url 时是 blank 起始页。 */
+  async openTab(args: OpenTabArgs = {}): Promise<BrowserTabState> {
+    if (!isTauri()) return browserMock.openTab(args)
+    return invoke<BrowserTabState>('browser_open_tab', {
+      url: args.url ?? null,
+      profileId: null,
+      kind: args.kind ?? null,
+    })
+  },
+
+  /** 关闭标签；对不存在的标签幂等成功。 */
+  async close(tabId: string): Promise<void> {
+    if (!isTauri()) return browserMock.close(tabId)
+    await invoke('browser_close', { tabId })
+  },
+
+  /** 应用逻辑像素边界；zoom 本批次恒为 null。 */
+  async setBounds(tabId: string, bounds: Bounds, zoom: number | null): Promise<void> {
+    if (!isTauri()) return browserMock.setBounds(tabId, bounds, zoom)
+    await invoke('browser_set_bounds', { tabId, bounds, zoom })
+  },
+
+  async setVisible(tabId: string, visible: boolean): Promise<void> {
+    if (!isTauri()) return browserMock.setVisible(tabId, visible)
+    await invoke('browser_set_visible', { tabId, visible })
+  },
+
+  async navigate(tabId: string, url: string): Promise<BrowserTabState> {
+    if (!isTauri()) return browserMock.navigate(tabId, url)
+    return invoke<BrowserTabState>('browser_navigate', { tabId, url })
+  },
+
+  async reload(tabId: string): Promise<void> {
+    if (!isTauri()) return browserMock.reload(tabId)
+    await invoke('browser_reload', { tabId })
+  },
+
+  async stop(tabId: string): Promise<void> {
+    if (!isTauri()) return browserMock.stop(tabId)
+    await invoke('browser_stop', { tabId })
+  },
+
+  async goBack(tabId: string): Promise<void> {
+    if (!isTauri()) return browserMock.goBack(tabId)
+    await invoke('browser_go_back', { tabId })
+  },
+
+  async goForward(tabId: string): Promise<void> {
+    if (!isTauri()) return browserMock.goForward(tabId)
+    await invoke('browser_go_forward', { tabId })
+  },
+
+  async listTabs(): Promise<BrowserTabState[]> {
+    if (!isTauri()) return browserMock.listTabs()
+    return invoke<BrowserTabState[]>('browser_list_tabs')
+  },
+
+  async getState(tabId: string): Promise<BrowserTabState> {
+    if (!isTauri()) return browserMock.getState(tabId)
+    return invoke<BrowserTabState>('browser_get_state', { tabId })
+  },
+
+  async openDevtools(tabId: string): Promise<void> {
+    if (!isTauri()) return browserMock.openDevtools(tabId)
+    await invoke('browser_open_devtools', { tabId })
+  },
+
+  /**
+   * 读取开关。Rust 侧读盘失败时返回默认关闭；invoke 本身失败（例如非 Windows
+   * 目标没有这些命令）也按默认值兜底，避免右栏初始化中断。
+   */
+  async getSettings(): Promise<BrowserSettings> {
+    if (!isTauri()) return browserMock.getSettings()
+    try {
+      return await invoke<BrowserSettings>('browser_settings_get')
+    } catch {
+      return { enabled: false }
+    }
+  },
+
+  async setSettings(settings: BrowserSettings): Promise<void> {
+    if (!isTauri()) return browserMock.setSettings(settings)
+    await invoke('browser_settings_set', { settings })
+  },
+
+  /**
+   * 订阅 `browser://state`，返回卸载函数。store 用模块级 initPromise 保证只订阅一次。
+   */
+  async onState(handler: (tab: BrowserTabState) => void): Promise<UnlistenFn> {
+    if (!isTauri()) return browserMock.onState(handler)
+    return listen<BrowserStatePayload>(BROWSER_STATE_EVENT, (event) => handler(event.payload.tab))
+  },
+
+  /** 订阅开关变化（设置窗口 → 工作区右栏）；返回卸载函数。 */
+  async onSettings(handler: (settings: BrowserSettings) => void): Promise<UnlistenFn> {
+    if (!isTauri()) return browserMock.onSettings(handler)
+    return listen<BrowserSettings>(BROWSER_SETTINGS_EVENT, (event) => handler(event.payload))
+  },
+}

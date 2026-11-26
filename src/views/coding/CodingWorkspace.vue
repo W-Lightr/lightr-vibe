@@ -12,6 +12,7 @@ import EditorLoading from './components/EditorLoading.vue'
 import TerminalLoading from './components/TerminalLoading.vue'
 import AsyncPanelError from './components/AsyncPanelError.vue'
 import { loadFileEditor, loadTerminal, prefetchFileEditor, scheduleIdle } from './lazyWorkspace'
+import { useBrowserStore } from '../../stores/browser'
 import { useWorkspaceStore } from '../../stores/workspace'
 import { useSessionStore } from '../../stores/session'
 import { useProjectStore } from '../../stores/project'
@@ -36,11 +37,21 @@ const TerminalPanel = defineAsyncComponent({
 })
 
 const workspace = useWorkspaceStore()
+const browser = useBrowserStore()
 const sessionStore = useSessionStore()
 const projectStore = useProjectStore()
 
 const activeTab = computed(() => workspace.activeTab)
 const activeSession = computed(() => sessionStore.get(workspace.activeSessionId))
+
+/**
+ * 浏览器页签激活时禁用栏宽过渡：原生子 webview 不参与 CSS 动画，
+ * 220ms 过渡期间会连续推 bounds 且最终落后一帧（design §9.4）。
+ * 叠加 `browser.enabled`，与右栏页签显隐保持同一状态源。
+ */
+const browserActive = computed(
+  () => workspace.inspectorVisible && workspace.rightTab === 'browser' && browser.enabled,
+)
 
 // 底部终端抽屉（顶栏终端按钮切换）
 const terminalVisible = ref(false)
@@ -167,6 +178,10 @@ onBeforeUnmount(() => {
 .resizing .col {
   transition: none;
 }
+/* 浏览器页签激活时关闭宽度过渡：原生表面无法跟随动画，会落后一帧。 */
+.no-anim .col {
+  transition: none;
+}
 
 .divider {
   position: relative;
@@ -188,7 +203,7 @@ onBeforeUnmount(() => {
 </style>
 
 <template>
-  <div class="flex h-full bg-white" :class="dragging && 'resizing'">
+  <div class="flex h-full bg-white" :class="[dragging && 'resizing', browserActive && 'no-anim']">
     <!-- 左侧栏：顶到窗口顶部；开合宽度过渡动画 -->
     <div class="col" :style="{ width: (workspace.sidebarVisible ? workspace.leftWidth : 0) + 'px' }">
       <div class="h-full" :style="{ width: workspace.leftWidth + 'px' }">

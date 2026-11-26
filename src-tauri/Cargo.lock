@@ -1984,6 +1984,9 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
  "tauri-plugin-shell",
+ "tauri-runtime-wry",
+ "webview2-com",
+ "windows",
 ]
 
 [[package]]

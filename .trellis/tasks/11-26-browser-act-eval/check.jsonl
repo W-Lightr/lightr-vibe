@@ -1,0 +1,7 @@
+{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"检查动作失败 slug 是否只在引擎与 Rust 映射一处定义、MCP 是否只渲染不判断、eval 地址是否只来自隔离世界，确保契约无第二实现。"}
+{"file":".trellis/spec/guides/code-reuse-thinking-guide.md","reason":"检查是否重复实现授权检查、stale 判定、地址读取、导航白名单或 MCP 分派，应全部复用子任务 1/2 的既有入口。"}
+{"file":".trellis/spec/frontend/tauri-bridge.md","reason":"检查 invoke 是否仍只在 browserService、事件监听是否解绑、camelCase 字段是否一致、browser 分派是否走 companion_bridge 且未破坏 ask 分支。"}
+{"file":".trellis/spec/frontend/type-safety.md","reason":"检查新增类型无 any/enum/非空断言、联合类型穷尽、props/emits 为 type-only、可选字段用显式 null 语义。"}
+{"file":".trellis/spec/frontend/component-guidelines.md","reason":"检查 BrowserEvalConfirm 的 SFC 结构、emits 类型、store 访问方式、样式与图标是否符合组件规范。"}
+{"file":".trellis/spec/frontend/ui-style.md","reason":"检查确认卡与设置开关是否使用既有 token 与暗色适配，无内联颜色、无覆盖原生表面的可疑层级写法。"}
+{"file":".trellis/spec/frontend/quality-guidelines.md","reason":"检查 pnpm build 通过、无新增依赖、无调试残留、注释与 UI 文案为中文，且手工验证路径已按规范执行。"}

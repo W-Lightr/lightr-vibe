@@ -1,0 +1,9 @@
+# 测试运行器：给没有 App manifest 的测试 exe 补 comctl32 v6 外部 manifest。
+#
+# 原因见 src-tauri/scripts/cargo-test-runner.ps1 与 src-tauri/tests.manifest。
+# 放在仓库根，这样从根目录或 src-tauri 目录运行 cargo 都能发现这份配置。
+[env]
+LIGHTR_TEST_RUNNER = { value = "src-tauri/scripts/cargo-test-runner.ps1", relative = true }
+
+[target.'cfg(windows)']
+runner = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "& $env:LIGHTR_TEST_RUNNER @args"]

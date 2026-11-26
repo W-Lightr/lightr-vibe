@@ -17,8 +17,8 @@ export const EXECUTION_MODES: { value: ExecutionMode; label: string }[] = [
   { value: 'plan', label: '计划模式' },
 ]
 
-/** 右侧栏页签：文件 / 变更 / 详情 / 子任务。 */
-export type RightTab = 'files' | 'changes' | 'detail' | 'subtasks'
+/** 右侧栏页签：文件 / 变更 / 详情 / 子任务 / 浏览器。 */
+export type RightTab = 'files' | 'changes' | 'detail' | 'subtasks' | 'browser'
 
 export const useWorkspaceStore = defineStore('workspace', () => {
   const tabs = ref<OpenTab[]>([])

@@ -1,0 +1,11 @@
+{"file":".trellis/spec/guides/index.md","reason":"评审入口：确认检查项覆盖跨层契约、代码复用与修改前全局搜索，而不是只看单文件 diff。"}
+{"file":".trellis/spec/frontend/index.md","reason":"评审入口：按前端规范清单逐项检查类型、服务、状态、组件、样式与质量门禁是否齐全。"}
+{"file":".trellis/spec/frontend/tauri-bridge.md","reason":"评审核对：13+2 个命令名与参数 camelCase 一致、serde rename_all、错误为 {slug,message}、只有 browserService.ts 调 invoke、mock 返回同形状。"}
+{"file":".trellis/spec/frontend/state-management.md","reason":"评审核对：browser store 不直接 invoke、initialize 只订阅一次、activateTab 先隐藏旧标签、closeTab 的相邻选择与空状态、关闭开关保留标签数组。"}
+{"file":".trellis/spec/frontend/type-safety.md","reason":"评审核对：BrowserTabState/Bounds/BrowserSettings 与 Rust 字段一一对应；title/url/origin/agentGrant 的可空性没有被 any 或非空断言绕过。"}
+{"file":".trellis/spec/frontend/component-guidelines.md","reason":"评审核对：四个浏览器组件的 props/emits 边界、样式与右栏一致；BrowserSurfaceHost 卸载时隐藏表面并清理 observer/listener。"}
+{"file":".trellis/spec/frontend/ui-style.md","reason":"评审核对：标签条、工具栏、加载态、空状态与错误行的视觉层级符合工作区既有风格，没有引入突兀的颜色或组件库。"}
+{"file":".trellis/spec/frontend/quality-guidelines.md","reason":"评审门禁：pnpm build、cargo check、cargo test browser::、cargo tree 单版本；确认没有组件直接 invoke、没有新增 any、没有遗留调试代码。"}
+{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"评审核对：browser://state 的 {tab} 包装、slug 词表、bounds 单位（CSS px）与 Rust snap_bounds 的 scale 语义在两层一致，无隐式格式假设。"}
+{"file":".trellis/spec/guides/code-reuse-thinking-guide.md","reason":"评审核对：地址补全/tab_label/profile 路径/错误构造复用单点实现，没有在 commands、hooks、policy 各写一份；bounds 取整只有 snap_bounds 一处。"}
+{"file":".trellis/tasks/11-26-browser-surface/research/codeg-surface-notes.md","reason":"评审对照：install_world 六步顺序、锁内不调 surface、eval 回调不阻塞主线程、resize hook 消息集、capability 单测覆盖 windows/webviews。"}

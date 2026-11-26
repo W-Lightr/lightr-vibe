@@ -1,0 +1,10 @@
+{"file":".trellis/spec/guides/index.md","reason":"起点索引：确认本任务实现与检查需要加载哪些 spec，避免遗漏分层文档。"}
+{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"动作与 eval 横跨 TS 引擎、shim、Rust 命令、MCP schema 与前端五层；按指南固定每层唯一解析者与契约，禁止在 MCP 层重复实现授权或 stale 判断。"}
+{"file":".trellis/spec/guides/code-reuse-thinking-guide.md","reason":"先复用子任务 1/2 已有的 registry、eval_in_world、generation、grant、companion_bridge 与 schema，不再造第二套快照或地址读取路径。"}
+{"file":".trellis/spec/frontend/index.md","reason":"前端文档入口，确认确认卡、store、service、类型所需的最小阅读集。"}
+{"file":".trellis/spec/frontend/tauri-bridge.md","reason":"browser_agent_act/browser_agent_eval/browser_eval_decide 与 browser://eval-request 必须遵守唯一 invoke 点、camelCase 字段、事件解绑、伴生 MCP 与 connId 路由约定。"}
+{"file":".trellis/spec/frontend/type-safety.md","reason":"ActionRequest/Fidelity/ActionOutcome/EvalOutcome 与活动 action 需用 string-literal union、type-only props/emits，禁止 any、enum、非空断言。"}
+{"file":".trellis/spec/frontend/state-management.md","reason":"eval 确认请求是单槽跨组件状态，需按 store 约定存放并管理页面隐藏/恢复的生命周期副作用。"}
+{"file":".trellis/spec/frontend/component-guidelines.md","reason":"BrowserEvalConfirm.vue 需遵循 SFC 顺序、type-only emits、Tailwind 与 lucide 图标约定，并复用 PermissionCard 的卡片语言。"}
+{"file":".trellis/spec/frontend/ui-style.md","reason":"确认卡与设置开关的倒计时、代码块、禁用态需使用既有设计 token，不得写内联 hex 或临时样式。"}
+{"file":".trellis/spec/frontend/quality-guidelines.md","reason":"本仓库以 pnpm build 为唯一前端门、无 ESLint/测试框架；实现与自查必须按该门与手工验证路径执行，且不新增依赖。"}

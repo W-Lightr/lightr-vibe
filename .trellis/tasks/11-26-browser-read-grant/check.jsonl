@@ -1,0 +1,12 @@
+{"file":".trellis/spec/guides/index.md","reason":"按检查流程索引选择跨层、复用与质量检查项，确认没有漏掉本任务触发的检查。"}
+{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"逐层核对 Tauri 命令、core、bridge、companion、前端 service 的输入输出与错误形状，重点验证未授权响应不含 title/url/origin/页面数据。"}
+{"file":".trellis/spec/guides/code-reuse-thinking-guide.md","reason":"检查 grant/control 判断是否只存在于读取 core，MCP 伴生层与 bridge 是否误复制；确认复用 surface 的 registry、eval 与截图能力。"}
+{"file":".trellis/spec/frontend/index.md","reason":"前端检查入口，确认类型、服务、状态、组件、样式与质量项全部覆盖。"}
+{"file":".trellis/spec/frontend/tauri-bridge.md","reason":"验证新组件不直接 invoke，四个读取命令与授权命令只在 service 封装，browser://activity 只有一个监听点，字段为 camelCase。"}
+{"file":".trellis/spec/frontend/state-management.md","reason":"验证 setup store 的显式返回、活动记录按 tab 上限 50、订阅单例与 HMR 去重，以及授权状态以命令返回值为准。"}
+{"file":".trellis/spec/frontend/component-guidelines.md","reason":"检查 BrowserAgentAccess 与 BrowserSettingsView 的 SFC 结构、props 使用、事件处理、中文文案与可访问的禁用说明。"}
+{"file":".trellis/spec/frontend/type-safety.md","reason":"检查领域类型落在 src/types、可空字段用 T | null、无 any 与非空断言、组件与服务签名一致。"}
+{"file":".trellis/spec/frontend/ui-style.md","reason":"检查共享菜单、徽标、活动列表与设置页的字号、间距、颜色与 naive-ui 行为组件是否符合现有浅色中性蓝风格。"}
+{"file":".trellis/spec/frontend/directory-structure.md","reason":"检查新增文件路径、PascalCase 组件名、camelCase 模块名、相对导入与无路径别名。"}
+{"file":".trellis/spec/frontend/hook-guidelines.md","reason":"检查事件流是否按 service 订阅、store 聚合、组件读取分层，未在组件内重复 listen 或持有跨挂载状态。"}
+{"file":".trellis/spec/frontend/quality-guidelines.md","reason":"以 pnpm build 作为最终前端验证，检查两空格、单引号、无分号、未引入新的格式化或测试依赖。"}

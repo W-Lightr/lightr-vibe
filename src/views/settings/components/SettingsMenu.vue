@@ -48,7 +48,7 @@ const entries: MenuEntry[] = [
   { id: 'skill-packs', label: '技能包', icon: Package, enabled: false },
   { id: 'model-providers', label: '模型供应商', icon: Brush, enabled: false },
   { id: 'quick-messages', label: '快捷消息', icon: Radio, enabled: false },
-  { id: 'browser', label: '浏览器操作', icon: Globe, enabled: false },
+  { id: 'browser', label: '浏览器操作', icon: Globe, enabled: true },
   { id: 'computer', label: '电脑操作', icon: Monitor, enabled: false },
   { id: 'shortcuts', label: '快捷键', icon: Keyboard, enabled: false },
   { id: 'version-control', label: '版本控制', icon: GitBranch, enabled: false },

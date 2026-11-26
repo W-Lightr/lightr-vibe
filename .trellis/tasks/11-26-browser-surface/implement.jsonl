@@ -1,0 +1,12 @@
+{"file":".trellis/spec/guides/index.md","reason":"实现前先读指南索引，按跨层数据流、代码复用与修改前检查的触发条件选择本任务的执行顺序。"}
+{"file":".trellis/spec/frontend/index.md","reason":"前端规范入口，先确认类型、服务、状态、组件、样式与验证命令的约束，再动右栏浏览器页签。"}
+{"file":".trellis/spec/frontend/tauri-bridge.md","reason":"新增 browser_* 命令与 browserService 双通道：命令签名、camelCase serde、invoke 只出现在 service、错误返回与浏览器 mock 通道都按此规范实现。"}
+{"file":".trellis/spec/frontend/state-management.md","reason":"src/stores/browser.ts 用 Pinia setup store；标签列表/活动标签/初始化的单次订阅、ID 与标签键命名、异步流程归属按此规范。"}
+{"file":".trellis/spec/frontend/type-safety.md","reason":"src/types/browser.ts 的域类型集中定义、可空字段（title/url/origin/agentGrant）与联合类型（TabKind）必须与 Rust wire types 一致。"}
+{"file":".trellis/spec/frontend/component-guidelines.md","reason":"BrowserPanel/BrowserToolbar/BrowserTabStrip/BrowserSurfaceHost 的 SFC 结构、props/emits、store 访问与 Tailwind 样式遵循现有右栏组件写法。"}
+{"file":".trellis/spec/frontend/ui-style.md","reason":"标签条、地址栏、前进后退按钮、加载态与空状态的颜色、字号、圆角和交互反馈沿用工作区既有视觉语言，不引入新的设计系统。"}
+{"file":".trellis/spec/frontend/directory-structure.md","reason":"浏览器组件放在 views/coding/components/browser/，服务放 services/，类型放 types/，store 放 stores/，避免把特性状态塞进 workspace store。"}
+{"file":".trellis/spec/frontend/hook-guidelines.md","reason":"browser://state 的订阅与卸载、ResizeObserver/window.resize 的清理、模块级初始化守卫，按事件流消费与异步取消规范实现。"}
+{"file":".trellis/spec/frontend/quality-guidelines.md","reason":"实现与验收使用 pnpm build、cargo check、cargo test 的既有命令；禁用模式（组件直接 invoke、any、隐式全局）必须避免。"}
+{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"BrowserTabState、Bounds、BrowserSettings、错误 slug 在 Rust 与 TS 两层逐字段对照，避免两端各自解析或字段名漂移。"}
+{"file":".trellis/tasks/11-26-browser-surface/research/codeg-surface-notes.md","reason":"实现前必读：codeg 的线程模型、build_as_child、CDP 世界安装顺序、上下文表、resize hook、capability 单测与 bounds 合并算法。"}

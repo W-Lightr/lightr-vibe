@@ -4,6 +4,8 @@ mod acp_question;
 mod agent;
 mod agent_type;
 mod automation;
+#[cfg(target_os = "windows")]
+mod browser;
 mod engine;
 mod delegation;
 mod fs;
@@ -121,9 +123,49 @@ pub fn run() {
             automation::automation_run_status,
             automation::automation_run_now,
             automation::automation_cancel_run,
-            automation::automation_run_status_values
+            automation::automation_run_status_values,
+            // 内置浏览器表面（task 11-26-browser-surface）。属性会透传到生成的
+            // match 分支，非 Windows 目标不会解析这些路径。
+            #[cfg(target_os = "windows")]
+            browser::commands::browser_open_tab,
+            #[cfg(target_os = "windows")]
+            browser::commands::browser_close,
+            #[cfg(target_os = "windows")]
+            browser::commands::browser_set_bounds,
+            #[cfg(target_os = "windows")]
+            browser::commands::browser_set_visible,
+            #[cfg(target_os = "windows")]
+            browser::commands::browser_navigate,
+            #[cfg(target_os = "windows")]
+            browser::commands::browser_reload,
+            #[cfg(target_os = "windows")]
+            browser::commands::browser_stop,
+            #[cfg(target_os = "windows")]
+            browser::commands::browser_go_back,
+            #[cfg(target_os = "windows")]
+            browser::commands::browser_go_forward,
+            #[cfg(target_os = "windows")]
+            browser::commands::browser_list_tabs,
+            #[cfg(target_os = "windows")]
+            browser::commands::browser_get_state,
+            #[cfg(target_os = "windows")]
+            browser::commands::browser_open_devtools,
+            #[cfg(target_os = "windows")]
+            browser::commands::browser_debug_world_eval,
+            #[cfg(target_os = "windows")]
+            browser::commands::browser_settings_get,
+            #[cfg(target_os = "windows")]
+            browser::commands::browser_settings_set
         ])
         .setup(|app| {
+            // 内置浏览器：记录主线程 id（wry WebView 只能在主线程创建/操作），
+            // 并把标签注册表托管到 Tauri state。命令在 Phase 1 注册。
+            #[cfg(target_os = "windows")]
+            {
+                use tauri::Manager;
+                browser::init_main_thread();
+                app.manage(browser::registry::BrowserRegistry::default());
+            }
             // 自动化调度引擎：拿独占锁 -> boot 恢复 -> spawn 主循环。
             // 拿不到锁时不驱动（CRUD 仍可用），见 design 5.1/5.2。
             automation::engine::boot_engine(app.handle().clone());
@@ -132,9 +174,12 @@ pub fn run() {
         // ACP 长驻子进程清理：App.vue onBeforeUnmount 不可靠 → Rust 侧退出钩子
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|_app, event| {
+        .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 acp::shutdown();
+                // 必须在主线程释放子 webview；Exit 已在主线程。
+                #[cfg(target_os = "windows")]
+                browser::shutdown(app);
             }
         });
 }

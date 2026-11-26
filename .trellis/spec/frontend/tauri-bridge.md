@@ -2066,3 +2066,178 @@ createdAt / updatedAt`。
   三种传输的 ACP 形状、更新/删除/分配、手工编辑防御（缺 id / `lightr-evil` 不注入）。
 - `acp::`：`merge_mcp_servers` 内置优先、同名去重、内置缺席时用户项照常注入。
 - 前端：`vue-tsc --noEmit` + `pnpm build`；浏览器模式下 mock 列表/分配可操作。
+
+## 内置浏览器表面（`src-tauri/src/browser/` + `src/views/coding/components/browser/`，task 11-26-browser-surface）
+
+Windows 优先的原生**子 webview**：右栏「浏览器」页签里挂一个真正的 WebView2，
+不是 iframe。只有 Windows 编译 `browser` 模块；非 Windows 目标没有这些命令，
+前端读取开关失败时兜底为关闭，右栏不出现页签。
+
+### 1. Scope / Trigger
+
+修改以下任一处都必须读本节：
+
+- `browser_*` 命令签名、`browser://state` / `browser://settings` 事件 payload。
+- 原生表面的线程模型、生命周期、bounds / visible 时序。
+- 地址规范化策略（`policy.rs`）或 `browser.json` 开关文件。
+- 右栏页签显隐、设置页开关、表面宿主组件。
+
+### 2. Signatures
+
+```rust
+// 全部 async；参数由 Tauri 注入 window: WebviewWindow，前端不传
+browser_open_tab(url?, profileId?, kind?)            -> BrowserTabState
+browser_close(tabId)                                 -> ()
+browser_set_bounds(tabId, bounds: Bounds, zoom?)     -> ()   // zoom 保留但忽略
+browser_set_visible(tabId, visible)                  -> ()
+browser_navigate(tabId, url)                         -> BrowserTabState
+browser_reload(tabId) / browser_stop(tabId)          -> ()
+browser_go_back(tabId) / browser_go_forward(tabId)   -> ()
+browser_list_tabs()                                  -> BrowserTabState[]
+browser_get_state(tabId)                             -> BrowserTabState   // 读，不发事件
+browser_open_devtools(tabId)                         -> ()
+browser_settings_get()                               -> BrowserSettings
+browser_settings_set(settings)                       -> ()
+browser_debug_world_eval(tabId, expression)          -> Value   // 仅 debug 构建
+```
+
+事件（Rust 唯一发布者，前端只订阅）：
+
+```ts
+'browser://state'    -> { tab: BrowserTabState }   // 单标签增量，不是全量列表
+'browser://settings' -> BrowserSettings            // 跨 webview 开关同步
+```
+
+`BrowserTabState` 字段（camelCase）：`id / kind('blank'|'page') / title / url / origin /
+loading / canGoBack / canGoForward / agentGrant`。`Bounds` = `{x,y,width,height}` 逻辑像素。
+
+前端唯一入口：`src/services/browserService.ts`（`isTauri()` 双通道，浏览器 dev 走
+`browserMock.ts`）。组件与 store 不直接 `invoke` / `listen`；`stores/browser.ts` 是
+唯一订阅者（模块级单例 `initPromise` / `unlisten` / `settingsUnlisten`，HMR 有
+`import.meta.hot.dispose`）。
+
+### 3. Contracts
+
+- **表面构建**：裸 wry `WebViewBuilder::build_as_child(owner)` 直接建子窗口，**不用**
+  Tauri 的 `add_child`（后者会把主窗口变成 child webview 容器，丢失 `WebviewWindow`
+  身份与 capabilities 语义）。每个标签一个独立 `WebContext`，数据目录
+  `<应用命名空间>/browser-profile/<profileId>`；本版本 `profileId` 只接受 `default`。
+- **线程模型**：`wry::WebView` 非 `Send`，只存在于主线程 thread-local
+  （`SURFACES` / `WEB_CONTEXTS` / shim `STATES`）。跨线程只传
+  `ChildHandle { tab_id, label, app }`（`Send + Clone`）；`run_on_main` 在主线程时
+  内联执行，否则 `app.run_on_main_thread` + channel 回传结果。
+- **锁纪律（硬规则）**：`BrowserRegistry` 的锁只保护内部 `HashMap`。`get / surface /
+  states` 取到 clone 后立刻释放；**绝不**在持锁时调用 surface 方法、`run_on_main` 或
+  `emit_state`（消息泵重入会二次借锁 → panic / 死锁）。`install_world` 之前不得持有
+  `SURFACES` 借用。
+- **open 时序**：先 `insert(surface: None)` 占位 → 建表面 → 若建表期间收到
+  `browser_close`（记录已不存在）→ `handle.drop_surface()` 并返回 `browser_no_such_tab`。
+  否则无主 surface 会活到进程退出。建表失败 → `registry.remove` + `browser_open_failed`。
+- **bounds**：`snap_bounds(logical, window.scale_factor())` 取整到设备像素，
+  最小 1 设备像素；仅当 `registry.visible(tabId) == Some(true)` 时应用到 surface，
+  不可见时只记 `last_bounds`。前端必须 **先 `setVisible(true)` 再 `setBounds`**，
+  否则表面会以旧 bounds 出现一帧。
+- **visible**：先写 registry 再调 surface；surface 报错只 `eprintln`，命令仍成功
+  （关闭竞态下幂等）。`set_visible(true)` 不会重放 `last_bounds`（见遗留项）。
+- **navigate**：先 `normalize_address`（失败即 `browser_bad_address`，不触碰状态），
+  再检查 surface，更新 `url/origin/loading` 并 emit，最后 `surface.navigate`。
+- **设置文件**：`~/.lightr-vibe/lightr-vibe/browser.json`，`{ "enabled": bool }`，
+  与 `settings.json` 的 `defaultEngineId` 完全隔离；缺失/损坏回退 `{enabled:false}`；
+  原子写（同目录 `.json.tmp` + rename，失败清理 tmp）。
+- **跨窗口开关**：设置窗口与工作区是两个 webview、两个 Pinia 实例。`browser_settings_set`
+  写盘后必须 `events::emit_settings` 扇出；只写文件不广播会导致设置页已开启、右栏页签
+  不出现。前端 `onSettings` 更新本地 `enabled`，关闭时隐藏全部标签但保留数组
+  （不销毁进程，再开启原标签仍在）。
+- **地址策略**（`policy.rs`，唯一实现点）：
+  - 白名单 `http` / `https` / `about:blank`；其它 `about:` 拒绝。
+  - 显式拒绝 `file:` / `javascript:` / `data:` / `blob:` / `vbscript:`，且**不做**
+    「补 scheme」猜测（`javascript:80`、`data:80`、`C:\Windows\win.ini` 都拒绝）。
+  - 裸 `host[:port][/path]`：loopback（`localhost` / `127.0.0.1` / `[::1]` / 裸 `::1`）
+    补 `http://`，其余补 `https://`。
+  - 裸 `::1` 在 URL 中规范为 `[::1]`；`[::1]:3000` 按带方括号的 IPv6 处理。
+- **隔离世界 eval（Windows CDP）**：`Runtime.addBinding { executionContextName:
+  "lightr" }` → `Page.addScriptToEvaluateOnNewDocument { worldName: "lightr" }` →
+  用 `Runtime.executionContextCreated` 维护上下文表 → `Runtime.evaluate { contextId }`。
+  页面主世界不得出现 `__lightrAgent` / `__lightrSend` / `__TAURI_INTERNALS__`。
+  `browser_debug_world_eval` 仅 `cfg!(debug_assertions)` 可用，release 返回
+  `browser_blocked`。
+- **表面宿主** `BrowserSurfaceHost.vue`：`ResizeObserver` / `window.resize` /
+  `rightWidth` / `leftWidth` / `sidebarVisible` / `inspectorVisible` / `.col` 的
+  `transitionend` 都触发 rAF 同步；`rect.width < 1 || rect.height < 1` 或面板折叠时
+  `hideShown()`。bounds 差 < 0.5 逻辑像素不发命令。页签激活期间 `CodingWorkspace`
+  给 `.col` 加 `no-anim`，避免过渡动画逐帧改 bounds。
+
+### 4. Validation & Error Matrix
+
+| 条件 | 行为 |
+|---|---|
+| 非 `main` 窗口调用 `browser_open_tab` | `browser_open_failed`（浏览器只属于工作区主窗口） |
+| `profileId` 非 `default` | `browser_open_failed` |
+| 地址为空 / 危险 scheme / 非 host:port | `browser_bad_address`，状态不变 |
+| 标签不存在（navigate/reload/…） | `browser_no_such_tab` |
+| `close` 不存在的标签 | 幂等成功 `Ok(())` |
+| `set_bounds` / `set_visible` 的标签不存在 | 幂等成功 |
+| 建表面失败 | 移除记录，`browser_open_failed` |
+| 建表期间标签被关闭 | `drop_surface()` + `browser_no_such_tab` |
+| `browser_debug_world_eval` 在 release | `browser_blocked` |
+| `browser.json` 缺失 / 损坏 | 默认关闭，不阻断启动 |
+| 开关关闭 | 右栏页签消失并回落到「文件」；已开标签保留但隐藏 |
+| 浏览器 dev（非 Tauri） | `browserMock` 同形状数据；`getSettings` 失败兜底关闭 |
+
+错误 slug 到中文文案的映射单点在 `src/types/browser.ts::browserErrorMessage`；
+未登记的 slug 回退 `message` 字段，不要按 slug 猜测。
+
+### 5. Good / Base / Bad
+
+- **Good**：右栏页签激活 → `BrowserSurfaceHost` 量矩形 → `setVisible(true)` →
+  `setBounds(snap)` → 拖拽右栏每帧只发一次去抖后的 bounds → 切走时 `hideShown()`。
+- **Base**：设置窗口打开开关 → 写 `browser.json` → Rust 广播 `browser://settings` →
+  两个 webview 的 store 同时更新 → 工作区右栏出现「浏览器」页签。
+- **Bad**：在 handler 里持 `BrowserRegistry` 锁调用 `emit_state` / 建表面；
+  用 Tauri `add_child` 代替 `build_as_child`；前端组件直接 `invoke('browser_*')`；
+  只在设置页写文件、期待另一个窗口自己发现；给原生表面传物理像素而不先按 DPI 取整。
+
+### 6. Tests Required
+
+- `browser::policy`：loopback 补 http、公网补 https、`[::1]` / 裸 `::1`、危险 scheme
+  全拒绝、`about:blank` 唯一。
+- `browser::types`：`snap_bounds` 在 1.0 / 1.25 / 2.0 下取整、最小 1 设备像素、
+  非法 scale 容错。
+- `browser::commands`：`browser.json` 往返、缺失/损坏回退默认。
+- `browser::profile`：路径式 id（`a/b`、`..`、非 ASCII）拒绝。
+- `browser::registry`：id 单调不复用、generation 递增、owner 只设一次、状态按创建序排序。
+- `browser::tests`：标签前缀只为内部使用，且不出现在任何 capability 中。
+- 构建门：`cargo test browser::`、`cargo check`、`pnpm build`。
+
+### 7. Wrong vs Correct
+
+#### Wrong
+
+```rust
+// 持锁发事件：订阅方可能同步回调查 registry → 二次借锁 panic
+let registry = app.state::<BrowserRegistry>();
+let mut map = registry.inner.lock().unwrap();
+let state = map.get(&tab_id).unwrap().state.clone();
+events::emit_state(&app, state);
+```
+
+#### Correct
+
+```rust
+// 锁内只取快照，释放后再做一切副作用
+let state = {
+    let registry = app.state::<BrowserRegistry>();
+    registry.state(&tab_id)
+};
+if let Some(state) = state {
+    events::emit_state(&app, state);
+}
+```
+
+> **Gotcha**：开关页签的显隐有**两个**数据源（设置窗口 / 工作区）。任何只改本地
+> store 的实现都会在另一个窗口里表现为「开关没生效」。跨窗口状态必须经 Rust 事件，
+> 不能靠 `localStorage` 或轮询文件。
+
+> **Gotcha**：`browser://state` 是单标签增量，不是列表快照。`initialize()` 先订阅再读
+> `browser_list_tabs()`，且只补缺失项——否则订阅后到达的新状态会被旧快照覆盖。
+

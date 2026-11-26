@@ -16,7 +16,8 @@
         "width": 1440,
         "height": 900,
         "decorations": false,
-        "shadow": false
+        "shadow": false,
+        "devtools": false
       }
     ],
     "security": {

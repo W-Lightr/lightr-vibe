@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <!--
+    仅供 `cargo test` 的测试二进制使用：`.cargo/config.toml` 的 runner 会在运行
+    `target/<profile>/deps` 下的测试 exe 前，把这份文件复制成 `<exe>.manifest`。
+
+    wry 在 Windows 上静态链接 comctl32 的 `SetWindowSubclass` / `DefSubclassProc`
+    / `RemoveWindowSubclass`。这些导出只存在于 side-by-side 激活的 comctl32 v6；
+    没有这份 manifest 时，测试 exe 会在加载阶段以 STATUS_ENTRYPOINT_NOT_FOUND
+    失败，一个用例都跑不起来。
+
+    应用二进制由 tauri-build 嵌入完整 manifest，不需要这个文件。
+  -->
+  <dependency>
+    <dependentAssembly>
+      <assemblyIdentity
+        type="win32"
+        name="Microsoft.Windows.Common-Controls"
+        version="6.0.0.0"
+        processorArchitecture="*"
+        publicKeyToken="6595b64144ccf1df"
+        language="*"
+      />
+    </dependentAssembly>
+  </dependency>
+</assembly>

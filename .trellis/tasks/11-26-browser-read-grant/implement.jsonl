@@ -1,0 +1,12 @@
+{"file":".trellis/spec/guides/index.md","reason":"实现前先读指南索引，按跨层、复用与修改前检查的触发条件选择本任务的执行流程。"}
+{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"本任务跨 Rust core、companion_bridge、lightr-browser-mcp、前端 service/store 四层，需要逐层固定输入输出契约与重复解析边界。"}
+{"file":".trellis/spec/guides/code-reuse-thinking-guide.md","reason":"授权检查必须收敛到三个读取 core，MCP 层不得复制；同时复用 surface 的 registry、eval_in_world 与 capture_png，避免另起一套。"}
+{"file":".trellis/spec/frontend/index.md","reason":"前端规范入口，先确认类型、服务、状态、组件与质量的约束再动 BrowserAgentAccess 与设置页。"}
+{"file":".trellis/spec/frontend/tauri-bridge.md","reason":"四个 browser_agent_* 命令与 browser://activity 事件必须只在 service 层 invoke/listen，组件不得直接调用；参数与返回值保持 camelCase。"}
+{"file":".trellis/spec/frontend/state-management.md","reason":"活动记录按 tab 聚合、上限 50、单一订阅与 HMR 去重，授权更新以命令返回值为准，均属于 setup store 的领域状态设计。"}
+{"file":".trellis/spec/frontend/component-guidelines.md","reason":"BrowserAgentAccess.vue 的 props、事件、状态访问、中文文案与 naive-ui 用法需要按组件规范落地。"}
+{"file":".trellis/spec/frontend/type-safety.md","reason":"GrantLevel、AgentGrant、BrowserActivity、ConsoleReadout、CaptureOutcome 等领域类型要放在 src/types，并用 T | null 表达可空。"}
+{"file":".trellis/spec/frontend/ui-style.md","reason":"共享菜单、级别徽标、活动列表与设置页的视觉层级、字号、浅色中性蓝与 naive-ui 行为组件选择需要遵守现有风格。"}
+{"file":".trellis/spec/frontend/directory-structure.md","reason":"新增组件放在 views/coding/components/browser 与 views/settings/components，PascalCase 命名、相对导入、无路径别名。"}
+{"file":".trellis/spec/frontend/hook-guidelines.md","reason":"事件流按 service 订阅、store 聚合、组件读取的分层实现，避免在组件内重复注册 browser://activity。"}
+{"file":".trellis/spec/frontend/quality-guidelines.md","reason":"本仓库以 pnpm build 作为前端验证，遵循两空格、单引号、无分号、不引入 ESLint/Prettier 的既有约定。"}
