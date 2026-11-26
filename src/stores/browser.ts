@@ -26,6 +26,8 @@ let applySettingsTarget: ((settings: BrowserSettings) => void) | null = null
 let applyActivityTarget: ((activity: BrowserActivity) => void) | null = null
 let settingsCache: BrowserSettings = { ...DEFAULT_BROWSER_SETTINGS }
 let tabsCache: BrowserTabState[] = []
+/** 订阅与快照是否成功；失败时不得把 store 标成已初始化（否则设置页会用默认值覆盖磁盘）。 */
+let initReady = false
 
 /** 活动记录按 tab 分组的保留条数（design §10.2）。 */
 const ACTIVITY_LIMIT = 50
@@ -103,8 +105,10 @@ export const useBrowserStore = defineStore('browser', () => {
         ])
         settingsCache = nextSettings
         tabsCache = nextTabs
+        initReady = true
       })().catch((err) => {
         // 订阅失败允许下次重试；不让调用方出现未处理拒绝。
+        initReady = false
         initPromise = null
         applyTarget = null
         applySettingsTarget = null
@@ -114,6 +118,7 @@ export const useBrowserStore = defineStore('browser', () => {
       initPromise = pending
     }
     return pending.then(() => {
+      if (!initReady) return
       settings.value = { ...settingsCache }
       enabled.value = settingsCache.enabled
       for (const tab of tabsCache) {
@@ -335,6 +340,7 @@ export function disposeBrowserStore(): void {
     activityUnlisten = null
   }
   initPromise = null
+  initReady = false
   applyTarget = null
   applySettingsTarget = null
   applyActivityTarget = null

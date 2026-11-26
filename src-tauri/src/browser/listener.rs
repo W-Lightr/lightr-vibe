@@ -19,10 +19,11 @@ pub struct ProbedListener {
 #[allow(dead_code)]
 pub const WORKDIR_AVAILABLE: bool = false;
 
-/// URL 是否指向带端口的 loopback 地址。
+/// URL 是否指向 loopback 地址；返回其实际监听端口。
 ///
-/// 只有 `localhost`、`127.0.0.0/8`、`::1`（含 `[::1]`）被认作 loopback；
-/// 端口缺省时返回 `None`，不做 scheme 默认端口猜测。
+/// 只有 `localhost`、`127.0.0.0/8`、`::1`（含 `[::1]`）被认作 loopback。
+/// 端口缺省时按 scheme 取默认端口（http 80 / https 443），因为那仍是真实的
+/// 监听端口；未知 scheme 或无法解析时返回 `None`。
 pub fn loopback_port(url: &str) -> Option<u16> {
     let url = tauri::Url::parse(url).ok()?;
     // `host_str()` 对 IPv6 可能是 `[::1]` 或 `::1`，两种都接受。
@@ -39,7 +40,9 @@ pub fn loopback_port(url: &str) -> Option<u16> {
     if !is_loopback {
         return None;
     }
-    url.port()
+    // 默认端口（http 80 / https 443）也是真实监听端口；`port()` 会返回 None，
+    // 导致 loopback 授权漏掉 pin。
+    url.port_or_known_default()
 }
 
 /// 探测监听该端口的程序。
@@ -257,15 +260,17 @@ mod tests {
         assert_eq!(loopback_port("http://127.5.5.5:8080/"), Some(8080));
         assert_eq!(loopback_port("http://[::1]:1420/"), Some(1420));
         assert_eq!(loopback_port("https://localhost:8443/"), Some(8443));
+        // 默认端口也要返回端口，否则 loopback 授权不会挂监听 pin。
+        assert_eq!(loopback_port("http://localhost/"), Some(80));
+        assert_eq!(loopback_port("http://[::1]/"), Some(80));
+        assert_eq!(loopback_port("http://127.0.0.1/"), Some(80));
+        assert_eq!(loopback_port("https://localhost/"), Some(443));
     }
 
     #[test]
-    fn loopback_port_rejects_non_local_or_portless() {
+    fn loopback_port_rejects_non_local_or_invalid() {
         assert_eq!(loopback_port("http://example.com:5000/"), None);
         assert_eq!(loopback_port("https://example.com/"), None);
-        assert_eq!(loopback_port("http://localhost/"), None);
-        assert_eq!(loopback_port("http://[::1]/"), None);
-        assert_eq!(loopback_port("http://127.0.0.1/"), None);
         assert_eq!(loopback_port("about:blank"), None);
         assert_eq!(loopback_port("not a url"), None);
     }

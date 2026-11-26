@@ -59,11 +59,8 @@ pub struct ConsoleEntry {
     pub level: ConsoleLevel,
     pub source: ConsoleSource,
     pub text: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub line: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub column: Option<u32>,
     /// 始终为 `true`：v1 只接纳顶层 frame 的行。
     pub top: bool,

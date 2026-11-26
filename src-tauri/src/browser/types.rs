@@ -87,6 +87,9 @@ pub struct BrowserSettings {
     /// 用户新开标签首次提交可授权 origin 时套用的默认级别。
     #[serde(default)]
     pub default_agent_grant: GrantLevel,
+    /// 脚本执行占位：只持久化，不接任何执行路径（PRD R8）。
+    #[serde(default)]
+    pub eval_enabled: bool,
     /// `browser_snapshot` 未显式传 `maxChars` 时的默认预算。
     #[serde(default = "snapshot_default")]
     pub snapshot_max_chars: usize,
@@ -99,6 +102,7 @@ impl Default for BrowserSettings {
             enabled: false,
             tools_enabled: false,
             default_agent_grant: GrantLevel::None,
+            eval_enabled: false,
             snapshot_max_chars: snapshot_default(),
         }
     }

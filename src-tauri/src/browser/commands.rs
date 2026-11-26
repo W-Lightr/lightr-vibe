@@ -405,6 +405,11 @@ fn grant_sync(
             .update_state(tab_id, |state| state.agent_grant = None)
             .ok_or_else(|| no_such_tab(tab_id))?;
         events::emit_state(app, state.clone());
+        // 撤销后清掉隔离世界里的脚本包，满足「未共享标签不存在 __lightrAgent」。
+        // 锁外、best-effort：世界可能尚未安装或页面正在销毁，失败不改变结果。
+        if let Some(handle) = registry.surface(tab_id) {
+            let _ = super::read::eval_raw(&handle, "delete globalThis.__lightrAgent");
+        }
         return Ok(state);
     }
 

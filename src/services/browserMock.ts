@@ -339,12 +339,12 @@ export const browserMock = {
     generation?: string,
   ): Promise<CaptureOutcome> {
     const tab = requireTab(tabId)
-    requireGrant(tab, 'capture')
-    // ref 与 generation 必须同时出现或同时缺省（Rust 在命令层拒绝半个）。
+    // 参数成对校验在授权检查之前：Rust 命令层先构造 target，参数错误不产生
+    // activity，也不泄露标签是否存在授权。
     if ((ref && !generation) || (!ref && generation)) {
-      recordActivity(tab.state.id, 'capture', 'failed')
       throw staleRef('ref 与 generation 必须同时出现或同时缺省')
     }
+    requireGrant(tab, 'capture')
     recordActivity(tab.state.id, 'capture', 'done')
     return {
       mime: 'image/png',

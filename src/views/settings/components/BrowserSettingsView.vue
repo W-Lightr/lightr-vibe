@@ -88,7 +88,7 @@ function onDefaultGrant(value: string): Promise<void> {
           <NSwitch
             :value="store.settings.enabled"
             :loading="saving"
-            :disabled="!store.initialized"
+            :disabled="controlsDisabled"
             @update:value="onToggleEnabled"
           />
         </div>
@@ -145,7 +145,7 @@ function onDefaultGrant(value: string): Promise<void> {
               下一子任务启用；当前版本不执行脚本。
             </p>
           </div>
-          <NSwitch :value="false" disabled />
+          <NSwitch :value="store.settings.evalEnabled" disabled />
         </div>
       </section>
 

@@ -78,6 +78,7 @@ mod tests {
         assert_eq!(settings, BrowserSettings::default());
         assert!(!settings.tools_enabled);
         assert_eq!(settings.default_agent_grant, GrantLevel::None);
+        assert!(!settings.eval_enabled);
         assert_eq!(settings.snapshot_max_chars, 40000);
     }
 
@@ -89,6 +90,7 @@ mod tests {
             enabled: true,
             tools_enabled: true,
             default_agent_grant: GrantLevel::Read,
+            eval_enabled: true,
             snapshot_max_chars: 20000,
         };
         write_at(&path, &written).unwrap();

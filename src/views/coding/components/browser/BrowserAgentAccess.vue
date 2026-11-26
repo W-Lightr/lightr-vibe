@@ -37,7 +37,7 @@ watch(
 
 const ACTION_LABELS: Record<BrowserActivity['action'], string> = {
   read: '读取快照',
-  console: '读取日志',
+  console: '读取控制台',
   capture: '截图',
 }
 
