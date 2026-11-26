@@ -47,10 +47,22 @@ export interface BrowserTabState {
  */
 export type { BrowserSettings } from './settings'
 
-/** 一次 Agent 读取的活动记录（`browser://activity` 载荷）。 */
+/**
+ * Agent 动作的统一枚举（design §9）。读工具用 `read`/`console`/`capture`，
+ * 导航工具用 `open_tab`/`navigate`/`close_tab`；后续阶段的动作在同一联合里追加。
+ */
+export type BrowserActivityAction =
+  | 'read'
+  | 'console'
+  | 'capture'
+  | 'open_tab'
+  | 'navigate'
+  | 'close_tab'
+
+/** 一次 Agent 读取/动作的活动记录（`browser://activity` 载荷）。 */
 export interface BrowserActivity {
   tabId: string
-  action: 'read' | 'console' | 'capture'
+  action: BrowserActivityAction
   outcome: 'done' | 'refused' | 'failed'
   /** 宿主 Unix 毫秒。 */
   at: number

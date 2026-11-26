@@ -167,7 +167,10 @@ fn classify(wire_kind: &str) -> Option<(CompanionKind, Dispatch)> {
         "browser_list_tabs"
         | "browser_snapshot"
         | "browser_console_messages"
-        | "browser_screenshot" => Some((CompanionKind::Browser, Dispatch::Browser)),
+        | "browser_screenshot"
+        | "browser_open_tab"
+        | "browser_navigate"
+        | "browser_close_tab" => Some((CompanionKind::Browser, Dispatch::Browser)),
         _ => None,
     }
 }

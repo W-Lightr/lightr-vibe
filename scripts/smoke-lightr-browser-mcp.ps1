@@ -20,12 +20,20 @@ $toolsListRequest = '{"jsonrpc":"2.0","id":"smoke-tools-list","method":"tools/li
 $unknownToolRequest = '{"jsonrpc":"2.0","id":"smoke-unknown-tool","method":"tools/call","params":{"name":"browser_click","arguments":{"tabId":"tab-1"}}}'
 $unpairedRefRequest = '{"jsonrpc":"2.0","id":"smoke-unpaired-ref","method":"tools/call","params":{"name":"browser_screenshot","arguments":{"tabId":"tab-1","ref":"18"}}}'
 $bridgeFailureRequest = '{"jsonrpc":"2.0","id":"smoke-bridge-failure","method":"tools/call","params":{"name":"browser_snapshot","arguments":{"tabId":"tab-1"}}}'
+$openTabMissingUrlRequest = '{"jsonrpc":"2.0","id":"smoke-open-missing-url","method":"tools/call","params":{"name":"browser_open_tab","arguments":{}}}'
+$longUrl = ('x' * 2049)
+$openTabLongUrlRequest = "{`"jsonrpc`":`"2.0`",`"id`":`"smoke-open-long-url`",`"method`":`"tools/call`",`"params`":{`"name`":`"browser_open_tab`",`"arguments`":{`"url`":`"$longUrl`"}}}"
+$navigateMissingUrlRequest = '{"jsonrpc":"2.0","id":"smoke-navigate-missing-url","method":"tools/call","params":{"name":"browser_navigate","arguments":{"tabId":"tab-1"}}}'
+$closeTabMissingIdRequest = '{"jsonrpc":"2.0","id":"smoke-close-missing-id","method":"tools/call","params":{"name":"browser_close_tab","arguments":{}}}'
 
 $expectedTools = @(
   'browser_list_tabs',
   'browser_snapshot',
   'browser_console_messages',
-  'browser_screenshot'
+  'browser_screenshot',
+  'browser_open_tab',
+  'browser_navigate',
+  'browser_close_tab'
 )
 
 # MCP stdio is UTF-8 by spec. Windows PowerShell 5.1 decodes child stdout with
@@ -107,8 +115,8 @@ if ($init.result.serverInfo.name -ne 'lightr-browser') {
 # --- b. tools/list enabled -------------------------------------------------
 $list = Invoke-Companion -ToolsEnabled 'true' -Payload $toolsListRequest
 $names = @($list.result.tools | ForEach-Object { $_.name })
-if ($names.Count -ne 4) {
-  throw "tools/list (enabled) returned $($names.Count) tools, expected 4: $($names -join ', ')"
+if ($names.Count -ne 7) {
+  throw "tools/list (enabled) returned $($names.Count) tools, expected 7: $($names -join ', ')"
 }
 $missing = @($expectedTools | Where-Object { $_ -notin $names })
 if ($missing.Count -gt 0) {
@@ -153,5 +161,29 @@ if ($failure.result.isError -ne $true) {
   throw 'tools/call against an unreachable bridge did not set result.isError = true'
 }
 
+# --- g. open_tab requires url --------------------------------------------
+$missingUrl = Invoke-Companion -ToolsEnabled 'true' -Payload $openTabMissingUrlRequest
+if ($missingUrl.error.code -ne -32602) {
+  throw "browser_open_tab without url returned error code $($missingUrl.error.code), expected -32602"
+}
+
+# --- h. open_tab url length boundary (2049 > 2048) -----------------------
+$longUrlResult = Invoke-Companion -ToolsEnabled 'true' -Payload $openTabLongUrlRequest
+if ($longUrlResult.error.code -ne -32602) {
+  throw "browser_open_tab with a 2049-char url returned error code $($longUrlResult.error.code), expected -32602"
+}
+
+# --- i. navigate requires both tabId and url -----------------------------
+$navigateMissingUrl = Invoke-Companion -ToolsEnabled 'true' -Payload $navigateMissingUrlRequest
+if ($navigateMissingUrl.error.code -ne -32602) {
+  throw "browser_navigate without url returned error code $($navigateMissingUrl.error.code), expected -32602"
+}
+
+# --- j. close_tab requires tabId -----------------------------------------
+$closeMissingId = Invoke-Companion -ToolsEnabled 'true' -Payload $closeTabMissingIdRequest
+if ($closeMissingId.error.code -ne -32602) {
+  throw "browser_close_tab without tabId returned error code $($closeMissingId.error.code), expected -32602"
+}
+
 Write-Host "Companion browser MCP smoke passed ($Configuration): $companion"
-Write-Host "  initialize / tools-list enabled($($names.Count)) / tools-list disabled(0) / unknown tool(-32602) / unpaired ref(-32602) / bridge failure(isError)"
+Write-Host "  initialize / tools-list enabled($($names.Count)) / tools-list disabled(0) / unknown tool(-32602) / unpaired ref(-32602) / nav params(-32602) / bridge failure(isError)"

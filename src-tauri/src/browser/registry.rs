@@ -21,6 +21,10 @@ pub enum OpenSource {
     /// 弹窗创建的标签；Phase 3 的默认授权与事件接入后才会构造。
     #[allow(dead_code)]
     Popup,
+    /// Agent 经 MCP `browser_open_tab` 打开的标签。即使 `defaultAgentGrant`
+    /// 为 `read` / `control`，也**绝不**套用默认授权：Agent 不能替用户分享标签
+    /// （AC10 要求新标签保持未共享）。
+    Agent,
 }
 
 /// 单个标签的宿主状态。
@@ -34,7 +38,7 @@ pub struct BrowserTab {
     pub visible: bool,
     /// 创建顺序，用于 `list_tabs` 稳定排序。
     pub ordinal: u64,
-    /// 标签由用户打开还是弹窗创建。
+    /// 标签的来源：用户从 UI 打开、弹窗创建，或 Agent 经 MCP 打开。
     pub open_source: OpenSource,
     /// `defaultAgentGrant` 是否已套用过；每个标签最多一次。
     pub default_grant_applied: bool,

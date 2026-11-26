@@ -39,6 +39,16 @@ const ACTION_LABELS: Record<BrowserActivity['action'], string> = {
   read: '读取快照',
   console: '读取控制台',
   capture: '截图',
+  open_tab: '打开标签',
+  navigate: '导航',
+  close_tab: '关闭标签',
+}
+
+/** 未知 action（后续阶段新增）原样显示，避免渲染 undefined。 */
+function actionLabel(action: string): string {
+  return Object.prototype.hasOwnProperty.call(ACTION_LABELS, action)
+    ? ACTION_LABELS[action as BrowserActivity['action']]
+    : action
 }
 
 const OUTCOME_LABELS: Record<BrowserActivity['outcome'], string> = {
@@ -130,7 +140,7 @@ function renderActivity(): VNodeChild {
         h(
           'span',
           { class: 'min-w-0 truncate text-neutral-600' },
-          `${ACTION_LABELS[item.action]} · ${OUTCOME_LABELS[item.outcome]}`,
+          `${actionLabel(item.action)} · ${OUTCOME_LABELS[item.outcome]}`,
         ),
         h('span', { class: 'shrink-0 text-neutral-400' }, relativeTime(item.at)),
       ],

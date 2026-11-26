@@ -153,8 +153,9 @@ pub fn main_frame_commit(app: &AppHandle, tab_id: &str, url: &str) {
 
 /// 默认授权是否应在本轮提交套用（design §4.6）。
 ///
-/// 只作用于用户主动打开的标签的**首次可授权 origin**：弹窗、后续导航、已有
-/// grant、不可授权 origin 都不套用。
+/// 只作用于用户主动打开的标签的**首次可授权 origin**：弹窗、Agent 经 MCP 打开的
+/// 标签、后续导航、已有 grant、不可授权 origin 都不套用。`Agent` 来源永远返回
+/// false——默认授权不能把 Agent 打开的标签自动共享（AC10）。
 fn default_grant_decision(
     level: GrantLevel,
     source: OpenSource,
@@ -189,6 +190,20 @@ mod tests {
             false,
             true
         ));
+    }
+
+    #[test]
+    fn default_grant_skips_agent_opened_tabs() {
+        // Agent 经 MCP 打开的标签在任何默认级别下都不得自动共享。
+        for level in [GrantLevel::Read, GrantLevel::Control] {
+            assert!(!default_grant_decision(
+                level,
+                OpenSource::Agent,
+                false,
+                false,
+                true
+            ));
+        }
     }
 
     #[test]

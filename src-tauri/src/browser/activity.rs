@@ -13,7 +13,8 @@ use super::events;
 #[serde(rename_all = "camelCase")]
 pub struct BrowserActivityPayload {
     pub tab_id: String,
-    /// `read`（快照）/ `console` / `capture`。
+    /// `read`（快照）/ `console` / `capture`（读工具）、`open_tab` / `navigate` /
+    /// `close_tab`（导航工具）；后续动作在同一枚举字符串空间内追加。
     pub action: &'static str,
     /// `done` / `refused` / `failed`。
     pub outcome: &'static str,

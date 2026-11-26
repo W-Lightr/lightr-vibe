@@ -45,6 +45,37 @@ pub async fn browser_open_tab(
     profile_id: Option<String>,
     kind: Option<TabKind>,
 ) -> Result<BrowserTabState, BrowserCommandError> {
+    // 人类从 UI 打开的标签套用默认授权（design §4.6）。
+    open_tab_in_window(&app, &window, url, profile_id, kind, OpenSource::User)
+}
+
+/// `browser_open_tab` 的可复用核心：owner 取工作区主窗口。
+///
+/// 供 MCP 伴生工具直接调用，不经前端 `invoke`。建表面会泵主线程消息循环，本
+/// 函数必须在**非主线程**调用——Tauri 命令在异步运行时执行，bridge 在独立线程
+/// 处理，两者都满足；内部 `surface_child::create` 通过 `run_on_main` 回到主线程
+/// 并等待，绝不阻塞 UI 线程。
+pub fn open_tab_core(
+    app: &AppHandle,
+    url: Option<String>,
+    profile_id: Option<String>,
+    kind: Option<TabKind>,
+    open_source: OpenSource,
+) -> Result<BrowserTabState, BrowserCommandError> {
+    let window = app
+        .get_webview_window("main")
+        .ok_or_else(|| open_failed("找不到工作区主窗口，无法打开浏览器标签"))?;
+    open_tab_in_window(app, &window, url, profile_id, kind, open_source)
+}
+
+fn open_tab_in_window(
+    app: &AppHandle,
+    window: &WebviewWindow,
+    url: Option<String>,
+    profile_id: Option<String>,
+    kind: Option<TabKind>,
+    open_source: OpenSource,
+) -> Result<BrowserTabState, BrowserCommandError> {
     if window.label() != "main" {
         return Err(open_failed(format!(
             "浏览器只能在工作区主窗口打开（当前窗口 {}）",
@@ -98,14 +129,14 @@ pub async fn browser_open_tab(
         }),
         visible: false,
         ordinal,
-        open_source: OpenSource::User,
+        open_source,
         default_grant_applied: false,
         epoch: 0,
         console: super::console::ConsoleRing::new(cfg!(windows)),
     });
     let created = surface_child::create(
-        &app,
-        &window,
+        app,
+        window,
         &tab_id,
         &label,
         Bounds {
@@ -140,15 +171,20 @@ pub async fn browser_open_tab(
         }
     }
     let state = registry.state(&tab_id).unwrap_or(state);
-    events::emit_state(&app, state.clone());
+    events::emit_state(app, state.clone());
     Ok(state)
 }
 
 /// 关闭标签。对不存在的标签幂等成功，避免关闭竞态刷错误。
 #[tauri::command]
 pub async fn browser_close(app: AppHandle, tab_id: String) -> Result<(), BrowserCommandError> {
+    close_core(&app, &tab_id)
+}
+
+/// `browser_close` 的可复用核心。幂等：标签不存在也返回成功。
+pub fn close_core(app: &AppHandle, tab_id: &str) -> Result<(), BrowserCommandError> {
     let registry = app.state::<BrowserRegistry>();
-    if let Some(tab) = registry.take(&tab_id) {
+    if let Some(tab) = registry.take(tab_id) {
         if let Some(surface) = tab.surface {
             let _ = surface.close();
         }
@@ -208,20 +244,33 @@ pub async fn browser_navigate(
     tab_id: String,
     url: String,
 ) -> Result<BrowserTabState, BrowserCommandError> {
-    let normalized = policy::normalize_address(&url)?;
+    navigate_core(&app, &tab_id, &url)
+}
+
+/// `browser_navigate` 的可复用核心：地址白名单只经 `policy::normalize_address`。
+///
+/// 锁纪律：`registry.surface` / `update_state` 各自取放锁，返回后不再持锁；
+/// 真正导航在主线程之外发生。导航到不同 origin 后的授权撤销由
+/// `hooks::main_frame_commit` 在主框架提交时完成。
+pub fn navigate_core(
+    app: &AppHandle,
+    tab_id: &str,
+    url: &str,
+) -> Result<BrowserTabState, BrowserCommandError> {
+    let normalized = policy::normalize_address(url)?;
     let registry = app.state::<BrowserRegistry>();
     let surface = registry
-        .surface(&tab_id)
-        .ok_or_else(|| no_such_tab(&tab_id))?;
-    let state = registry.update_state(&tab_id, |state| {
+        .surface(tab_id)
+        .ok_or_else(|| no_such_tab(tab_id))?;
+    let state = registry.update_state(tab_id, |state| {
         state.url = Some(normalized.as_str().to_string());
         state.origin = policy::origin_of(&normalized);
         state.loading = true;
     });
     let Some(state) = state else {
-        return Err(no_such_tab(&tab_id));
+        return Err(no_such_tab(tab_id));
     };
-    events::emit_state(&app, state.clone());
+    events::emit_state(app, state.clone());
     surface
         .navigate(normalized.as_str())
         .map_err(|err| open_failed(format!("导航失败：{err}")))?;
