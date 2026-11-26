@@ -1,0 +1,18 @@
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "lib": ["ES2020", "DOM", "DOM.Iterable"],
+    "types": [],
+    "paths": {
+      "@isomorphic/builtins": ["./vendor/playwright/utils/isomorphic/builtins.ts"],
+      "@isomorphic/stringUtils": ["./vendor/playwright/utils/isomorphic/stringUtils.ts"],
+      "@isomorphic/ariaSnapshot": ["./vendor/playwright/utils/isomorphic/ariaSnapshot.ts"]
+    }
+  },
+  "include": ["src/**/*.ts"]
+}

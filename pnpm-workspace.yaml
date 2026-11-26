@@ -7,3 +7,5 @@ packages: []
 nodeLinker: hoisted
 storeDir: H:/AI/Light-vibe/lightr-vibe/.pnpm-store
 packageImportMethod: hardlink
+allowBuilds:
+  esbuild: true

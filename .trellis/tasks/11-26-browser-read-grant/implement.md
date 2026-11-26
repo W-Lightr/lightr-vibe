@@ -48,6 +48,34 @@ Phase 1 与 Phase 2 可由两人并行；Phase 3 必须等两者完成；Phase 4
 | 0.11 | `acp.rs` 的 ask 监听/ token 调用点 | 可抽离 | 记录调用点清单 |
 | 0.12 | `Cargo.toml` / 打包脚本 | 已有 ask `[[bin]]` 与 smoke | 记录扩展点 |
 
+### 核对结果
+
+核对基线：`feat/skills-mcp-management` 工作树，surface 子任务已合并（提交 `4468ce1`）。以下路径均相对仓库根；行号以核对时文件为准。
+
+| 编号 | 结论 | 证据 | 缺失时的补法 / 备注 |
+|---|---|---|---|
+| 0.1 | 部分存在 | `src-tauri/src/browser/registry.rs:17-29`：`BrowserTab { state, surface, last_bounds, visible, ordinal, generation }` | `agent_grant` 不在 `BrowserTab` 顶层，而在 `state.agent_grant`（`types.rs:60-61`）；`handle` 即 `surface: Option<BrowserSurface>`（`:21`）；`epoch` 语义由 `generation` + `bump_generation`（`:139-144`）承担。**缺失**：`console`、`open_source`、`default_grant_applied`。补法：Phase 2/3 在 `BrowserTab` 增量加 `console: ConsoleRing`、`open_source: OpenSource`、`default_grant_applied: bool`，并复用 `generation` 作为 host epoch（必要时加 `epoch()` 只读别名）；只加字段，不改 `BrowserTabState` 与任何已发布命令的入参/返回。 |
+| 0.2 | 部分存在（缺 `awaitPromise`） | `surface.rs:87-95` → `surface_child.rs:264-272` → `shim/windows.rs:385-421` | `eval_in_world` 已按 `lightr` 世界的 `contextId` 求值并 `returnByValue:true`，回调收到的是 `JSON.stringify({ok,value})` 字符串信封；**没有** `awaitPromise`，表达式按同步求值（`:395-403`）。补法：Phase 3 在 shim 增量加 `await_promise: bool` 参数（`Runtime.evaluate` 置 `awaitPromise:true`），默认 `false` 以保持现有 `browser_debug_world_eval` 行为不变；不改命令对外形状。 |
+| 0.3 | 缺失 | 全仓 `capture_png` 无匹配 | Phase 3 在 `shim/windows.rs` 增量补 `capture_png(webview) -> Vec<u8>`（CDP `Page.captureScreenshot` + base64 解码，主线程 `call_and_wait`），经 `surface_child`/`surface` 暴露；不触碰导航、bounds、可见性等既有语义。 |
+| 0.4 | 存在（内部化） | `shim/windows.rs:198-214` 创建 `worldName: "lightr"` 的隔离世界并记 `state.main_world_context`；`:385-394` 的 `eval_in_world` 直接取该 context | 没有公开的 `context_id_for_world`，但 `eval_in_world` 已固定落在 `lightr` 世界，无需补公开 API。 |
+| 0.5 | 缺失（无显式 commit 钩子） | `hooks.rs:11,50` 只有 `page_load` / `title_changed`；`surface_child.rs:147-156` 用 `with_on_page_load_handler` 传 `Started/Finished`；`shim/windows.rs:159` 订阅 `Page.frameNavigated`，`:354` 仅用于主 frame id/context 维护 | `Started` 是导航开始、`Finished` 是加载完成，均不等同主框架提交。补法：Phase 3 在 shim `Page.frameNavigated` 的无 `parentId` 分支触发新增的 `hooks::main_frame_commit(app, tab_id, url, origin)`（把 app/tab_id 通过 `SurfaceState` 的回调槽传入），做 epoch+1、console.clear、origin 变化清 grant、默认授权一次性套用。属新增回调点，不改导航/标题/截图语义与任何命令返回。 |
+| 0.6 | 缺失 | `shim/windows.rs:154-161` 只订阅 `Runtime.executionContextCreated/Destroyed/Cleared`、`Runtime.bindingCalled`、`Page.frameNavigated` | 无 `subscribe_console`，也未订阅 `Runtime.consoleAPICalled` / `Runtime.exceptionThrown` / `Log.entryAdded`。补法：Phase 3 在 `shim/windows.rs` 增量 `subscribe_console(handle, sink)`，按 top-frame execution context 过滤后写入 registry 的 `ConsoleRing`；不改变既有事件处理。 |
+| 0.7 | 存在 | Rust `types.rs:49-62`（`agent_grant: Option<AgentGrant>` + `#[serde(default)]`）；前端 `src/types/browser.ts:17-30` | 前端 `AgentGrant.level` 目前为 `GrantLevel`（含 `'none'`），design §3.2 要求 `AgentGrantLevel`（排除 `none`）。属 Phase 5 类型收紧，不改 wire 形状；Rust 侧 `grant` 永不写 `None`。 |
+| 0.8 | 存在 | `src/services/browserService.ts:24`（含 `getSettings`/`setSettings`/`onSettings`）；`src/stores/browser.ts:13-14,65`（`listen` 单例与 `disposeBrowserStore`） | 读取命令与 `browser://activity` 在 Phase 5 追加到同一 service/store，不新建并行基座。 |
+| 0.9 | 存在可挂载点（无具名插槽） | `src/views/coding/components/browser/BrowserToolbar.vue:45-99`：`flex` 行，地址输入 `flex-1`，尾部为按钮 | Phase 5 在行尾追加 `BrowserAgentAccess` 即可；窄宽度折叠由组件自身处理，不需改 surface。 |
+| 0.10 | 存在，但状态与 implement.md 期望不同 | `src/views/settings/components/SettingsMenu.vue:51` 已是 `enabled: true`；`SettingsView.vue:13,76` 已有 `browser` 分支；`src/views/settings/components/BrowserSettingsView.vue` 已存在（surface 期为 `browser.enabled` 新建） | Phase 5 不新建重复文件，直接在既有 `BrowserSettingsView.vue` 增量加“工具组 / 默认授权 / eval 占位”三个控件；保持现有总开关行为。 |
+| 0.11 | 可抽离 | `src-tauri/src/acp.rs`（单文件，无 `src-tauri/src/acp/` 目录）：`ensure_ask_listener:1526`、`register_ask_token:1557`、`unregister_ask_token:1566`、`handle_ask_connection:1718`；调用点 `1395/2070-2071/2119` | Phase 4 的 `companion_bridge` 需以 `#[path = "acp/companion_bridge.rs"] mod companion_bridge;` 或把 `acp.rs` 改为 `acp/mod.rs`（后者改动面大，优先前者）；ask 工具名/结果形状/委派控制保持不变。 |
+| 0.12 | 存在扩展点 | `src-tauri/Cargo.toml:21-23` 已有 `lightr-ask-mcp` `[[bin]]`；`scripts/prepare-tauri-build.mjs:76,96` 构建并 smoke ask；`tauri-dev.bat` 构建 debug ask + smoke | Phase 4 追加第二个 `[[bin]]`、prepare 中 `browser:agent:check` + 双 bin 构建 + 双 smoke、`tauri-dev.bat` 同步；不影响 ask 既有链路。 |
+
+补充事实：
+
+- 构建依赖 `esbuild` 与 `playwright-core` 当前**不在** `node_modules`，也不在 `pnpm-lock.yaml`；Phase 1 需先写入根 `devDependencies` 再 `pnpm install`。
+- `pnpm-workspace.yaml` 的 `packages: []`，`browser-agent/` 不会被工作区解析；构建直接用根 `node_modules`，符合设计。
+- 工作树仅有 `.trellis/tasks/11-26-browser-read-grant/task.json` 的用户修改，本次核对未触碰。
+- 基线验证（改动前）：`cargo check --manifest-path src-tauri/Cargo.toml` 通过（exit 0，1.04s 缓存命中）；`pnpm build` 通过（exit 0）。Phase 1 只改前端依赖与新增文件，未触碰 Rust，收尾时 `pnpm build` 再次通过。
+
+**对外语义影响**：0.1–0.6 的补法全部是“新增字段 / 新增 shim 入口 / 新增回调点”，默认路径（`await_promise=false`、无 commit 回调时的旧行为、无 console 订阅）保持原样；不修改任何已发布 Tauri 命令的名称、参数或返回结构，也不改变导航白名单、bounds、可见性、标题与设置读写行为。
+
 ### 验证命令
 
 ```powershell
