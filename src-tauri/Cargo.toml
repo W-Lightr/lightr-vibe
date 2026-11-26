@@ -22,6 +22,12 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 name = "lightr-ask-mcp"
 path = "src/bin/lightr_ask_mcp.rs"
 
+# 伴生 MCP 浏览器进程（task 11-26-browser-read-grant）：只读工具组，经回环 socket
+# 回调主进程的三个 agent_*_core。独立 bin（std + serde_json，不链接 tauri）。
+[[bin]]
+name = "lightr-browser-mcp"
+path = "src/bin/lightr_browser_mcp.rs"
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
