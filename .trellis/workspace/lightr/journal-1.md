@@ -238,3 +238,25 @@
 ### Status
 
 [OK] **Completed（MCP 握手待专项修复；GUI/provider 手工冒烟待执行）**
+
+
+## Session 11: Skills/MCP 管理收尾与 Agent 检测节流
+<!-- trellis-session: v=2 fp=20378a2148f9f629 -->
+
+**Date**: 2026-11-26
+**Task**: Skills/MCP 管理收尾与 Agent 检测节流
+**Branch**: `feat/skills-mcp-management`
+
+### Summary
+
+完成 Skills/MCP 设置页：Codex 黑白卡片、悬浮操作、MCP JSON 导入与复制、新建技能支持 Markdown 正文；Agent 检测改为每次启动仅一次并复用缓存。验证：vue-tsc、pnpm build、cargo test 200 通过。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `bdc3fb1` | feat(settings): 技能与 MCP 管理 |
+
+### Status
+
+[OK] **Completed**
