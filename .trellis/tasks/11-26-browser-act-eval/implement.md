@@ -184,6 +184,27 @@ pnpm build
 
 ---
 
+### Phase 4 完成记录（2026-11-26，导航切片）
+
+用户要求先交付「Agent 打开/导航内置浏览器」，因此本轮只执行 Phase 0 + Phase 4；
+Phase 1–3、5–7 未实现，任务保持 `in_progress`。
+
+- 新增 MCP 工具：`browser_open_tab` / `browser_navigate` / `browser_close_tab`，
+  schema 共 7 项；url `1..2048`，tabId 非空，`additionalProperties:false`。
+- `commands.rs` 抽出 `open_tab_core` / `navigate_core` / `close_core`，MCP 直接调用，
+  不经前端 `invoke`；Tauri 命令签名与行为不变。
+- `OpenSource::Agent`：MCP 打开的标签不套用默认授权（即使 `defaultAgentGrant=control`），
+  新标签保持未共享；`project_nav_tab` 复用 `project_tab`，未共享只输出 5 个基础字段。
+- 活动：`open_tab` / `navigate` / `close_tab` 每次尝试（含失败与工具组关闭）都 emit；
+  前端 `BrowserActivityAction`、活动文案与未知 action 原样回退已补齐。
+- AC10 slug 偏差：`policy` 对 `file:` 等返回 `browser_bad_address`，MCP 边界按契约
+  重映射为 `browser_blocked`；未改 `policy.rs`。空串在参数层以 `-32602` 拒绝。
+- 验证：`cargo check --all-targets`（0 warning）、`cargo test browser::` 102 passed、
+  `cargo test --bin lightr-browser-mcp` 14 passed、`pnpm smoke:browser-mcp`（7 工具 +
+  导航参数用例）、`pnpm smoke:ask-mcp`、`pnpm build` 全通过。
+- 未完成：真实 WebView2 手工 E2E（打开 → 内置浏览器可见 → 未共享不泄露 title/url）；
+  Phase 1–3、5–7 的动作/eval 能力。
+
 ## Phase 5 — `browser_eval` 后端（`eval.rs` + `confirm.rs`）
 
 **目标**：页面主世界执行、三重门禁、长度/超时/单槽/确认、地址独立读取与结果扣留。

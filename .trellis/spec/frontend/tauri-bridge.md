@@ -2242,11 +2242,12 @@ if let Some(state) = state {
 > **Gotcha**：`browser://state` 是单标签增量，不是列表快照。`initialize()` 先订阅再读
 > `browser_list_tabs()`，且只补缺失项——否则订阅后到达的新状态会被旧快照覆盖。
 
-## 浏览器读取与授权（`browser::read/snapshot/console/capture/agent` + `acp::companion_bridge` + 伴生 MCP，task 11-26-browser-read-grant）
+## 浏览器读取、导航与授权（`browser::read/snapshot/console/capture/agent` + `acp::companion_bridge` + 伴生 MCP，task 11-26-browser-read-grant / 11-26-browser-act-eval）
 
-Agent 读取内置浏览器页面的完整链路：用户按 origin 授权 → 隔离世界求值 → Tauri 命令
-或常驻 `lightr-browser-mcp` 伴生进程 → 回环 bridge → 只读结果。只有 **4 个只读工具**，
-不含点击/输入/导航/开关标签/任意脚本执行。
+Agent 读取与导航内置浏览器页面的完整链路：用户按 origin 授权 → 隔离世界求值或表面导航 →
+Tauri 命令或常驻 `lightr-browser-mcp` 伴生进程 → 回环 bridge → 只读/导航结果。当前有
+**4 个只读工具 + 3 个导航/开关标签工具**（`browser_open_tab` / `browser_navigate` /
+`browser_close_tab`）；点击、输入与任意脚本执行仍属于后续阶段。
 
 ### 1. Scope / Trigger
 
@@ -2280,7 +2281,10 @@ AgentGrant      = { level: AgentGrantLevel; origin: string; listener: ListenerId
 PageSnapshot    = { tabId; generation; tree; truncated; url }
 ConsoleReadout  = { url; entries: BrowserConsoleEntry[]; dropped; nextSince; more }
 CaptureOutcome  = { mime; data /*base64*/; width; height; url; region; clipped }
-BrowserActivity = { tabId; action:'read'|'console'|'capture';
+AgentNavTab     = { tabId; kind:'page'|'blank'; loading; canGoBack; canGoForward;
+                    title?; url? }   // title/url 仅在 grant 覆盖当前 origin 时出现
+BrowserActivity = { tabId; action:'read'|'console'|'capture'
+                                  |'open_tab'|'navigate'|'close_tab';
                     outcome:'done'|'refused'|'failed'; at /*Unix ms*/ }
 ```
 
@@ -2301,6 +2305,9 @@ browser_list_tabs()                              -> 标签投影数组
 browser_snapshot(tabId, maxChars?)               -> YAML 树 + generation
 browser_console_messages(tabId, since?, limit?, minLevel?) -> 行 + nextSince/dropped/more
 browser_screenshot(tabId, generation?, ref?, maxWidth?, format?) -> image block
+browser_open_tab(url 1..2048)                    -> AgentNavTab（新标签未共享）
+browser_navigate(tabId, url 1..2048)             -> AgentNavTab（按 grant 投影）
+browser_close_tab(tabId)                         -> { ok: true }（幂等）
 ```
 
 伴生进程：`lightr-browser-mcp --socket <addr> --token <t> --conn-id <id> --tools-enabled true|false`。
@@ -2322,7 +2329,9 @@ bridge 线格式：请求 `{kind, token, connId, arguments}`；响应 `{ok:true,
   重启同程序保留授权；换程序监听同端口则撤销并返回 `browser_grant_required`；
   多监听进程或无监听不建 pin（保留现有 grant）。
 - **默认授权**：`defaultAgentGrant` 只作用于**用户新开标签首次提交的可授权 origin**，
-  每个标签只套用一次；弹窗来源不套用；已有 grant 不覆盖。
+  每个标签只套用一次；弹窗与 **Agent 经 MCP 打开**（`OpenSource::Agent`）的标签不套用；
+  已有 grant 不覆盖。因此即使默认级别是 `control`，`browser_open_tab` 新建的标签
+  仍保持未共享，直到用户主动共享。
 - **读取两阶段**：准备阶段锁内取 `{origin, grant, epoch, handle}` → 解锁 probe →
   锁内复核 origin/grant → 解锁 eval/capture → 读后按 world 返回的 `url` 再复核 origin。
   任何阶段失败都发一条 activity。
@@ -2338,7 +2347,21 @@ bridge 线格式：请求 `{kind, token, connId, arguments}`；响应 `{ok:true,
   可选 JPEG；超过 3.5MB 按 0.8 逐步缩小重编码（最多 4 次）；截图后再读
   `location.href` 复核 origin。
 - **activity**：每次 snapshot/console/capture **尝试**都发一条，含 `refused` / `failed`；
-  `browser_list_tabs` 不发。前端按 tab 聚合、新记录在前、上限 50；不持久化。
+  `browser_list_tabs` 不发。导航工具同样每次尝试都发（含 `open_tab` / `navigate` /
+  `close_tab` 的失败与工具组关闭）；打开在分配标签前失败时 `tabId` 为空串。
+  前端按 tab 聚合、新记录在前、上限 50；不持久化。
+- **导航工具**：`browser_open_tab` / `browser_navigate` / `browser_close_tab` 复用
+  `commands.rs` 的 `open_tab_core` / `navigate_core` / `close_core`，不经前端 `invoke`；
+  owner 取主窗口。导航与关闭只受**工具组开关**约束，不要求 `Control`；跨 origin
+  导航后的授权撤销仍由 `hooks::main_frame_commit` 完成。`close_core` 幂等。
+- **导航投影**：`AgentNavTab` 复用 `project_tab` 的授权判定；未共享或 grant 不覆盖
+  当前 origin 时只输出 `tabId/kind/loading/canGoBack/canGoForward`，共享后才补
+  `title/url`，任何级别都不输出 `origin`。`browser_open_tab` 新建标签一律
+  `OpenSource::Agent`，返回保持未共享。
+- **导航地址错误**：白名单仍由 `policy::normalize_address` 单点判断；MCP 边界把
+  `browser_bad_address` 中「可解析但 scheme 不在白名单」的输入（`file:` /
+  `javascript:` / `data:` / `ftp:` 等）重映射为 `browser_blocked`。空串在参数层即
+  以 `-32602` 拒绝；纯空白或不可解析地址仍是 `browser_bad_address`。
 - **工具组开关**：`toolsEnabled` 只有在 `enabled && toolsEnabled` 同时为真时才注入
   伴生 MCP。关闭后新会话无 `lightr-browser`；已建立会话的调用返回
   `browser_unavailable`（策略性结果，`isError:false`），不是传输错误。
@@ -2367,7 +2390,12 @@ bridge 线格式：请求 `{kind, token, connId, arguments}`；响应 `{ok:true,
 | `ref` 与 `generation` 只给一个 | `browser_stale_ref`（命令与 MCP 都是 `-32602`） |
 | WebView2 无 console 订阅 | `browser_read_failed`（“不支持 console 订阅”） |
 | 截图超尺寸 / 缩放后仍超体积 | `browser_read_failed` |
-| `toolsEnabled=false`，已有会话调用 | `browser_unavailable`，`isError:false` |
+| `toolsEnabled=false`，已有会话调用读工具 | `browser_unavailable`，`isError:false` |
+| `toolsEnabled=false`，已有会话调用导航工具 | `browser_unavailable` + 一条 `failed` activity |
+| `browser_open_tab` 新建标签 | `AgentNavTab` 未共享投影；默认授权不套用 |
+| 导航到非法 scheme（`file:` / `javascript:` / `data:` / `ftp:`） | `browser_blocked`，`isError:false` |
+| 导航 `url` 为空串 / 超过 2048 字符 | JSON-RPC `-32602`（空串不进入 policy） |
+| 导航 `url` 为纯空白或不可解析 | `browser_bad_address`，`isError:false` |
 | 伴生进程连不上 bridge | `isError:true`，非 JSON-RPC 错误 |
 | 未知工具 / 未知字段 / `limit` 0 或 201 / `maxWidth<64` | JSON-RPC `-32602` |
 | 错误 token / connId / 跨 kind | `{ok:false,error:"unauthorized"}` |
@@ -2383,9 +2411,15 @@ message 为空才用 slug fallback。
 - **Good**：用户在工具栏选“可读” → `browser_agent_grant` 写入并广播 state →
   MCP `browser_snapshot` 经 bridge 调 `agent_snapshot_core` → 返回 YAML + generation →
   前端活动列表出现“读取快照 · 完成”（由 `browser://activity` 驱动）。
+- **Good（导航）**：Agent 调 `browser_open_tab({url})` → `open_tab_core` 以
+  `OpenSource::Agent` 建标签 → 返回 5 个基础字段（无 title/url）→ 活动条出现
+  “打开标签 · 完成”；用户在内置浏览器看到页面后主动共享。
 - **Base**：设置里只开总开关、工具组关闭 → 新会话没有 `lightr-browser`；
-  旧会话调用得到 `browser_unavailable`；浏览与 `lightr-ask` 不受影响。
-- **Bad**：在 `companion_bridge` 里判断 grant；前端选择级别后先本地改徽标再等命令；
+  旧会话调用得到 `browser_unavailable`（导航调用同时留一条 `failed` activity）；
+  浏览与 `lightr-ask` 不受影响。
+- **Bad**：在 `companion_bridge` 里判断 grant；让 `browser_open_tab` 复用
+  `OpenSource::User`（默认授权会把 Agent 打开的标签自动共享）；导航成功结果直接
+  序列化 `BrowserTabState`（泄露 title/url/origin）；前端选择级别后先本地改徽标再等命令；
   console 读取在 registry 锁内 clone 整段文本；设置只 `setSettings({ enabled })`
   （serde 默认值会把工具组/默认授权/快照预算重置）；在 `Runtime.exceptionThrown`
   顶层读 `executionContextId`（它嵌在 `exceptionDetails` 里）。
@@ -2393,15 +2427,17 @@ message 为空才用 slug fallback。
 ### 6. Tests Required
 
 - `cargo test browser::`：`GrantLevel::allows` 矩阵、`covers` 精确匹配、
-  `grantable_origin`、loopback pin（同程序/换程序/无监听/多监听）、默认授权四条路径、
-  快照按行截断与硬上限、console ring（容量/seq/clear/since/limit/minLevel/dropped/
-  速率窗口/不可用）、capture 数学（scale/crop/clamp/region/clipped/maxWidth/体积重试）。
-- `cargo test browser::mcp`：4 个工具名、未知字段与越界参数 `-32602`、结果映射
-  （拒绝 `isError:false`、关闭 `browser_unavailable`）。
+  `grantable_origin`、loopback pin（同程序/换程序/无监听/多监听）、默认授权路径
+  （含 `OpenSource::Agent` 不套用）、快照按行截断与硬上限、console ring
+  （容量/seq/clear/since/limit/minLevel/dropped/速率窗口/不可用）、capture 数学
+  （scale/crop/clamp/region/clipped/maxWidth/体积重试）。
+- `cargo test browser::mcp`：7 个工具名、未知字段与越界参数 `-32602`、结果映射
+  （拒绝 `isError:false`、关闭 `browser_unavailable`）、`AgentNavTab` 三档 grant
+  键集合、导航 slug 映射（`bad_address` / `blocked` / `open_failed` / `no_such_tab`）。
 - `cargo test acp::companion_bridge`：Ask/Browser token 互斥、错误 connId 拒绝、
   常量时间比较、未知工具。
-- `cargo test --bin lightr-browser-mcp`（13 项）：initialize 形状、enabled 4 工具、
-  disabled 空、参数错误、bridge 失败映射。
+- `cargo test --bin lightr-browser-mcp`（14 项）：initialize 形状、enabled 7 工具、
+  disabled 空、参数错误（含导航 url/tabId 边界）、bridge 失败映射。
 - `pnpm smoke:ask-mcp` / `pnpm smoke:browser-mcp`：真实进程 + stdio，确认 UTF-8、
   16MiB 行上限、30s 超时与退出码。
 - `pnpm browser:agent:check`：bundle 可复现（字节数 + sha256 + vendor 文件数）。
@@ -2451,4 +2487,12 @@ if revoked {
 > **Gotcha**：MCP 的“拒绝”和“通信失败”是两种结果：未授权/工具组关闭是
 > `isError:false` 的结构化拒绝，只有 bridge/传输失败才是 `isError:true`。混用会让
 > Agent 把正常拒绝当成基础设施故障。
+>
+> **Gotcha**：`browser_open_tab` 不能复用 `OpenSource::User`。默认授权为
+> `read`/`control` 时，User 标签会在首次提交自动共享，Agent 就能替用户分享页面；
+> 必须用 `OpenSource::Agent` 并在 `default_grant_decision` 内拒绝。
+>
+> **Gotcha**：`policy::normalize_address` 对 `file:` 等一律返回 `browser_bad_address`；
+> MCP 契约要求 `browser_blocked`。重映射只放在 `browser::mcp` 边界，不要改
+> `policy.rs`（否则会改变 UI 命令的既有 slug 与测试）。
 
