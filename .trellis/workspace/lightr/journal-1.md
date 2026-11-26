@@ -260,3 +260,25 @@
 ### Status
 
 [OK] **Completed**
+
+
+## Session 12: 内置浏览器表面：原生子 webview 与右栏页签
+<!-- trellis-session: v=2 fp=09c3f74f6a7a93a4 -->
+
+**Date**: 2026-11-26
+**Task**: 内置浏览器表面：原生子 webview 与右栏页签
+**Branch**: `feat/skills-mcp-management`
+
+### Summary
+
+用裸 wry build_as_child 建 Windows 子 webview（保持主窗口 WebviewWindow 身份），主线程 thread-local 句柄 + BrowserRegistry 锁纪律；实现地址策略（loopback 补 http、公网补 https、危险 scheme 拒绝）、browser.json 开关与 browser://settings 跨窗口同步、隔离世界 eval 通道（仅 debug）、设置页开关与右栏浏览器页签/表面宿主 bounds 同步。check 复审自修 10 项（policy scheme 选择、open-close 竞态泄漏、WebContext 借用、退出清理等）；cargo test browser:: 25 passed、cargo check 与 pnpm build exit 0；CDP 实测 localhost/example.com/非法地址三路径。两项人工遗留：子页面主世界桥接不可见性、切走后表面不遮挡。非阻断遗留 4 项记入 implement.md，随 11-26-browser-read-grant 处理。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `4468ce1` | feat(browser): 内置浏览器表面与右栏页签 |
+
+### Status
+
+[OK] **Completed**
