@@ -573,6 +573,52 @@ pnpm tauri build
 - 代码：按 Phase 逆序回退 commit；Phase 4 的 bridge 单独 commit 可独立回退。
 - 数据：删除 `<app_config_dir>/browser.json`；无数据库迁移。
 
+### 完成记录（2026-11-26，自动化部分）
+
+| 验证 | 结果 |
+|---|---|
+| `cargo check --manifest-path src-tauri/Cargo.toml --all-targets` | 通过，0 warning |
+| `cargo test --manifest-path src-tauri/Cargo.toml` | 305 passed（lib）+ 13 passed（`lightr-browser-mcp`），0 failed |
+| `pnpm browser:agent:check` | ok（23769 bytes，sha256 6eb5b006…c72777，9 vendor files） |
+| `pnpm build` | 通过（`vue-tsc --noEmit` + vite，7.88s） |
+| `pnpm smoke:ask-mcp` | passed（4 个 ask 工具） |
+| `pnpm smoke:browser-mcp` | passed（initialize/4 工具/disabled 0/未知工具/未成对 ref/bridge 失败） |
+| `node scripts/prepare-tauri-build.mjs`（4D 已跑） | EXIT=0，含双 release 产物与双 release smoke |
+| `pnpm tauri build` | EXIT=0；生成 MSI 16.39 MiB、NSIS 12.56 MiB；MSI 管理安装解包含 `goose-acp.exe`、`lightr-ask-mcp.exe`、`lightr-browser-mcp.exe`、`lightr-vibe.exe` |
+| `rg -n "invoke\(" src/views` | 无命中 |
+| `rg -n "BROWSER_ACTIVITY_EVENT\|onActivity" src` | 只有 service 的 `listen` 与 store 的单一订阅点 |
+| 静态核对 E1–E18 | 契约/单测/冒烟覆盖；未授权投影、工具组关闭、token 隔离均有测试 |
+
+仍需真机手工确认（需要 WebView2 + 真实 ACP 会话，无法在本会话自动执行）：
+E3/E6/E7 的真实页面快照/截图、E9 导航撤销、E10/E11 loopback pin 重启与换程序、
+E12 默认授权、E13 活动列表、E14/E15 工具组开关的会话内行为。
+E18 的打包部分已验证：`pnpm tauri build` 退出码 0，MSI 管理安装后可看到两个伴生 MCP
+与 `goose-acp`；仅「安装后启动并实际建立 ACP 会话」仍需手工确认。
+其余 E1/E2/E4/E5/E8/E16/E17 已由单测、smoke 或代码路径覆盖。
+
+### Check 修复（2026-11-26）
+
+`trellis-check` 审查后修复并复验：
+
+1. **loopback 默认端口漏 pin**（`listener.rs`）：`url.port()` 对 80/443 返回 `None`，
+   `http://localhost/` 等默认端口页面不会建立监听 pin，换程序监听同端口仍保留授权。
+   改用 `port_or_known_default()`，补 80/443 断言。
+2. **ConsoleEntry 空字段被省略**（`console.rs`）：移除 `skip_serializing_if`，
+   `url/line/column` 始终输出 `null`，与 design §3.1 和前端类型一致。
+3. **`evalEnabled` 未落盘**（`types.rs` / `settings.rs` / `types/settings.ts` / 设置页 /
+   spec）：Rust 补 `#[serde(default)] eval_enabled` 与默认值，前端补字段并绑定占位开关；
+   仍不接任何执行路径。
+4. **撤销共享后隔离世界残留**（`commands.rs::grant_sync`）：选择“不共享”后锁外
+   best-effort 执行 `delete globalThis.__lightrAgent`，满足 AC8 字面要求。
+5. **活动文案**：console 读取显示“读取控制台”（PRD R7）。
+6. **store 初始化失败误标 initialized**（`stores/browser.ts`）：订阅/快照失败时不再
+   把 store 置为已初始化，避免设置页用默认值覆盖磁盘。
+7. **mock 参数错误留痕**（`browserMock.ts`）：ref/generation 不成对先于授权检查，
+   与 Rust 命令层一致，不产生 activity。
+8. **设置页保存期间禁用总开关**：与工具组/默认授权一致，避免并发全量写丢更新。
+
+复验：`cargo test` 305 + 13 passed、`pnpm build` 通过、两个 smoke 通过。
+
 ---
 
 ## 提交切分
