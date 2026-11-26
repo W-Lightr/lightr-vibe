@@ -13,6 +13,7 @@
     "browser:agent:check": "node browser-agent/build.mjs --check",
     "browser:agent:probe": "node browser-agent/probe.mjs",
     "smoke:ask-mcp": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\smoke-lightr-ask-mcp.ps1",
+    "smoke:browser-mcp": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\smoke-lightr-browser-mcp.ps1",
     "preview": "vite preview",
     "tauri": "tauri"
   },
