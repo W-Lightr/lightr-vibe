@@ -6,9 +6,6 @@
 //! Windows 上工作目录不可得（`WORKDIR_AVAILABLE = false`），pin 粒度是可执行
 //! 文件路径（design §4.4）。
 
-// Phase 2 只提供探测实现与单测；读取路径与命令层在 Phase 3 接入前没有调用方。
-#![allow(dead_code)]
-
 use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,7 +14,9 @@ pub struct ProbedListener {
     pub workdir: Option<String>,
 }
 
-/// Windows 上无法可靠取得监听进程的工作目录。
+/// Windows 上无法可靠取得监听进程的工作目录。MCP 端会在结果里据此说明 pin
+/// 粒度（Phase 4）；宿主侧当前只读 `ProbedListener::workdir == None`。
+#[allow(dead_code)]
 pub const WORKDIR_AVAILABLE: bool = false;
 
 /// URL 是否指向带端口的 loopback 地址。

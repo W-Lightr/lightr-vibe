@@ -94,6 +94,37 @@ impl BrowserSurface {
         }
     }
 
+    pub fn eval_in_world_await(
+        &self,
+        expression: &str,
+        callback: impl Fn(Result<String, String>) + Send + 'static,
+    ) -> Result<(), SurfaceError> {
+        match self {
+            BrowserSurface::Child(handle) => {
+                Ok(handle.eval_in_world_await(expression, callback)?)
+            }
+        }
+    }
+
+    pub fn eval_raw_in_world(
+        &self,
+        expression: &str,
+        callback: impl Fn(Result<String, String>) + Send + 'static,
+    ) -> Result<(), SurfaceError> {
+        match self {
+            BrowserSurface::Child(handle) => Ok(handle.eval_raw_in_world(expression, callback)?),
+        }
+    }
+
+    pub fn capture_png(
+        &self,
+        callback: impl Fn(Result<String, String>) + Send + 'static,
+    ) -> Result<(), SurfaceError> {
+        match self {
+            BrowserSurface::Child(handle) => Ok(handle.capture_png(callback)?),
+        }
+    }
+
     /// 关闭并从窗口上摘掉原生视图。
     pub fn close(&self) -> Result<(), SurfaceError> {
         match self {

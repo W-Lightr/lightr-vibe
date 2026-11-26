@@ -306,6 +306,22 @@ pnpm tauri dev
 
 回退 Phase 3 commit：删除三个读取模块与 activity，撤销 `commands.rs` / `hooks.rs` / `lib.rs` / `registry.rs` 增量；bundle 与 grant 模型保留但无人调用。无数据风险。
 
+### 完成记录（2026-11-26）
+
+- 新增 `read.rs`（`BrowserReadError`、`ReadTarget`、唯一检查点 `prepare_read`、world 求值桥）、`console.rs`、`snapshot.rs`、`capture.rs`、`activity.rs`、`settings.rs`；`commands.rs` 四个命令改为 `async` + `spawn_blocking`（主线程等待 CDP 回调会死锁）。
+- `settings.rs` 从 Phase 4 提前到本阶段：三个读取 core 都要读 `tools_enabled` / `snapshot_max_chars`。
+- 默认授权按「首个可授权 origin」套用：`about:blank` 等无 origin 的提交不消耗 `default_grant_applied`。
+- `Log.entryAdded.timestamp` 是秒，shim 统一换算成毫秒后再进 ring。
+- 懒安装：`helper.js` 不再定义 `__lightrAgent`，`ensure_agent` 注入 bundle 后再探测一次。
+- 测试：`browser::` 82 passed（console 11 / snapshot 4 / capture 9 / agent 13 / listener 5 / shim 8）；`cargo check --all-targets` 0 warning。
+- G3 审查修复：
+  1. `recheck_listener` 原在 registry 锁内调用 `refuse()`（会 emit activity），改为锁内只记录 `still_ok`/`revoked`，释放 guard 后再 emit。
+  2. `prepare_read` 的未授权分支只在确实存在 grant 时清空并 emit state，避免无 grant 读取产生状态事件噪音。
+  3. `Runtime.exceptionThrown` 的 `executionContextId` 在 `exceptionDetails` 内而非事件顶层，原过滤条件会丢掉所有异常；改为读嵌套字段。
+  4. 截图完成后再次读取 `location.href` 复核 origin（仍非原子，但导航后能立即丢弃新页面截图）。
+  5. `crop_rect` 将左上角钳到最后一个有效像素，避免贴边元素产生 1px 越界裁剪。
+- 保留给 Phase 4 的局部 `allow(dead_code)`：`DEFAULT_LIMIT`、`CaptureFormat::Jpeg`、`WORKDIR_AVAILABLE`。
+
 ---
 
 ## Phase 4 — 伴生 MCP、bridge、注入与打包

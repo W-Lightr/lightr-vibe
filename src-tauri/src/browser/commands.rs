@@ -1,21 +1,26 @@
 //! 浏览器表面命令。全部 `async`：Tauri 放到异步运行时执行，内部通过
 //! `run_on_main` 与主线程交互，不阻塞 UI 线程。
 
-use std::path::Path;
 use std::time::Duration;
 
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, WebviewWindow};
 
+use super::agent;
+use super::capture::{self, CaptureOptions, CaptureOutcome, CaptureTarget};
+use super::console::{self, ConsoleReadout};
 use super::events;
+use super::listener;
 use super::policy;
 use super::profile::DEFAULT_PROFILE_ID;
 use super::registry::{BrowserRegistry, BrowserTab, OpenSource};
+use super::settings;
+use super::snapshot::{self, PageSnapshot};
 use super::surface::BrowserSurface;
 use super::surface_child;
 use super::tab_label;
 use super::types::{
-    snap_bounds, Bounds, BrowserCommandError, BrowserSettings, BrowserTabState, TabKind,
+    snap_bounds, Bounds, BrowserCommandError, BrowserSettings, BrowserTabState, GrantLevel, TabKind,
 };
 
 fn no_such_tab(tab_id: &str) -> BrowserCommandError {
@@ -96,6 +101,7 @@ pub async fn browser_open_tab(
         open_source: OpenSource::User,
         default_grant_applied: false,
         epoch: 0,
+        console: super::console::ConsoleRing::new(cfg!(windows)),
     });
     let created = surface_child::create(
         &app,
@@ -363,42 +369,143 @@ pub async fn browser_debug_world_eval(
 }
 
 // ---------------------------------------------------------------------------
+// Agent 授权与读取命令
+// ---------------------------------------------------------------------------
+
+/// 授权/撤销共享级别。只能由前端 UI 调用；MCP 拌生进程没有该工具。
+///
+/// 流程（design §4.2）：锁内取 origin/loading；`None` 幂等清空；可授权 origin；
+/// 锁外探测 loopback 监听；锁内复核 origin 后写入。
+#[tauri::command]
+pub async fn browser_agent_grant(
+    app: AppHandle,
+    tab_id: String,
+    level: GrantLevel,
+) -> Result<BrowserTabState, String> {
+    tauri::async_runtime::spawn_blocking(move || grant_sync(&app, &tab_id, level))
+        .await
+        .map_err(|e| format!("browser_read_failed: 授权任务失败：{e}"))?
+        .map_err(|e| e.to_string())
+}
+
+fn grant_sync(
+    app: &AppHandle,
+    tab_id: &str,
+    level: GrantLevel,
+) -> Result<BrowserTabState, BrowserCommandError> {
+    let registry = app.state::<BrowserRegistry>();
+    let (origin, loading) = {
+        let tabs = registry.lock();
+        let tab = tabs.get(tab_id).ok_or_else(|| no_such_tab(tab_id))?;
+        (tab.state.origin.clone(), tab.state.loading)
+    };
+
+    if level == GrantLevel::None {
+        let state = registry
+            .update_state(tab_id, |state| state.agent_grant = None)
+            .ok_or_else(|| no_such_tab(tab_id))?;
+        events::emit_state(app, state.clone());
+        return Ok(state);
+    }
+
+    if loading {
+        return Err(BrowserCommandError::new(
+            "browser_grant_required",
+            "页面仍在加载",
+        ));
+    }
+    let Some(origin) = agent::grantable_origin(origin.as_deref()) else {
+        return Err(BrowserCommandError::new(
+            "browser_grant_required",
+            "当前页面不可授权",
+        ));
+    };
+
+    // 探测在锁外；loopback 端口才可能有监听 pin。
+    let probed = listener::loopback_port(&origin).and_then(listener::probe);
+
+    let state = {
+        let mut tabs = registry.lock();
+        let tab = tabs.get_mut(tab_id).ok_or_else(|| no_such_tab(tab_id))?;
+        // 探测期间用户可能导航；origin 变了必须拒绝，避免把旧授权贴到新页面。
+        if tab.state.origin.as_deref() != Some(origin.as_str()) {
+            return Err(BrowserCommandError::new(
+                "browser_grant_required",
+                "页面已变化，请重试",
+            ));
+        }
+        agent::apply_grant(&mut tab.state, level, probed.as_ref())?;
+        tab.state.clone()
+    };
+    events::emit_state(app, state.clone());
+    Ok(state)
+}
+
+/// 读取当前页面 aria 快照（YAML）。
+#[tauri::command]
+pub async fn browser_agent_snapshot(
+    app: AppHandle,
+    tab_id: String,
+    max_chars: Option<usize>,
+) -> Result<PageSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        snapshot::agent_snapshot_core(&app, &tab_id, max_chars)
+    })
+    .await
+    .map_err(|e| format!("browser_read_failed: 读取任务失败：{e}"))?
+    .map_err(|e| e.to_string())
+}
+
+/// 读取当前文档的 console 缓冲。
+#[tauri::command]
+pub async fn browser_agent_console(
+    app: AppHandle,
+    tab_id: String,
+    since: Option<u64>,
+) -> Result<ConsoleReadout, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        console::agent_console_core(&app, &tab_id, since)
+    })
+    .await
+    .map_err(|e| format!("browser_read_failed: 读取任务失败：{e}"))?
+    .map_err(|e| e.to_string())
+}
+
+/// 截图：不带 ref 截当前视口；带 `generation` + `ref` 截元素。
+#[tauri::command]
+pub async fn browser_agent_capture(
+    app: AppHandle,
+    tab_id: String,
+    r#ref: Option<String>,
+    generation: Option<String>,
+) -> Result<CaptureOutcome, String> {
+    let target = match (r#ref, generation) {
+        (Some(reference), Some(generation)) => CaptureTarget::Element {
+            generation,
+            ref_: reference,
+        },
+        (None, None) => CaptureTarget::Viewport,
+        _ => {
+            return Err(
+                super::read::stale_ref("ref 与 generation 必须同时出现或同时缺省").to_string(),
+            )
+        }
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        capture::agent_capture_core(&app, &tab_id, target, CaptureOptions::default())
+    })
+    .await
+    .map_err(|e| format!("browser_read_failed: 截图任务失败：{e}"))?
+    .map_err(|e| e.to_string())
+}
+
+// ---------------------------------------------------------------------------
 // 设置（`browser.json`）
 // ---------------------------------------------------------------------------
 
-/// 与引擎设置、MCP 等共享应用命名空间，但使用独立文件——绝不改写
-/// `settings.json` 的 `defaultEngineId`。
-fn settings_path() -> Result<std::path::PathBuf, BrowserCommandError> {
-    crate::engine::app_namespace_dir()
-        .map(|dir| dir.join("browser.json"))
-        .map_err(open_failed)
-}
-
-/// 缺失或损坏 → 默认关闭，不阻断启动。
-fn read_settings_at(path: &Path) -> BrowserSettings {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|text| serde_json::from_str::<BrowserSettings>(&text).ok())
-        .unwrap_or_default()
-}
-
-/// 原子写：先写同目录临时文件再 rename，避免半写状态被下一次读取。
-fn write_settings_at(path: &Path, settings: &BrowserSettings) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("创建设置目录失败：{e}"))?;
-    }
-    let text = serde_json::to_string(settings).map_err(|e| format!("序列化设置失败：{e}"))?;
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, text).map_err(|e| format!("写入设置失败：{e}"))?;
-    std::fs::rename(&tmp, path).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        format!("重命名设置失败：{e}")
-    })
-}
-
 #[tauri::command]
 pub async fn browser_settings_get() -> Result<BrowserSettings, BrowserCommandError> {
-    Ok(read_settings_at(&settings_path()?))
+    Ok(settings::load())
 }
 
 #[tauri::command]
@@ -406,42 +513,8 @@ pub async fn browser_settings_set(
     app: AppHandle,
     settings: BrowserSettings,
 ) -> Result<(), BrowserCommandError> {
-    write_settings_at(&settings_path()?, &settings).map_err(open_failed)?;
+    super::settings::save(&settings).map_err(open_failed)?;
     // 设置窗口与工作区各自持有 store 实例，靠事件同步开关。
     events::emit_settings(&app, settings);
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn temp_path(name: &str) -> std::path::PathBuf {
-        let unique = format!(
-            "lightr-browser-settings-{}-{}-{name}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        );
-        std::env::temp_dir().join(unique).join("browser.json")
-    }
-
-    #[test]
-    fn settings_roundtrip_and_default() {
-        let path = temp_path("roundtrip");
-        // 文件缺失：默认关闭。
-        assert_eq!(read_settings_at(&path), BrowserSettings::default());
-        assert!(!read_settings_at(&path).enabled);
-
-        write_settings_at(&path, &BrowserSettings { enabled: true }).unwrap();
-        assert!(read_settings_at(&path).enabled);
-
-        // 损坏 JSON：回落默认值，不 panic。
-        std::fs::write(&path, b"{not json").unwrap();
-        assert_eq!(read_settings_at(&path), BrowserSettings::default());
-
-        let _ = std::fs::remove_dir_all(path.parent().unwrap());
-    }
 }

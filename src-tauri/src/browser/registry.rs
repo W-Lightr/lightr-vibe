@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
+use super::console::ConsoleRing;
 use super::surface::BrowserSurface;
 use super::types::{Bounds, BrowserTabState};
 
@@ -34,15 +35,14 @@ pub struct BrowserTab {
     /// 创建顺序，用于 `list_tabs` 稳定排序。
     pub ordinal: u64,
     /// 标签由用户打开还是弹窗创建。
-    #[allow(dead_code)]
     pub open_source: OpenSource,
     /// `defaultAgentGrant` 是否已套用过；每个标签最多一次。
-    #[allow(dead_code)]
     pub default_grant_applied: bool,
     /// 宿主侧导航 epoch，由 hooks 在每次主框架提交时 +1；read-grant 的
     /// `generation = <token>.<epoch>` 会用到。
-    #[allow(dead_code)]
     pub epoch: u64,
+    /// 每个文档一个的 console ring；导航提交时清空但保留 `seq`。
+    pub console: ConsoleRing,
 }
 
 #[derive(Default)]
@@ -53,7 +53,9 @@ pub struct BrowserRegistry {
 }
 
 impl BrowserRegistry {
-    fn lock(&self) -> MutexGuard<'_, HashMap<String, BrowserTab>> {
+    /// 全模块唯一的锁。调用方必须遵守模块头的锁纪律——尤其不得在持锁期间调用
+    /// `ChildHandle`（会跨到主线程）。
+    pub(crate) fn lock(&self) -> MutexGuard<'_, HashMap<String, BrowserTab>> {
         // 中毒时继续使用内部数据：注册表只存纯数据，没有需要回滚的不变量。
         self.tabs.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -201,6 +203,7 @@ mod tests {
             open_source: OpenSource::User,
             default_grant_applied: false,
             epoch: 0,
+            console: ConsoleRing::new(false),
         }
     }
 

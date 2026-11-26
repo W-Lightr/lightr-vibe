@@ -15,22 +15,34 @@
 //! - `registry`      — `tabId -> BrowserTab`，全模块唯一的锁
 //! - `agent`         — 授权模型：级别比较、origin 判断、grant 应用与撤销
 //! - `listener`      — loopback 监听探测（Windows TCP 表 + 进程路径）
+//! - `read`          — 读取公共前缀：唯一 grant 检查点与隔离世界求值桥
+//! - `snapshot`      — 懒安装脚本包、aria 快照、宿主保护截断
+//! - `console`       — 每文档 200 行 console ring buffer
+//! - `capture`       — 视口/元素截图、裁剪缩放与体积重试
+//! - `activity`      — `browser://activity` 审计事件
+//! - `settings`      — `browser.json` 读写
 //! - `surface`       — `Send + Clone` 的表面句柄
 //! - `surface_child` — 主线程原生子 webview、`run_on_main`、生命周期
 //! - `shim`          — 平台能力（当前只有 Windows / WebView2 的 CDP 隔离世界）
-//! - `hooks`         — 页面加载、标题、导航的宿主侧处理
-//! - `events`        — `browser://state` / `browser://settings` 扇出
-//! - `commands`      — Tauri 命令与 `browser.json` 读写
+//! - `hooks`         — 页面加载、标题、导航、console 的宿主侧处理
+//! - `events`        — `browser://state` / `browser://activity` / `browser://settings` 扇出
+//! - `commands`      — Tauri 命令
 
+pub mod activity;
 pub mod agent;
+pub mod capture;
 pub mod commands;
+pub mod console;
 pub mod events;
 pub mod hooks;
 pub mod listener;
 pub mod policy;
 pub mod profile;
+pub mod read;
 pub mod registry;
+pub mod settings;
 pub mod shim;
+pub mod snapshot;
 pub mod surface;
 pub mod surface_child;
 pub mod types;
@@ -38,7 +50,8 @@ pub mod types;
 use std::sync::OnceLock;
 use std::thread::ThreadId;
 
-/// 隔离世界 helper。read-grant 会把构建产物接到同一注入位。
+/// 隔离世界 helper：只建立通道与就绪 ping。完整的 `__lightrAgent` 脚本包由
+/// 授权读取路径懒安装（`snapshot::ensure_agent`），不随本文注入。
 pub const HELPER_JS: &str = include_str!("js/helper.js");
 
 /// 每个浏览器标签 webview 的 label 前缀。该前缀永远不得出现在 capabilities 中。

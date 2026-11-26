@@ -3,9 +3,6 @@
 //! 纯逻辑，不触碰 webview，也不获取注册表锁；命令层负责加锁、emit 与
 //! `loading` 判断（design §4.2 / §4.6 的时序留给 Phase 3）。
 
-// Phase 2 只提供纯逻辑与单测；命令层/读取路径在 Phase 3 接入前没有调用方。
-#![allow(dead_code)]
-
 use tauri::Url;
 
 use super::listener::{self, same_path, ProbedListener};

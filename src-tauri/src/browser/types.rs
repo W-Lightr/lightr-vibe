@@ -61,16 +61,46 @@ pub struct BrowserTabState {
     pub agent_grant: Option<AgentGrant>,
 }
 
+fn one() -> u32 {
+    1
+}
+
+fn snapshot_default() -> usize {
+    40000
+}
+
 /// 设置文件形状：`<app namespace>/browser.json`。
+///
+/// 所有字段都带 `#[serde(default)]`：surface 时期写下的 `{"enabled":true}`
+/// 仍可读取，新增字段回落到默认值。`version` 缺省按 1 处理，避免把旧文件当成
+/// 未知版本而重置（design §11 的「version != 1 → 默认」见 `settings::read_at`）。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct BrowserSettings {
+    #[serde(default = "one")]
+    pub version: u32,
+    #[serde(default)]
     pub enabled: bool,
+    /// 浏览器 Agent 工具组；false 时既无 MCP 广告也无读取能力。
+    #[serde(default)]
+    pub tools_enabled: bool,
+    /// 用户新开标签首次提交可授权 origin 时套用的默认级别。
+    #[serde(default)]
+    pub default_agent_grant: GrantLevel,
+    /// `browser_snapshot` 未显式传 `maxChars` 时的默认预算。
+    #[serde(default = "snapshot_default")]
+    pub snapshot_max_chars: usize,
 }
 
 impl Default for BrowserSettings {
     fn default() -> Self {
-        Self { enabled: false }
+        Self {
+            version: 1,
+            enabled: false,
+            tools_enabled: false,
+            default_agent_grant: GrantLevel::None,
+            snapshot_max_chars: snapshot_default(),
+        }
     }
 }
 

@@ -10,7 +10,7 @@
 //! 不持有 `wry::WebView`，避免把 surface 活过它的标签。
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::OnceLock;
 
@@ -35,6 +35,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::{BINDING_NAME, WORLD_NAME};
+use crate::browser::console::{ConsoleEvent, ConsoleLevel, ConsoleSource};
 
 /// 一个 webview 的 CDP 状态。只在主线程访问。
 #[derive(Default)]
@@ -45,10 +46,17 @@ struct SurfaceState {
     main_world_context: Cell<Option<i64>>,
     /// `lightr` 世界的上下文表：`(session, contextId) -> frameId`。
     contexts: RefCell<HashMap<(String, i64), String>>,
+    /// 主 frame 的**所有**执行上下文 id（含页面主世界与 lightr 世界），用于
+    /// console 事件的顶层过滤。
+    main_contexts: RefCell<HashSet<i64>>,
     /// helper 脚本，供补建世界时执行。
     helper: RefCell<Option<String>>,
     /// 世界已安装。重复调用直接返回。
     installed: Cell<bool>,
+    /// console 行 sink；由 `surface_child` 注册，回调里不取 registry 锁。
+    console_sink: RefCell<Option<Box<dyn Fn(ConsoleEvent)>>>,
+    /// 主框架提交 sink（新文档 URL）。
+    commit_sink: RefCell<Option<Box<dyn Fn(String)>>>,
     /// 保持订阅存活；drop 即退订。
     receivers: RefCell<Vec<ICoreWebView2DevToolsProtocolEventReceiver>>,
 }
@@ -89,6 +97,22 @@ pub fn forget(webview: &wry::WebView) {
 
 pub fn open_devtools(webview: &wry::WebView) {
     webview.open_devtools();
+}
+
+/// 注册 console 行 sink。必须在 `install_world` 之前调用：安装后的首个文档就
+/// 能收到 `Runtime.enable` 重放的事件。
+pub fn set_console_sink(
+    webview: &ICoreWebView2,
+    sink: impl Fn(ConsoleEvent) + 'static,
+) {
+    let state = state_of(webview.as_raw() as usize);
+    *state.console_sink.borrow_mut() = Some(Box::new(sink));
+}
+
+/// 注册主框架提交 sink（新文档 URL）。
+pub fn set_commit_sink(webview: &ICoreWebView2, sink: impl Fn(String) + 'static) {
+    let state = state_of(webview.as_raw() as usize);
+    *state.commit_sink.borrow_mut() = Some(Box::new(sink));
 }
 
 fn pwstr_out(read: impl FnOnce(*mut PWSTR) -> windows::core::Result<()>) -> Option<String> {
@@ -157,6 +181,9 @@ pub fn install_world(webview: &ICoreWebView2, helper: &str) -> Result<(), String
         "Runtime.executionContextsCleared",
         "Runtime.bindingCalled",
         "Page.frameNavigated",
+        "Runtime.consoleAPICalled",
+        "Runtime.exceptionThrown",
+        "Log.entryAdded",
     ] {
         subscribe(webview, key, event)?;
     }
@@ -171,6 +198,11 @@ pub fn install_world(webview: &ICoreWebView2, helper: &str) -> Result<(), String
     }
     call_and_wait(webview, "Runtime.enable", "{}")?;
     call_and_wait(webview, "Page.enable", "{}")?;
+    // Log 域只影响 `Log.entryAdded`；个别 WebView2 版本可能不支持，退化为仅
+    // console/exception 两类来源，不阻断整块表面。
+    if let Err(err) = call_and_wait(webview, "Log.enable", "{}") {
+        eprintln!("[browser] Log.enable unavailable: {err}");
+    }
     // 绑定先于注入：binding 按世界名注册，不需要世界已存在；反过来会让消息
     // 泵期间提交的文档有 helper 却没有发送通道。
     call_and_wait(
@@ -312,13 +344,19 @@ fn on_event(key: usize, event: &str, session: &str, raw: &str) {
     match event {
         "Runtime.executionContextCreated" => {
             let context = &value["context"];
+            let id = context["id"].as_i64();
+            let frame = context["auxData"]["frameId"].as_str();
+            // 顶层过滤表：主 frame 的任何执行上下文（页面主世界 + lightr 世界）。
+            if let (Some(id), Some(frame)) = (id, frame) {
+                if state.main_frame.borrow().as_deref() == Some(frame) {
+                    state.main_contexts.borrow_mut().insert(id);
+                }
+            }
+
             if context["name"].as_str() != Some(WORLD_NAME) {
                 return;
             }
-            let (Some(id), Some(frame)) = (
-                context["id"].as_i64(),
-                context["auxData"]["frameId"].as_str(),
-            ) else {
+            let (Some(id), Some(frame)) = (id, frame) else {
                 return;
             };
             let is_main = state.main_frame.borrow().as_deref() == Some(frame);
@@ -337,6 +375,7 @@ fn on_event(key: usize, event: &str, session: &str, raw: &str) {
                     .contexts
                     .borrow_mut()
                     .remove(&(session.to_string(), id));
+                state.main_contexts.borrow_mut().remove(&id);
                 if state.main_world_context.get() == Some(id) {
                     state.main_world_context.set(None);
                 }
@@ -348,6 +387,7 @@ fn on_event(key: usize, event: &str, session: &str, raw: &str) {
                 .borrow_mut()
                 .retain(|(held, _), _| held != session);
             if session.is_empty() {
+                state.main_contexts.borrow_mut().clear();
                 state.main_world_context.set(None);
             }
         }
@@ -359,14 +399,46 @@ fn on_event(key: usize, event: &str, session: &str, raw: &str) {
                     let changed = state.main_frame.borrow().as_deref() != Some(id);
                     *state.main_frame.borrow_mut() = Some(id.to_string());
                     if changed {
-                        // 新文档的 helper 与上下文都还不存在。
+                        // 新文档的 helper、上下文与 console 归属都还不存在。
                         state.main_world_context.set(None);
+                        state.main_contexts.borrow_mut().clear();
                     }
+                }
+                // 同一 URL 的 reload 也是新文档，因此无条件通知宿主。
+                if let Some(url) = frame["url"].as_str() {
+                    fire_commit(&state, url.to_string());
                 }
             }
         }
+        "Runtime.consoleAPICalled" => {
+            if !on_main_context(&state, &value) {
+                return;
+            }
+            fire_console(&state, console_api_event(&value));
+        }
+        "Runtime.exceptionThrown" => {
+            // 与 consoleAPICalled 不同，异常的 `executionContextId` 在
+            // `exceptionDetails` 里，事件顶层没有该字段。
+            if !in_main_context(
+                &state,
+                value["exceptionDetails"]["executionContextId"].as_i64(),
+            ) {
+                return;
+            }
+            if let Some(event) = exception_event(&value) {
+                fire_console(&state, event);
+            }
+        }
+        "Log.entryAdded" => {
+            // 只接纳页面自身 target；子 frame 独立进程由 session 区分。
+            if !session.is_empty() {
+                return;
+            }
+            if let Some(event) = log_event(&value) {
+                fire_console(&state, event);
+            }
+        }
         "Runtime.bindingCalled" => {
-            // 本任务没有消费者；debug 构建下证明隔离世界通道成立。
             if cfg!(debug_assertions) && value["name"].as_str() == Some(BINDING_NAME) {
                 if let Some(payload) = value["payload"].as_str() {
                     let brief: String = payload.chars().take(120).collect();
@@ -378,6 +450,153 @@ fn on_event(key: usize, event: &str, session: &str, raw: &str) {
     }
 }
 
+fn fire_console(state: &SurfaceState, event: ConsoleEvent) {
+    // 先取出 sink 再调用：回调会取 registry 锁，不能与 RefCell 借用重叠。
+    let sink = state.console_sink.borrow_mut().take();
+    if let Some(sink) = &sink {
+        sink(event);
+    }
+    *state.console_sink.borrow_mut() = sink;
+}
+
+fn fire_commit(state: &SurfaceState, url: String) {
+    let sink = state.commit_sink.borrow_mut().take();
+    if let Some(sink) = &sink {
+        sink(url);
+    }
+    *state.commit_sink.borrow_mut() = sink;
+}
+
+/// 事件是否来自主 frame 的某个执行上下文。
+fn on_main_context(state: &SurfaceState, value: &Value) -> bool {
+    in_main_context(state, value["executionContextId"].as_i64())
+}
+
+fn in_main_context(state: &SurfaceState, id: Option<i64>) -> bool {
+    id.is_some_and(|id| state.main_contexts.borrow().contains(&id))
+}
+
+fn console_api_event(value: &Value) -> ConsoleEvent {
+    let (url, line, column) = first_frame(value);
+    ConsoleEvent {
+        level: map_console_level(value["type"].as_str().unwrap_or("log")),
+        source: ConsoleSource::Console,
+        text: render_console_args(value["args"].as_array().map(Vec::as_slice).unwrap_or(&[])),
+        url,
+        line,
+        column,
+        at: Some(timestamp_ms(&value["timestamp"]).unwrap_or_else(now_millis)),
+    }
+}
+
+fn exception_event(value: &Value) -> Option<ConsoleEvent> {
+    let details = &value["exceptionDetails"];
+    let text = details["exception"]["description"]
+        .as_str()
+        .or_else(|| details["text"].as_str())
+        .unwrap_or("Uncaught exception");
+    let line = details["lineNumber"].as_u64().map(|n| n as u32);
+    let column = details["columnNumber"].as_u64().map(|n| n as u32);
+    Some(ConsoleEvent {
+        level: ConsoleLevel::Error,
+        source: ConsoleSource::Exception,
+        text: text.to_string(),
+        url: details["url"].as_str().map(str::to_string),
+        line,
+        column,
+        at: Some(timestamp_ms(&value["timestamp"]).unwrap_or_else(now_millis)),
+    })
+}
+
+fn log_event(value: &Value) -> Option<ConsoleEvent> {
+    let entry = &value["entry"];
+    let text = entry["text"].as_str().unwrap_or_default();
+    Some(ConsoleEvent {
+        level: map_log_level(entry["level"].as_str().unwrap_or("info")),
+        source: ConsoleSource::Log,
+        text: text.to_string(),
+        url: entry["url"].as_str().map(str::to_string),
+        line: entry["lineNumber"].as_u64().map(|n| n as u32),
+        column: None,
+        // `Log.Entry.timestamp` 是**秒**（TimeSinceEpoch），与 Runtime 域的
+        // 毫秒时间戳不同，必须换算。
+        at: Some(
+            entry["timestamp"]
+                .as_f64()
+                .map(|seconds| (seconds * 1000.0) as i64)
+                .unwrap_or_else(now_millis),
+        ),
+    })
+}
+
+fn first_frame(value: &Value) -> (Option<String>, Option<u32>, Option<u32>) {
+    let frame = &value["stackTrace"]["callFrames"][0];
+    (
+        frame["url"].as_str().map(str::to_string),
+        frame["lineNumber"].as_u64().map(|n| n as u32),
+        frame["columnNumber"].as_u64().map(|n| n as u32),
+    )
+}
+
+fn timestamp_ms(value: &Value) -> Option<i64> {
+    value
+        .as_f64()
+        .or_else(|| value.as_i64().map(|n| n as f64))
+        .map(|ms| ms as i64)
+}
+
+fn now_millis() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn map_console_level(kind: &str) -> ConsoleLevel {
+    match kind {
+        "debug" => ConsoleLevel::Debug,
+        "info" => ConsoleLevel::Info,
+        "warning" => ConsoleLevel::Warn,
+        "error" | "assert" => ConsoleLevel::Error,
+        _ => ConsoleLevel::Log,
+    }
+}
+
+fn map_log_level(level: &str) -> ConsoleLevel {
+    match level {
+        "verbose" => ConsoleLevel::Debug,
+        "info" => ConsoleLevel::Info,
+        "warning" => ConsoleLevel::Warn,
+        "error" => ConsoleLevel::Error,
+        _ => ConsoleLevel::Log,
+    }
+}
+
+/// 把 `Runtime.consoleAPICalled.args` 渲染成一行：字符串用原值，
+/// `unserializableValue` / `description` 次之，其余序列化为 JSON。
+fn render_console_args(args: &[Value]) -> String {
+    args.iter()
+        .map(|arg| {
+            if arg["type"].as_str() == Some("string") {
+                if let Some(text) = arg["value"].as_str() {
+                    return text.to_string();
+                }
+            }
+            if let Some(text) = arg["unserializableValue"].as_str() {
+                return text.to_string();
+            }
+            if let Some(text) = arg["description"].as_str() {
+                return text.to_string();
+            }
+            match &arg["value"] {
+                Value::Null => "null".to_string(),
+                value => serde_json::to_string(value).unwrap_or_default(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// 在主 frame 的 `lightr` 世界里求值。结果信封是
 /// `{"ok":true,"value":…}` 或 `{"ok":false,"error":…}`。
 ///
@@ -387,21 +606,59 @@ pub fn eval_in_world(
     expression: &str,
     callback: impl Fn(Result<String, String>) + Send + 'static,
 ) -> Result<(), String> {
-    let webview2 = core(webview);
-    let key = webview2.as_raw() as usize;
-    let context = state(key)
-        .and_then(|s| s.main_world_context.get())
-        .ok_or("the page has no isolated world yet")?;
     let wrapped = format!(
         "(function(){{try{{return JSON.stringify({{ok:true,value:(function(){{return ({expression});}})()}})}}catch(e){{return JSON.stringify({{ok:false,error:String(e&&e.stack||e)}})}}}})()"
     );
-    let params = json!({
-        "expression": wrapped,
-        "contextId": context,
-        "returnByValue": true,
+    eval_expression(webview, &wrapped, false, callback)
+}
+
+/// 同 [`eval_in_world`]，但表达式是 async 且结果等待 Promise 落定。
+pub fn eval_in_world_await(
+    webview: &wry::WebView,
+    expression: &str,
+    callback: impl Fn(Result<String, String>) + Send + 'static,
+) -> Result<(), String> {
+    let wrapped = format!(
+        "(async function(){{try{{return JSON.stringify({{ok:true,value:await ({expression})}})}}catch(e){{return JSON.stringify({{ok:false,error:String(e&&e.stack||e)}})}}}})()"
+    );
+    eval_expression(webview, &wrapped, true, callback)
+}
+
+/// 不套 JSON 信封，直接求值（安装 `agent.bundle.js`）。回调拿到结果值的字符串
+/// 形式；宿主目前不消费内容。
+pub fn eval_raw_in_world(
+    webview: &wry::WebView,
+    expression: &str,
+    callback: impl Fn(Result<String, String>) + Send + 'static,
+) -> Result<(), String> {
+    let webview2 = core(webview);
+    eval_expression_with(&webview2, expression, false, move |answer| {
+        callback(answer.and_then(|json| {
+            let value: Value =
+                serde_json::from_str(&json).map_err(|e| format!("unreadable result: {e}"))?;
+            if let Some(details) = value["exceptionDetails"].as_object() {
+                return Err(details
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .unwrap_or("evaluation failed")
+                    .to_string());
+            }
+            Ok(match &value["result"]["value"] {
+                Value::String(text) => text.clone(),
+                other => other.to_string(),
+            })
+        }));
     })
-    .to_string();
-    call_async(&webview2, "Runtime.evaluate", &params, move |answer| {
+}
+
+fn eval_expression(
+    webview: &wry::WebView,
+    expression: &str,
+    await_promise: bool,
+    callback: impl Fn(Result<String, String>) + Send + 'static,
+) -> Result<(), String> {
+    let webview2 = core(webview);
+    eval_expression_with(&webview2, expression, await_promise, move |answer| {
         callback(answer.and_then(|json| {
             let value: Value =
                 serde_json::from_str(&json).map_err(|e| format!("unreadable result: {e}"))?;
@@ -416,6 +673,50 @@ pub fn eval_in_world(
                 .as_str()
                 .map(str::to_string)
                 .ok_or_else(|| "non-string result".to_string())
+        }));
+    })
+}
+
+fn eval_expression_with(
+    webview: &ICoreWebView2,
+    expression: &str,
+    await_promise: bool,
+    done: impl FnOnce(Result<String, String>) + 'static,
+) -> Result<(), String> {
+    let key = webview.as_raw() as usize;
+    let context = state(key)
+        .and_then(|s| s.main_world_context.get())
+        .ok_or("the page has no isolated world yet")?;
+    let params = json!({
+        "expression": expression,
+        "contextId": context,
+        "returnByValue": true,
+        "awaitPromise": await_promise,
+    })
+    .to_string();
+    call_async(webview, "Runtime.evaluate", &params, done)
+}
+
+/// 截当前可见视口（`captureBeyondViewport: false`），返回 base64 PNG。
+pub fn capture_png(
+    webview: &wry::WebView,
+    callback: impl Fn(Result<String, String>) + Send + 'static,
+) -> Result<(), String> {
+    let webview2 = core(webview);
+    let params = json!({
+        "format": "png",
+        "fromSurface": true,
+        "captureBeyondViewport": false,
+    })
+    .to_string();
+    call_async(&webview2, "Page.captureScreenshot", &params, move |answer| {
+        callback(answer.and_then(|json| {
+            let value: Value = serde_json::from_str(&json)
+                .map_err(|e| format!("unreadable screenshot: {e}"))?;
+            value["data"]
+                .as_str()
+                .map(str::to_string)
+                .ok_or_else(|| "screenshot has no data".to_string())
         }));
     })
 }
@@ -568,4 +869,140 @@ unsafe extern "system" fn resize_hook_proc(
         _ => {}
     }
     (api.def)(hwnd, msg, wparam, lparam)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::browser::console::{ConsoleLevel, ConsoleSource};
+
+    #[test]
+    fn console_levels_map_from_cdp_types() {
+        assert_eq!(map_console_level("debug"), ConsoleLevel::Debug);
+        assert_eq!(map_console_level("info"), ConsoleLevel::Info);
+        assert_eq!(map_console_level("warning"), ConsoleLevel::Warn);
+        assert_eq!(map_console_level("error"), ConsoleLevel::Error);
+        assert_eq!(map_console_level("assert"), ConsoleLevel::Error);
+        // 未知类型退化为普通日志，不丢行。
+        assert_eq!(map_console_level("trace"), ConsoleLevel::Log);
+    }
+
+    #[test]
+    fn log_levels_map_from_log_domain() {
+        assert_eq!(map_log_level("verbose"), ConsoleLevel::Debug);
+        assert_eq!(map_log_level("info"), ConsoleLevel::Info);
+        assert_eq!(map_log_level("warning"), ConsoleLevel::Warn);
+        assert_eq!(map_log_level("error"), ConsoleLevel::Error);
+        assert_eq!(map_log_level("other"), ConsoleLevel::Log);
+    }
+
+    #[test]
+    fn console_args_render_like_devtools() {
+        let args: Vec<Value> = serde_json::from_str(
+            r#"[
+                {"type":"string","value":"hello"},
+                {"type":"number","value":42},
+                {"type":"number","unserializableValue":"NaN"},
+                {"type":"object","description":"Object"},
+                {"type":"object","value":{"a":1}},
+                {"type":"undefined"},
+                {"type":"object","value":null,"subtype":"null"}
+            ]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            render_console_args(&args),
+            r#"hello 42 NaN Object {"a":1} null null"#
+        );
+    }
+
+    #[test]
+    fn console_api_event_keeps_first_stack_frame() {
+        let value: Value = serde_json::from_str(
+            r#"{
+                "type":"warning",
+                "args":[{"type":"string","value":"careful"}],
+                "timestamp": 1700000000123.5,
+                "executionContextId": 7,
+                "stackTrace":{"callFrames":[
+                    {"url":"https://example.com/app.js","lineNumber":12,"columnNumber":3}
+                ]}
+            }"#,
+        )
+        .unwrap();
+        let event = console_api_event(&value);
+        assert_eq!(event.level, ConsoleLevel::Warn);
+        assert_eq!(event.source, ConsoleSource::Console);
+        assert_eq!(event.text, "careful");
+        assert_eq!(event.url.as_deref(), Some("https://example.com/app.js"));
+        assert_eq!(event.line, Some(12));
+        assert_eq!(event.column, Some(3));
+        assert_eq!(event.at, Some(1_700_000_000_123));
+    }
+
+    #[test]
+    fn exception_event_prefers_description() {
+        let value: Value = serde_json::from_str(
+            r#"{
+                "timestamp": 1700000000000,
+                "exceptionDetails":{
+                    "text":"Uncaught",
+                    "lineNumber":4,
+                    "columnNumber":9,
+                    "url":"https://example.com/a.js",
+                    "exception":{"description":"TypeError: boom"}
+                }
+            }"#,
+        )
+        .unwrap();
+        let event = exception_event(&value).unwrap();
+        assert_eq!(event.level, ConsoleLevel::Error);
+        assert_eq!(event.source, ConsoleSource::Exception);
+        assert_eq!(event.text, "TypeError: boom");
+        assert_eq!(event.url.as_deref(), Some("https://example.com/a.js"));
+        assert_eq!(event.line, Some(4));
+        assert_eq!(event.column, Some(9));
+    }
+
+    #[test]
+    fn exception_event_falls_back_to_details_text() {
+        let value: Value = serde_json::from_str(
+            r#"{"exceptionDetails":{"text":"Uncaught (in promise)"}}"#,
+        )
+        .unwrap();
+        let event = exception_event(&value).unwrap();
+        assert_eq!(event.text, "Uncaught (in promise)");
+    }
+
+    #[test]
+    fn log_event_maps_entry() {
+        let value: Value = serde_json::from_str(
+            r#"{
+                "entry":{
+                    "level":"warning",
+                    "text":"Mixed Content",
+                    "url":"https://example.com/",
+                    "lineNumber":2,
+                    "timestamp":1700000000.5
+                }
+            }"#,
+        )
+        .unwrap();
+        let event = log_event(&value).unwrap();
+        assert_eq!(event.level, ConsoleLevel::Warn);
+        assert_eq!(event.source, ConsoleSource::Log);
+        assert_eq!(event.text, "Mixed Content");
+        assert_eq!(event.line, Some(2));
+        assert_eq!(event.column, None);
+        // Log 域时间戳是秒，宿主统一换算成毫秒。
+        assert_eq!(event.at, Some(1_700_000_000_500));
+    }
+
+    #[test]
+    fn timestamps_accept_seconds_and_millis() {
+        assert_eq!(timestamp_ms(&json!(12.9)), Some(12));
+        assert_eq!(timestamp_ms(&json!(12)), Some(12));
+        assert_eq!(timestamp_ms(&json!("nope")), None);
+        assert_eq!(timestamp_ms(&Value::Null), None);
+    }
 }

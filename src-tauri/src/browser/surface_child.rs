@@ -173,6 +173,19 @@ fn build(
     let webview = webview?;
 
     let engine = shim::engine_webview(&webview);
+    // sink 必须在 `install_world` 之前注册：`Runtime.enable` 会重放当前文档已
+    // 产生的 console 行，早于注册就会丢首屏日志。回调里只碰 registry，不碰
+    // webview，不会与主线程消息泵嵌套。
+    let console_app = app.clone();
+    let console_id = tab_id.to_string();
+    shim::set_console_sink(&engine, move |event| {
+        hooks::console_event(&console_app, &console_id, event);
+    });
+    let commit_app = app.clone();
+    let commit_id = tab_id.to_string();
+    shim::set_commit_sink(&engine, move |url| {
+        hooks::main_frame_commit(&commit_app, &commit_id, &url);
+    });
     if let Err(err) = shim::install_world(&engine, helper) {
         // 世界安装失败时 webview 会被丢弃，但 `STATES` 以 `ICoreWebView2` 指针为键；
         // 不清理的话指针被复用时新表面会继承旧状态并跳过世界安装。
@@ -268,6 +281,37 @@ impl ChildHandle {
     ) -> Result<(), ChildError> {
         let expression = expression.to_string();
         self.with(move |wv| shim::eval_in_world(wv, &expression, callback))?
+            .map_err(ChildError::Op)
+    }
+
+    /// 同 [`ChildHandle::eval_in_world`]，但等待表达式返回的 Promise。
+    pub fn eval_in_world_await(
+        &self,
+        expression: &str,
+        callback: impl Fn(Result<String, String>) + Send + 'static,
+    ) -> Result<(), ChildError> {
+        let expression = expression.to_string();
+        self.with(move |wv| shim::eval_in_world_await(wv, &expression, callback))?
+            .map_err(ChildError::Op)
+    }
+
+    /// 不套 JSON 信封，直接求值（安装脚本包）。
+    pub fn eval_raw_in_world(
+        &self,
+        expression: &str,
+        callback: impl Fn(Result<String, String>) + Send + 'static,
+    ) -> Result<(), ChildError> {
+        let expression = expression.to_string();
+        self.with(move |wv| shim::eval_raw_in_world(wv, &expression, callback))?
+            .map_err(ChildError::Op)
+    }
+
+    /// 截当前可见视口，回调送达 base64 PNG。
+    pub fn capture_png(
+        &self,
+        callback: impl Fn(Result<String, String>) + Send + 'static,
+    ) -> Result<(), ChildError> {
+        self.with(move |wv| shim::capture_png(wv, callback))?
             .map_err(ChildError::Op)
     }
 

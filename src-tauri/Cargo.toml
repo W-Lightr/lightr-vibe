@@ -41,6 +41,9 @@ tauri-plugin-dialog = "2"
 [target.'cfg(windows)'.dependencies]
 tauri-runtime-wry = { version = "2.12", default-features = false }
 webview2-com = "0.39"
+# 截图：CDP 返回 base64 PNG，宿主编解码并把结果重新编码成 base64 输出。
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 windows = { version = "0.62", features = [
   "Win32_Foundation",
   "Win32_NetworkManagement_IpHelper",

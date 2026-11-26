@@ -153,6 +153,14 @@ pub fn run() {
             #[cfg(target_os = "windows")]
             browser::commands::browser_debug_world_eval,
             #[cfg(target_os = "windows")]
+            browser::commands::browser_agent_grant,
+            #[cfg(target_os = "windows")]
+            browser::commands::browser_agent_snapshot,
+            #[cfg(target_os = "windows")]
+            browser::commands::browser_agent_console,
+            #[cfg(target_os = "windows")]
+            browser::commands::browser_agent_capture,
+            #[cfg(target_os = "windows")]
             browser::commands::browser_settings_get,
             #[cfg(target_os = "windows")]
             browser::commands::browser_settings_set
