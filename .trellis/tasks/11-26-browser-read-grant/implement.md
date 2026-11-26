@@ -415,6 +415,21 @@ pnpm build
 - `browser_bin_path` 在 dev 与打包路径都能定位；`prepare` 脚本构建两个 bin。
 - 非 Windows 可编译（`cargo check`，浏览器调用返回 `browser_unavailable`）。
 
+### 完成记录（2026-11-26）
+
+已按 4A–4D 四段提交：`16ca76e`（schema + 伴生进程）、`86734eb`（bridge 抽取）、`80c7659`（browser 路由与注入）、`df8ca2f`（打包与 smoke）。
+
+- 4A：`browser_tools_schema.json` 顶层 `{"tools":[...]}`、恰好 4 项；`lightr_browser_mcp.rs` 529 行、13 单测；`--tools-enabled` 仅接受字面 `true`/`false`。
+- 4B：`companion_bridge.rs` 469 行、9 单测；token 按 `(connId, CompanionKind)` 隔离，`classify` 同时接受线上短名与设计长名；`mark_dead`/`disconnect_conn` 改调 `unregister_tokens`。
+- 4C：`browser/mcp.rs` 约 880 行、13 单测；`call_tool` 做严格参数解析（未知字段/取值越界 → `-32602`），策略错误 `isError:false`，screenshot base64 只进 image block；`agent_console_core` 新增 `ConsoleOptions`；`browser_tools_enabled` 取 `enabled && tools_enabled`（design §9.8）。
+- 4D：`prepare-tauri-build.mjs` 在 `pnpm build` 前跑 `browser-agent/build.mjs --check`，cargo 单命令双 `--bin`，release 后依次跑两个 smoke；`tauri-dev.bat` 同步；`smoke-lightr-browser-mcp.ps1` 6 用例（initialize 形状、enabled 4 工具集合、disabled 空、未知工具 `-32602`、ref 缺 generation `-32602`、不可达 socket → `isError:true` 且退出码 0）。
+- 验证：`browser::` 95 passed、`companion_bridge` 9 passed、`cargo check --all-targets` 0 warning；`pnpm browser:agent:check` ok；debug/release 双 bin 构建成功；`pnpm smoke:ask-mcp` / `pnpm smoke:browser-mcp` 通过；`node scripts/prepare-tauri-build.mjs` 端到端 EXIT=0。
+
+设计偏差（已在代码注释中说明）：
+
+- 4B 省略独立 `ConnRegistry`：connId 是否存在以 token 表为准；ask 业务语义仍留在 `acp.rs::handle_ask_tool`；鉴权失败响应为 `{ok:false,error:"unauthorized"}`。
+- 4C `browser_bin_path` / `builtin_browser_server` 仅 Windows 有实现，非 Windows 为 `None` stub。
+
 ### 回滚点
 
 - 回退 4B commit：恢复 ask 原有 socket 代码；浏览器 bin/schema 保留但无人路由。
