@@ -1,10 +1,14 @@
 <script setup lang="ts">
-// 浏览器操作分区：总开关 + 能力边界说明。
-// 开关与右栏「浏览器」页签共用 browser store（同一状态源）；关闭时隐藏全部
-// 标签但保留标签数组，再次开启原页面仍在。
+// 浏览器操作分区：总开关 + Agent 工具组 + 默认授权 + 脚本执行占位。
+// 所有开关与选择共用一个完整 `browser.json` 对象：每次修改都提交全量设置，
+// 避免只写一个字段时 Rust 侧把其余字段回落默认值。失败时 UI 以 store.settings
+// 为准（不做乐观更新），只弹一条中文错误。
 import { computed, onMounted, ref } from 'vue'
-import { NSwitch, useMessage } from 'naive-ui'
-import { Globe, ShieldAlert } from 'lucide-vue-next'
+import { NSelect, NSwitch, useMessage } from 'naive-ui'
+import type { SelectOption } from 'naive-ui'
+import { Bot, Globe, Route, ShieldAlert, SquareTerminal } from 'lucide-vue-next'
+import type { GrantLevel } from '../../../types/browser'
+import { DEFAULT_BROWSER_SETTINGS, type BrowserSettings } from '../../../types/settings'
 import { useBrowserStore } from '../../../stores/browser'
 import { isTauri } from '../../../utils/isTauri'
 
@@ -14,20 +18,42 @@ const saving = ref(false)
 /** 浏览器 dev 没有原生表面，开关只影响 mock 标签。 */
 const browserMode = computed(() => !isTauri())
 
+/** 初始化完成前禁用全部控件，避免用默认值覆盖磁盘上的真实设置。 */
+const controlsDisabled = computed(() => !store.initialized || saving.value)
+
+const defaultGrantOptions: SelectOption[] = [
+  { label: '不共享', value: 'none' },
+  { label: '可读', value: 'read' },
+  { label: '允许操作', value: 'control' },
+]
+
 onMounted(() => {
   void store.initialize()
 })
 
-async function onToggle(value: boolean): Promise<void> {
+async function save(patch: Partial<BrowserSettings>, successText: string): Promise<void> {
   saving.value = true
   try {
-    await store.setEnabled(value)
-    message.success(value ? '已开启内置浏览器' : '已关闭内置浏览器')
+    await store.updateSettings(patch)
+    message.success(successText)
   } catch (err) {
-    message.error(err instanceof Error ? err.message : '切换开关失败')
+    message.error(err instanceof Error ? err.message : '保存设置失败')
   } finally {
     saving.value = false
   }
+}
+
+function onToggleEnabled(value: boolean): Promise<void> {
+  return save({ enabled: value }, value ? '已开启内置浏览器' : '已关闭内置浏览器')
+}
+
+function onToggleTools(value: boolean): Promise<void> {
+  return save({ toolsEnabled: value }, value ? '已开启浏览器工具组' : '已关闭浏览器工具组')
+}
+
+function onDefaultGrant(value: string): Promise<void> {
+  const level = (value || DEFAULT_BROWSER_SETTINGS.defaultAgentGrant) as GrantLevel
+  return save({ defaultAgentGrant: level }, '已更新默认授权')
 }
 </script>
 
@@ -49,6 +75,7 @@ async function onToggle(value: boolean): Promise<void> {
     </header>
 
     <div class="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+      <!-- 总开关 -->
       <section class="rounded-lg border border-neutral-200 bg-white">
         <div class="flex items-center gap-3 px-4 py-3.5">
           <Globe class="h-4 w-4 shrink-0 text-neutral-500" />
@@ -59,11 +86,66 @@ async function onToggle(value: boolean): Promise<void> {
             </p>
           </div>
           <NSwitch
-            :value="store.enabled"
+            :value="store.settings.enabled"
             :loading="saving"
             :disabled="!store.initialized"
-            @update:value="onToggle"
+            @update:value="onToggleEnabled"
           />
+        </div>
+      </section>
+
+      <!-- Agent 工具组 -->
+      <section class="mt-3 rounded-lg border border-neutral-200 bg-white">
+        <div class="flex items-center gap-3 px-4 py-3.5">
+          <Bot class="h-4 w-4 shrink-0 text-neutral-500" />
+          <div class="min-w-0 flex-1">
+            <p class="text-[13px] font-medium text-neutral-800">工具组</p>
+            <p class="mt-0.5 text-[11px] text-neutral-500">
+              允许 Agent 通过 MCP 读取共享标签；需同时开启内置浏览器，默认关闭。
+            </p>
+          </div>
+          <NSwitch
+            :value="store.settings.toolsEnabled"
+            :loading="saving"
+            :disabled="controlsDisabled"
+            @update:value="onToggleTools"
+          />
+        </div>
+      </section>
+
+      <!-- 默认授权 -->
+      <section class="mt-3 rounded-lg border border-neutral-200 bg-white">
+        <div class="flex items-center gap-3 px-4 py-3.5">
+          <Route class="h-4 w-4 shrink-0 text-neutral-500" />
+          <div class="min-w-0 flex-1">
+            <p class="text-[13px] font-medium text-neutral-800">默认授权</p>
+            <p class="mt-0.5 text-[11px] text-neutral-500">
+              只作用于你新开标签首次加载的网站；弹窗不自动授权。
+            </p>
+          </div>
+          <div class="w-32 shrink-0">
+            <NSelect
+              :value="store.settings.defaultAgentGrant"
+              :options="defaultGrantOptions"
+              :disabled="controlsDisabled"
+              size="small"
+              @update:value="onDefaultGrant"
+            />
+          </div>
+        </div>
+      </section>
+
+      <!-- 脚本执行：下一子任务启用，本版本不产生任何调用 -->
+      <section class="mt-3 rounded-lg border border-neutral-200 bg-white">
+        <div class="flex items-center gap-3 px-4 py-3.5">
+          <SquareTerminal class="h-4 w-4 shrink-0 text-neutral-500" />
+          <div class="min-w-0 flex-1">
+            <p class="text-[13px] font-medium text-neutral-800">脚本执行</p>
+            <p class="mt-0.5 text-[11px] text-neutral-500">
+              下一子任务启用；当前版本不执行脚本。
+            </p>
+          </div>
+          <NSwitch :value="false" disabled />
         </div>
       </section>
 
@@ -71,10 +153,9 @@ async function onToggle(value: boolean): Promise<void> {
         <div class="flex items-start gap-2.5">
           <ShieldAlert class="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
           <div class="min-w-0 text-[11px] leading-relaxed text-amber-800">
-            <p class="font-medium">Agent 访问页面需要单独授权</p>
+            <p class="font-medium">Agent 读取页面需要按站点逐个授权</p>
             <p class="mt-1">
-              本版本只提供浏览表面：页面运行在独立进程与隔离世界中，Agent
-              无法读取页面内容，也无法点击或输入。后续版本提供读取与操作能力时，需要按站点逐个授权。
+              共享后可读取页面快照、控制台日志与截图；写入/点击能力尚未开放。
             </p>
           </div>
         </div>

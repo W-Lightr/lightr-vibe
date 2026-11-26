@@ -14,14 +14,16 @@ export interface Bounds {
 
 export type GrantLevel = 'none' | 'read' | 'control'
 
+/** grant 一旦存在就只可能是 read / control；`none` 用 `null` 表示。 */
+export type AgentGrantLevel = Exclude<GrantLevel, 'none'>
+
 export interface ListenerIdentity {
   program: string | null
   workdir: string | null
 }
 
-/** 本批次恒为 null；read-grant 之后由 Rust 填充，前端类型无需再改。 */
 export interface AgentGrant {
-  level: GrantLevel
+  level: AgentGrantLevel
   origin: string
   listener: ListenerIdentity | null
 }
@@ -39,14 +41,80 @@ export interface BrowserTabState {
   agentGrant: AgentGrant | null
 }
 
-export interface BrowserSettings {
-  enabled: boolean
+/**
+ * 设置形状由 `types/settings.ts` 拥有（那里引用 `GrantLevel` 需要类型-only），
+ * 这里 re-export 保持既有 `from '../types/browser'` 的 import 不破坏。
+ */
+export type { BrowserSettings } from './settings'
+
+/** 一次 Agent 读取的活动记录（`browser://activity` 载荷）。 */
+export interface BrowserActivity {
+  tabId: string
+  action: 'read' | 'console' | 'capture'
+  outcome: 'done' | 'refused' | 'failed'
+  /** 宿主 Unix 毫秒。 */
+  at: number
+}
+
+/** console ring 的单条记录。 */
+export interface BrowserConsoleEntry {
+  seq: number
+  at: number
+  level: 'debug' | 'log' | 'info' | 'warn' | 'error'
+  source: 'console' | 'exception' | 'log'
+  text: string
+  url: string | null
+  line: number | null
+  column: number | null
+  top: boolean
+}
+
+/** `browser_agent_console` 的返回形状。 */
+export interface ConsoleReadout {
+  url: string
+  /** 旧到新。 */
+  entries: BrowserConsoleEntry[]
+  dropped: number
+  nextSince: number
+  more: boolean
+}
+
+/** 截图区域：CSS 像素，相对视口。 */
+export interface CaptureRegion {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/** `browser_agent_capture` 的返回形状。 */
+export interface CaptureOutcome {
+  mime: string
+  /** base64；不返回本地文件路径。 */
+  data: string
+  width: number
+  height: number
+  url: string
+  region: CaptureRegion
+  /** 元素超出视口、只截了可见部分。 */
+  clipped: boolean
+}
+
+/** `browser_agent_snapshot` 的返回形状。 */
+export interface PageSnapshot {
+  tabId: string
+  /** `<world token>.<host epoch>`；后续动作/截图带回校验。 */
+  generation: string
+  tree: string
+  truncated: boolean
+  url: string
 }
 
 /**
  * Rust 命令失败的结构化载荷。`slug` 限定在父任务词表内：
  * browser_no_such_tab · browser_bad_address · browser_blocked ·
- * browser_open_failed · browser_read_failed。
+ * browser_open_failed · browser_read_failed · browser_grant_required ·
+ * browser_stale_ref · browser_unavailable。
  */
 export interface BrowserCommandError {
   slug: string
@@ -61,17 +129,35 @@ export interface BrowserStatePayload {
 export const BROWSER_STATE_EVENT = 'browser://state'
 /** 开关变化；设置窗口与工作区是两个 webview，必须经 Rust 广播。 */
 export const BROWSER_SETTINGS_EVENT = 'browser://settings'
+/** Agent 读取活动；load 载荷即 `BrowserActivity`（四字段，无 envelope）。 */
+export const BROWSER_ACTIVITY_EVENT = 'browser://activity'
 
-/** slug → 中文文案；未登记的 slug 退回 Rust 给的 message。 */
+/** slug → 中文文案；message 为空时用它兜底。 */
 const BROWSER_ERROR_MESSAGES: Record<string, string> = {
   browser_no_such_tab: '标签不存在或已关闭',
   browser_bad_address: '地址无效或不被允许',
   browser_blocked: '该操作不被允许',
   browser_open_failed: '打开浏览器标签失败',
   browser_read_failed: '读取页面信息失败',
+  browser_grant_required: '尚未共享给 Agent，请在标签工具栏授权',
+  browser_stale_ref: '页面已变化，请重新读取快照',
+  browser_unavailable: '浏览器工具组已关闭',
 }
 
-/** 把 service 抛出的错误统一成可展示的一行文案（store / 组件共用）。 */
+/** 把 `"<slug>: <message>"` 拆开；没有 slug 前缀时整串当作 message。 */
+function splitBrowserError(text: string): { slug: string; message: string } {
+  const match = /^([a-z][a-z0-9_]*):\s*([\s\S]*)$/i.exec(text)
+  if (!match) return { slug: '', message: text.trim() }
+  return { slug: match[1], message: match[2].trim() }
+}
+
+/**
+ * 把 service 抛出的错误统一成可展示的一行文案（store / 组件共用）。
+ *
+ * Tauri 命令以字符串 `"slug: message"` reject；Rust 的 message 是中文且更具体，
+ * 因此字符串分支优先展示 message，message 为空时才用已登记的 fallback。
+ * 结构化 `{ slug, message }`（mock / store 本地）与 Error 分支保持原行为。
+ */
 export function browserErrorMessage(err: unknown): string {
   if (err && typeof err === 'object' && 'slug' in err) {
     const payload = err as { slug?: unknown; message?: unknown }
@@ -82,7 +168,9 @@ export function browserErrorMessage(err: unknown): string {
     if (message) return message
     return slug || '浏览器操作失败'
   }
-  if (err instanceof Error) return err.message
-  const text = String(err).trim()
-  return text || '浏览器操作失败'
+  // store 的 fail() 已把上游错误转成 Error；这里直接展示，避免二次拆解误伤
+  // 含冒号的普通文案（如 `http://localhost:3000` 不存在 slug 前缀）。
+  if (err instanceof Error) return err.message || '浏览器操作失败'
+  const { slug, message } = splitBrowserError(String(err))
+  return message || BROWSER_ERROR_MESSAGES[slug] || slug || '浏览器操作失败'
 }

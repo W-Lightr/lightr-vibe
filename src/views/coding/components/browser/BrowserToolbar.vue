@@ -4,6 +4,7 @@
 import { ArrowLeft, ArrowRight, Globe, LoaderCircle, RotateCw, Square } from 'lucide-vue-next'
 import { computed, ref, watch } from 'vue'
 import { useBrowserStore } from '../../../../stores/browser'
+import BrowserAgentAccess from './BrowserAgentAccess.vue'
 
 const store = useBrowserStore()
 const active = computed(() => store.activeTab)
@@ -98,5 +99,8 @@ function navClass(enabled: boolean | undefined): string {
     >
       <RotateCw class="h-3.5 w-3.5" />
     </button>
+
+    <!-- Agent 共享入口：放行尾，地址栏保持 flex-1 min-w-0 不被挤压 -->
+    <BrowserAgentAccess v-if="active" :tab="active" />
   </div>
 </template>

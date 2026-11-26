@@ -5,14 +5,21 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import {
+  BROWSER_ACTIVITY_EVENT,
   BROWSER_SETTINGS_EVENT,
   BROWSER_STATE_EVENT,
   type Bounds,
+  type BrowserActivity,
   type BrowserSettings,
   type BrowserStatePayload,
   type BrowserTabState,
+  type CaptureOutcome,
+  type ConsoleReadout,
+  type GrantLevel,
+  type PageSnapshot,
   type TabKind,
 } from '../types/browser'
+import { DEFAULT_BROWSER_SETTINGS } from '../types/settings'
 import { isTauri } from '../utils/isTauri'
 import { browserMock } from './browserMock'
 
@@ -98,13 +105,54 @@ export const browserService = {
     try {
       return await invoke<BrowserSettings>('browser_settings_get')
     } catch {
-      return { enabled: false }
+      return { ...DEFAULT_BROWSER_SETTINGS }
     }
   },
 
   async setSettings(settings: BrowserSettings): Promise<void> {
     if (!isTauri()) return browserMock.setSettings(settings)
     await invoke('browser_settings_set', { settings })
+  },
+
+  /**
+   * 设置/撤销 Agent 共享级别。拒绝时 invoke 以 `"slug: message"` 字符串 reject，
+   * 由 `browserErrorMessage` 统一转成中文。命令只注册给前端 UI，MCP 不可调用。
+   */
+  async agentGrant(tabId: string, level: GrantLevel): Promise<BrowserTabState> {
+    if (!isTauri()) return browserMock.agentGrant(tabId, level)
+    return invoke<BrowserTabState>('browser_agent_grant', { tabId, level })
+  },
+
+  /** 读取 aria 快照；`maxChars` 缺省由 Rust 用设置里的预算。 */
+  async agentSnapshot(tabId: string, maxChars?: number): Promise<PageSnapshot> {
+    if (!isTauri()) return browserMock.agentSnapshot(tabId, maxChars)
+    return invoke<PageSnapshot>('browser_agent_snapshot', {
+      tabId,
+      maxChars: maxChars ?? null,
+    })
+  },
+
+  /** 读取当前文档的 console 缓冲；`since=0` 表示全部。 */
+  async agentConsole(tabId: string, since?: number): Promise<ConsoleReadout> {
+    if (!isTauri()) return browserMock.agentConsole(tabId, since)
+    return invoke<ConsoleReadout>('browser_agent_console', {
+      tabId,
+      since: since ?? null,
+    })
+  },
+
+  /** 截图：不带 ref 截视口；带 ref 时 `generation` 必须同批。 */
+  async agentCapture(
+    tabId: string,
+    ref?: string,
+    generation?: string,
+  ): Promise<CaptureOutcome> {
+    if (!isTauri()) return browserMock.agentCapture(tabId, ref, generation)
+    return invoke<CaptureOutcome>('browser_agent_capture', {
+      tabId,
+      ref: ref ?? null,
+      generation: generation ?? null,
+    })
   },
 
   /**
@@ -119,5 +167,14 @@ export const browserService = {
   async onSettings(handler: (settings: BrowserSettings) => void): Promise<UnlistenFn> {
     if (!isTauri()) return browserMock.onSettings(handler)
     return listen<BrowserSettings>(BROWSER_SETTINGS_EVENT, (event) => handler(event.payload))
+  },
+
+  /**
+   * 订阅 Agent 读取活动。模块内不缓存 listen：单例由 store 的模块级
+   * `initPromise` / HMR dispose 保证，避免开发期重复监听。
+   */
+  async onActivity(handler: (activity: BrowserActivity) => void): Promise<UnlistenFn> {
+    if (!isTauri()) return browserMock.onActivity(handler)
+    return listen<BrowserActivity>(BROWSER_ACTIVITY_EVENT, (event) => handler(event.payload))
   },
 }

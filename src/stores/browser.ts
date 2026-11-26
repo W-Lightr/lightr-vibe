@@ -4,25 +4,41 @@
 
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
-import type { BrowserCommandError, BrowserSettings, BrowserTabState } from '../types/browser'
+import type {
+  BrowserActivity,
+  BrowserCommandError,
+  BrowserSettings,
+  BrowserTabState,
+  GrantLevel,
+} from '../types/browser'
 import { browserErrorMessage } from '../types/browser'
+import { DEFAULT_BROWSER_SETTINGS } from '../types/settings'
 import { browserService } from '../services/browserService'
 
 /** 模块级单例：同一次运行内 `browser://state` 只订阅一次。 */
 let initPromise: Promise<void> | null = null
 let unlisten: (() => void) | null = null
 let settingsUnlisten: (() => void) | null = null
+let activityUnlisten: (() => void) | null = null
 /** 最近一次 initialize 的 store 投影；HMR 后由新 store 接管事件。 */
 let applyTarget: ((tab: BrowserTabState) => void) | null = null
 let applySettingsTarget: ((settings: BrowserSettings) => void) | null = null
-let settingsCache: BrowserSettings = { enabled: false }
+let applyActivityTarget: ((activity: BrowserActivity) => void) | null = null
+let settingsCache: BrowserSettings = { ...DEFAULT_BROWSER_SETTINGS }
 let tabsCache: BrowserTabState[] = []
+
+/** 活动记录按 tab 分组的保留条数（design §10.2）。 */
+const ACTIVITY_LIMIT = 50
 
 export const useBrowserStore = defineStore('browser', () => {
   // state
   const enabled = ref(false)
   const tabs = ref<BrowserTabState[]>([])
   const activeTabId = ref<string | null>(null)
+  /** 完整 `browser.json` 投影；`enabled` 是它的快捷别名。 */
+  const settings = ref<BrowserSettings>({ ...DEFAULT_BROWSER_SETTINGS })
+  /** 按 tabId 聚合的 Agent 活动；不持久化，重启/切页签后清空。 */
+  const activityByTab = ref<Record<string, BrowserActivity[]>>({})
   /** 本批次结构来自 Rust 词表；前端本地异常的 slug 仅用于展示，不跨 wire。 */
   const lastError = ref<BrowserCommandError | null>(null)
   const initialized = ref(false)
@@ -51,6 +67,17 @@ export const useBrowserStore = defineStore('browser', () => {
     if (!activeTabId.value) activeTabId.value = tab.id
   }
 
+  /** 追加一条 Agent 活动；新记录在前，单标签最多 50 条。 */
+  function recordActivity(activity: BrowserActivity): void {
+    const list = activityByTab.value[activity.tabId] ?? []
+    activityByTab.value[activity.tabId] = [activity, ...list].slice(0, ACTIVITY_LIMIT)
+  }
+
+  /** 当前标签的活动记录（新到旧）；组件只读。 */
+  function activityFor(tabId: string): BrowserActivity[] {
+    return activityByTab.value[tabId] ?? []
+  }
+
   /**
    * 首次初始化：先订阅事件，再并行读开关与标签快照。list 只补缺失项，
    * 避免订阅后已到达的较新状态被快照覆盖。重复调用复用同一 Promise。
@@ -58,16 +85,20 @@ export const useBrowserStore = defineStore('browser', () => {
   function initialize(): Promise<void> {
     applyTarget = applyState
     applySettingsTarget = applySettings
+    applyActivityTarget = recordActivity
     let pending = initPromise
     if (!pending) {
       pending = (async () => {
-        // 状态事件与开关事件各订阅一次（模块级单例，HMR 不叠加）。
-        ;[unlisten, settingsUnlisten] = await Promise.all([
+        // 状态 / 开关 / 活动事件各订阅一次（模块级单例，HMR 不叠加）。
+        ;[unlisten, settingsUnlisten, activityUnlisten] = await Promise.all([
           browserService.onState((tab) => applyTarget?.(tab)),
           browserService.onSettings((next) => applySettingsTarget?.(next)),
+          browserService.onActivity((activity) => applyActivityTarget?.(activity)),
         ])
         const [nextSettings, nextTabs] = await Promise.all([
-          browserService.getSettings().catch(() => ({ enabled: false })),
+          browserService
+            .getSettings()
+            .catch(() => ({ ...DEFAULT_BROWSER_SETTINGS })),
           browserService.listTabs().catch(() => [] as BrowserTabState[]),
         ])
         settingsCache = nextSettings
@@ -77,11 +108,13 @@ export const useBrowserStore = defineStore('browser', () => {
         initPromise = null
         applyTarget = null
         applySettingsTarget = null
+        applyActivityTarget = null
         fail(err)
       })
       initPromise = pending
     }
     return pending.then(() => {
+      settings.value = { ...settingsCache }
       enabled.value = settingsCache.enabled
       for (const tab of tabsCache) {
         if (!tabs.value.some((item) => item.id === tab.id)) tabs.value.push(tab)
@@ -195,11 +228,12 @@ export const useBrowserStore = defineStore('browser', () => {
   }
 
   /**
-   * 应用一次开关快照。设置窗口与工作区是两个 webview、两个 store，
-   * 关闭时隐藏全部标签但保留数组（整体隐藏，不销毁进程）。
+   * 应用一次完整设置快照。设置窗口与工作区是两个 webview、两个 store，
+   * 关闭总开关时隐藏全部标签但保留数组（整体隐藏，不销毁进程）。
    */
   function applySettings(next: BrowserSettings): void {
-    settingsCache = next
+    settingsCache = { ...next }
+    settings.value = { ...next }
     enabled.value = next.enabled
     if (!next.enabled) {
       for (const tab of tabs.value) {
@@ -208,15 +242,44 @@ export const useBrowserStore = defineStore('browser', () => {
     }
   }
 
-  /** 写入开关；写盘成功后由 Rust 广播事件，本窗口事件回环幂等。 */
-  async function setEnabled(value: boolean): Promise<void> {
+  /**
+   * 局部更新设置：合并完整对象后写盘（绝不只写 patch，否则 Rust 侧会
+   * 用 serde 默认值覆盖未传字段）。失败不改本地状态。
+   */
+  async function updateSettings(patch: Partial<BrowserSettings>): Promise<void> {
     lastError.value = null
+    const next: BrowserSettings = { ...settings.value, ...patch }
     try {
-      await browserService.setSettings({ enabled: value })
+      await browserService.setSettings(next)
     } catch (err) {
       throw fail(err)
     }
-    applySettings({ enabled: value })
+    applySettings(next)
+    // 回读落盘结果（其他窗口可能并发写入），以 Rust 为准。
+    const saved = await browserService.getSettings().catch(() => next)
+    settingsCache = { ...saved }
+    settings.value = { ...saved }
+    enabled.value = saved.enabled
+  }
+
+  /** 兼容旧调用点：总开关就是完整设置里的一个字段。 */
+  async function setEnabled(value: boolean): Promise<void> {
+    await updateSettings({ enabled: value })
+  }
+
+  /**
+   * 设置/撤销标签共享级别；以命令返回的 `BrowserTabState` 为准，不乐观更新。
+   * 失败时抛出 Error，由组件用 `browserErrorMessage` 展示。
+   */
+  async function setAgentGrant(tabId: string, level: GrantLevel): Promise<BrowserTabState> {
+    lastError.value = null
+    try {
+      const tab = await browserService.agentGrant(tabId, level)
+      applyState(tab)
+      return tab
+    } catch (err) {
+      throw fail(err)
+    }
   }
 
   /** 供 surface host 上报命令失败（bounds / visible），复用同一错误行。 */
@@ -234,6 +297,8 @@ export const useBrowserStore = defineStore('browser', () => {
     activeTabId,
     activeTab,
     hasTabs,
+    settings,
+    activityByTab,
     lastError,
     initialized,
     initialize,
@@ -245,6 +310,10 @@ export const useBrowserStore = defineStore('browser', () => {
     stop,
     goBack,
     goForward,
+    recordActivity,
+    activityFor,
+    setAgentGrant,
+    updateSettings,
     setEnabled,
     reportError,
     clearError,
@@ -261,9 +330,14 @@ export function disposeBrowserStore(): void {
     settingsUnlisten()
     settingsUnlisten = null
   }
+  if (activityUnlisten) {
+    activityUnlisten()
+    activityUnlisten = null
+  }
   initPromise = null
   applyTarget = null
   applySettingsTarget = null
+  applyActivityTarget = null
 }
 
 // 模块热替换时先退订旧监听，新模块会重新订阅，避免 `browser://*` 监听叠加。

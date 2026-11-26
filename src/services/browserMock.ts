@@ -5,7 +5,19 @@
 // 地址策略在这里只做近似（真实判定在 Rust 的 policy.rs）：mock 存在的意义是
 // 开发期 UI 可用，不作为安全边界。
 
-import type { Bounds, BrowserCommandError, BrowserSettings, BrowserTabState, TabKind } from '../types/browser'
+import type {
+  Bounds,
+  BrowserActivity,
+  BrowserCommandError,
+  BrowserSettings,
+  BrowserTabState,
+  CaptureOutcome,
+  ConsoleReadout,
+  GrantLevel,
+  PageSnapshot,
+  TabKind,
+} from '../types/browser'
+import { DEFAULT_BROWSER_SETTINGS } from '../types/settings'
 
 interface OpenTabArgs {
   url?: string
@@ -21,11 +33,16 @@ interface MockTab {
   index: number
 }
 
+/** 1x1 透明 PNG 的 base64（mock 截图只需同形数据）。 */
+const MOCK_PNG_1X1 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+
 const tabs = new Map<string, MockTab>()
 const listeners = new Set<(tab: BrowserTabState) => void>()
 const settingsListeners = new Set<(settings: BrowserSettings) => void>()
+const activityListeners = new Set<(activity: BrowserActivity) => void>()
 let seq = 0
-let settings: BrowserSettings = { enabled: false }
+let settings: BrowserSettings = { ...DEFAULT_BROWSER_SETTINGS }
 
 function badAddress(message: string): BrowserCommandError {
   return { slug: 'browser_bad_address', message }
@@ -33,6 +50,45 @@ function badAddress(message: string): BrowserCommandError {
 
 function noSuchTab(tabId: string): BrowserCommandError {
   return { slug: 'browser_no_such_tab', message: `标签 ${tabId} 不存在` }
+}
+
+function grantRequired(message: string): BrowserCommandError {
+  return { slug: 'browser_grant_required', message }
+}
+
+function staleRef(message: string): BrowserCommandError {
+  return { slug: 'browser_stale_ref', message }
+}
+
+function emitActivity(activity: BrowserActivity): void {
+  for (const listener of activityListeners) listener(activity)
+}
+
+/** mock 的活动审计与 Rust 同义：每次尝试（含拒绝）留一条。 */
+function recordActivity(
+  tabId: string,
+  action: BrowserActivity['action'],
+  outcome: BrowserActivity['outcome'],
+): void {
+  emitActivity({ tabId, action, outcome, at: Date.now() })
+}
+
+/** 只有 http(s) 且能解析出稳定 origin 的页面可共享（与 Rust 一致）。 */
+function grantableOrigin(origin: string | null): boolean {
+  if (!origin) return false
+  try {
+    const parsed = new URL(origin)
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
+function requireGrant(tab: MockTab, action: BrowserActivity['action']): void {
+  if (!tab.state.agentGrant) {
+    recordActivity(tab.state.id, action, 'refused')
+    throw grantRequired('尚未共享给 Agent')
+  }
 }
 
 function nextId(): string {
@@ -113,12 +169,15 @@ function scheduleLoaded(tab: MockTab, url: string): void {
 
 /** 把标签切到某个历史条目（前进/后退/刷新共用）。 */
 function loadHistoryEntry(tab: MockTab, entry: string): void {
+  const previousOrigin = tab.state.origin
   tab.state.url = entry
   tab.state.origin = originOf(entry)
   tab.state.kind = entry === 'about:blank' ? 'blank' : 'page'
   tab.state.loading = true
   tab.state.canGoBack = tab.index > 0
   tab.state.canGoForward = tab.index < tab.history.length - 1
+  // origin 变化即撤销共享（与 Rust 主框架提交时的清空一致）；同源刷新保留。
+  if (previousOrigin !== tab.state.origin) tab.state.agentGrant = null
   emit(tab)
   scheduleLoaded(tab, entry)
 }
@@ -210,12 +269,101 @@ export const browserMock = {
     // 浏览器环境没有原生 inspector；保持接口同形。
   },
 
+  /** 设置/撤销共享级别：none 幂等清空；read/control 需已提交 http(s) origin。 */
+  async agentGrant(tabId: string, level: GrantLevel): Promise<BrowserTabState> {
+    const tab = requireTab(tabId)
+    if (level === 'none') {
+      tab.state.agentGrant = null
+      emit(tab)
+      return clone(tab.state)
+    }
+    if (tab.state.loading) throw grantRequired('页面仍在加载')
+    if (!grantableOrigin(tab.state.origin)) throw grantRequired('当前页面不可授权')
+    tab.state.agentGrant = {
+      level,
+      origin: tab.state.origin as string,
+      listener: null,
+    }
+    emit(tab)
+    return clone(tab.state)
+  },
+
+  async agentSnapshot(tabId: string, maxChars?: number): Promise<PageSnapshot> {
+    const tab = requireTab(tabId)
+    requireGrant(tab, 'read')
+    const lines = [
+      '- heading "示例页面" [level=1]',
+      '- link "了解更多" [ref=e1]',
+    ]
+    let tree = lines.join('\n')
+    let truncated = false
+    // 与 Rust 相同的按整行截断语义（0 = 不截断）。
+    if (maxChars !== undefined && maxChars > 0 && tree.length > maxChars) {
+      const kept: string[] = []
+      let length = 0
+      for (const line of lines) {
+        const next = kept.length === 0 ? line.length : length + 1 + line.length
+        if (next > maxChars) break
+        kept.push(line)
+        length = next
+      }
+      tree = kept.join('\n')
+      truncated = true
+    }
+    recordActivity(tab.state.id, 'read', 'done')
+    return {
+      tabId: tab.state.id,
+      generation: `mock.${Date.now().toString(36)}`,
+      tree,
+      truncated,
+      url: tab.state.url ?? 'about:blank',
+    }
+  },
+
+  async agentConsole(tabId: string, since?: number): Promise<ConsoleReadout> {
+    const tab = requireTab(tabId)
+    requireGrant(tab, 'console')
+    recordActivity(tab.state.id, 'console', 'done')
+    return {
+      url: tab.state.url ?? 'about:blank',
+      entries: [],
+      dropped: 0,
+      nextSince: since ?? 0,
+      more: false,
+    }
+  },
+
+  async agentCapture(
+    tabId: string,
+    ref?: string,
+    generation?: string,
+  ): Promise<CaptureOutcome> {
+    const tab = requireTab(tabId)
+    requireGrant(tab, 'capture')
+    // ref 与 generation 必须同时出现或同时缺省（Rust 在命令层拒绝半个）。
+    if ((ref && !generation) || (!ref && generation)) {
+      recordActivity(tab.state.id, 'capture', 'failed')
+      throw staleRef('ref 与 generation 必须同时出现或同时缺省')
+    }
+    recordActivity(tab.state.id, 'capture', 'done')
+    return {
+      mime: 'image/png',
+      data: MOCK_PNG_1X1,
+      width: 1,
+      height: 1,
+      url: tab.state.url ?? 'about:blank',
+      region: { x: 0, y: 0, width: 1, height: 1 },
+      clipped: false,
+    }
+  },
+
   async getSettings(): Promise<BrowserSettings> {
     return { ...settings }
   },
 
   async setSettings(next: BrowserSettings): Promise<void> {
-    settings = { enabled: next.enabled }
+    // 保存完整对象：只传 enabled 会把工具组/默认授权/预算重置为默认值。
+    settings = { ...next }
     for (const listener of settingsListeners) listener({ ...settings })
   },
 
@@ -228,5 +376,10 @@ export const browserMock = {
   onSettings(handler: (settings: BrowserSettings) => void): () => void {
     settingsListeners.add(handler)
     return () => settingsListeners.delete(handler)
+  },
+
+  onActivity(handler: (activity: BrowserActivity) => void): () => void {
+    activityListeners.add(handler)
+    return () => activityListeners.delete(handler)
   },
 }
