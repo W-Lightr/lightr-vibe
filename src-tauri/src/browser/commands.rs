@@ -10,7 +10,7 @@ use tauri::{AppHandle, Manager, WebviewWindow};
 use super::events;
 use super::policy;
 use super::profile::DEFAULT_PROFILE_ID;
-use super::registry::{BrowserRegistry, BrowserTab};
+use super::registry::{BrowserRegistry, BrowserTab, OpenSource};
 use super::surface::BrowserSurface;
 use super::surface_child;
 use super::tab_label;
@@ -93,7 +93,9 @@ pub async fn browser_open_tab(
         }),
         visible: false,
         ordinal,
-        generation: 0,
+        open_source: OpenSource::User,
+        default_grant_applied: false,
+        epoch: 0,
     });
     let created = surface_child::create(
         &app,

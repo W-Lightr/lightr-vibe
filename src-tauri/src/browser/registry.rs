@@ -12,6 +12,16 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 use super::surface::BrowserSurface;
 use super::types::{Bounds, BrowserTabState};
 
+/// 标签的来源。默认授权只对用户主动打开的标签生效（design §4.6）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OpenSource {
+    #[default]
+    User,
+    /// 弹窗创建的标签；Phase 3 的默认授权与事件接入后才会构造。
+    #[allow(dead_code)]
+    Popup,
+}
+
 /// 单个标签的宿主状态。
 #[derive(Debug, Clone)]
 pub struct BrowserTab {
@@ -23,9 +33,16 @@ pub struct BrowserTab {
     pub visible: bool,
     /// 创建顺序，用于 `list_tabs` 稳定排序。
     pub ordinal: u64,
-    /// 宿主侧导航代号，read-grant 的 generation/epoch 会用到。
+    /// 标签由用户打开还是弹窗创建。
     #[allow(dead_code)]
-    pub generation: u64,
+    pub open_source: OpenSource,
+    /// `defaultAgentGrant` 是否已套用过；每个标签最多一次。
+    #[allow(dead_code)]
+    pub default_grant_applied: bool,
+    /// 宿主侧导航 epoch，由 hooks 在每次主框架提交时 +1；read-grant 的
+    /// `generation = <token>.<epoch>` 会用到。
+    #[allow(dead_code)]
+    pub epoch: u64,
 }
 
 #[derive(Default)]
@@ -134,18 +151,18 @@ impl BrowserRegistry {
         self.owner.get().map(String::as_str)
     }
 
-    /// 宿主侧导航代号 +1，返回新值；标签不存在时返回 `None`。
+    /// 宿主侧导航 epoch +1，返回新值；标签不存在时返回 `None`。
     #[allow(dead_code)]
-    pub fn bump_generation(&self, tab_id: &str) -> Option<u64> {
+    pub fn bump_epoch(&self, tab_id: &str) -> Option<u64> {
         let mut tabs = self.lock();
         let tab = tabs.get_mut(tab_id)?;
-        tab.generation = tab.generation.saturating_add(1);
-        Some(tab.generation)
+        tab.epoch = tab.epoch.saturating_add(1);
+        Some(tab.epoch)
     }
 
     #[allow(dead_code)]
-    pub fn generation(&self, tab_id: &str) -> Option<u64> {
-        self.lock().get(tab_id).map(|t| t.generation)
+    pub fn epoch(&self, tab_id: &str) -> Option<u64> {
+        self.lock().get(tab_id).map(|t| t.epoch)
     }
 
     #[allow(dead_code)]
@@ -181,7 +198,9 @@ mod tests {
             last_bounds: None,
             visible: false,
             ordinal,
-            generation: 0,
+            open_source: OpenSource::User,
+            default_grant_applied: false,
+            epoch: 0,
         }
     }
 
@@ -224,11 +243,12 @@ mod tests {
     }
 
     #[test]
-    fn generation_bumps() {
+    fn epoch_bumps() {
         let r = BrowserRegistry::default();
         r.insert(blank("tab-1", 1));
-        assert_eq!(r.bump_generation("tab-1"), Some(1));
-        assert_eq!(r.bump_generation("tab-1"), Some(2));
-        assert_eq!(r.bump_generation("missing"), None);
+        assert_eq!(r.bump_epoch("tab-1"), Some(1));
+        assert_eq!(r.bump_epoch("tab-1"), Some(2));
+        assert_eq!(r.epoch("tab-1"), Some(2));
+        assert_eq!(r.bump_epoch("missing"), None);
     }
 }

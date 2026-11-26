@@ -13,6 +13,8 @@
 //! - `policy`        — 地址规范化、scheme 白名单、origin
 //! - `profile`       — profile 目录与 id 合法性
 //! - `registry`      — `tabId -> BrowserTab`，全模块唯一的锁
+//! - `agent`         — 授权模型：级别比较、origin 判断、grant 应用与撤销
+//! - `listener`      — loopback 监听探测（Windows TCP 表 + 进程路径）
 //! - `surface`       — `Send + Clone` 的表面句柄
 //! - `surface_child` — 主线程原生子 webview、`run_on_main`、生命周期
 //! - `shim`          — 平台能力（当前只有 Windows / WebView2 的 CDP 隔离世界）
@@ -20,9 +22,11 @@
 //! - `events`        — `browser://state` / `browser://settings` 扇出
 //! - `commands`      — Tauri 命令与 `browser.json` 读写
 
+pub mod agent;
 pub mod commands;
 pub mod events;
 pub mod hooks;
+pub mod listener;
 pub mod policy;
 pub mod profile;
 pub mod registry;

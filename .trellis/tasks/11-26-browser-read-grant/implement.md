@@ -211,6 +211,15 @@ python -m http.server 5173
 cargo test --manifest-path src-tauri/Cargo.toml browser::listener -- --nocapture
 ```
 
+### 完成记录（2026-11-26）
+
+- `cargo test browser::agent` → 13 passed；`browser::listener` → 5 passed（新增真实探测自身监听端口的 `probe_finds_own_listener`）；`browser::registry` → 5 passed。
+- `cargo check` 无 warning / error。
+- `unsafe` 新增仅位于 `listener.rs` 的 `#[cfg(windows)] mod win`；`rg unsafe src-tauri/src/browser` 的另一处命中是既有的 `shim/windows.rs`。
+- 偏差：design §4.4 的 `let (Some(grant), Some(probed)) = (grant.as_mut(), probed)` 会让 `grant` 绑定为 `&mut AgentGrant`，随后 `*grant = None` 无法通过借用检查；实现改为先用 `grant.as_ref()` 读取 pin，再用外层 `&mut Option<AgentGrant>` 清空，判断条件与返回值不变。
+- 为 Phase 3 预留、暂时 `#![allow(dead_code)]`：`agent.rs` / `listener.rs` 整体、`OpenSource::Popup`、`epoch` / `open_source` / `default_grant_applied`。
+- `console` 字段未加：`console.rs` 在 Phase 3 才创建，届时与字段一起落地。
+
 ### Review Gate G2
 
 - `allows` / `covers` / `grantable_origin` / `revoke_if_listener_replaced` 的测试矩阵全绿。
