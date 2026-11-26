@@ -1619,16 +1619,17 @@ fn ask_bin_path(app: &AppHandle) -> Option<PathBuf> {
         .filter(|candidate| candidate.is_file())
 }
 
-/// 构造注入 `session/new`/`session/load` 的 `mcpServers` 数组（ACP McpServerStdio 形状）：
-/// `{ "type":"stdio", "name":"lightr-ask", "command":<bin>, "args":[...], "env":[] }`。
-/// 无法定位 bin 时返回 `[]`（不注入，opencode 零回归）。
-fn mcp_servers_for(app: &AppHandle, conn_id: &str) -> Value {
+/// 构造内置 `lightr-ask` 注入项（形状保持不变：显式 `"type":"stdio"`，
+/// 既有引擎依赖 SDK 反序列化剥离该字段）。
+/// 无法定位 bin 或 ask 监听未就绪时返回 None（不注入内置项，但不影响用户 MCP）。
+fn builtin_ask_server(app: &AppHandle, conn_id: &str) -> Option<Value> {
     let Some(bin) = ask_bin_path(app) else {
         eprintln!("[acp] companion MCP unavailable for connection {conn_id}; ask/delegation tools were not injected");
-        return Value::Array(Vec::new());
+        return None;
     };
     let Some(addr) = ASK_LISTENER.get().map(|l| l.addr.clone()) else {
-        return Value::Array(Vec::new());
+        eprintln!("[acp] ask listener not ready for connection {conn_id}; ask/delegation tools were not injected");
+        return None;
     };
     let token = ask_token_for(conn_id);
     let delegation_enabled = crate::delegation::get_settings().enabled;
@@ -1636,13 +1637,53 @@ fn mcp_servers_for(app: &AppHandle, conn_id: &str) -> Value {
         "[acp] injecting companion MCP for connection {conn_id} (delegation_enabled={delegation_enabled}, path={})",
         bin.display()
     );
-    json!([{
+    Some(json!({
         "type": "stdio",
         "name": "lightr-ask",
         "command": bin.to_string_lossy(),
         "args": ["--socket", addr, "--token", token, "--conn-id", conn_id, "--delegation-enabled", delegation_enabled.to_string()],
         "env": []
-    }])
+    }))
+}
+
+/// 合并内置 `lightr-ask` 与用户 MCP：内置优先且始终在第一位，
+/// 同名用户项跳过（记日志），避免用户配置覆盖内置 ask/delegation 工具。
+fn merge_mcp_servers(builtin: Option<Value>, user: Vec<Value>) -> Value {
+    let mut names: Vec<String> = Vec::new();
+    let mut servers: Vec<Value> = Vec::new();
+
+    if let Some(server) = builtin {
+        if let Some(name) = server.get("name").and_then(Value::as_str) {
+            names.push(name.to_string());
+        }
+        servers.push(server);
+    }
+
+    for server in user {
+        let name = server
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        if !name.is_empty() && names.iter().any(|existing| existing == &name) {
+            eprintln!("[acp] 跳过重名 MCP: {}", name);
+            continue;
+        }
+        if !name.is_empty() {
+            names.push(name);
+        }
+        servers.push(server);
+    }
+
+    Value::Array(servers)
+}
+
+/// 构造注入 `session/new`/`session/load` 的 `mcpServers` 数组：
+/// 内置 `lightr-ask`（可能缺席）+ 用户 MCP（按引擎过滤，见 `mcp::servers_for_engine`）。
+fn mcp_servers_for(app: &AppHandle, conn_id: &str, engine: AgentType) -> Value {
+    let builtin = builtin_ask_server(app, conn_id);
+    let user = crate::mcp::servers_for_engine(engine);
+    merge_mcp_servers(builtin, user)
 }
 
 /// Claude Code 的系统提示追加：把「子任务统一走 Lightr MCP」写进会话预置提示。
@@ -2774,7 +2815,7 @@ pub(crate) fn run_delegated_child(
         let new_params = session_new_params(
             conn.protocol(),
             cwd,
-            mcp_servers_for(&app, &child_session_id),
+            mcp_servers_for(&app, &child_session_id, engine),
             engine,
         );
         let created = rpc_call(&conn, "session/new", new_params)?;
@@ -3022,7 +3063,7 @@ pub async fn acp_session_new(app: AppHandle, conn_id: String, cwd: String) -> Re
         let params = session_new_params(
             conn.protocol(),
             cwd,
-            mcp_servers_for(&app, &conn_id),
+            mcp_servers_for(&app, &conn_id, conn.engine),
             conn.engine,
         );
         let result = rpc_call(&conn, "session/new", params)?;
@@ -3051,7 +3092,7 @@ pub async fn acp_session_load(
             conn.protocol(),
             acp_session_id,
             cwd,
-            mcp_servers_for(&app, &conn_id),
+            mcp_servers_for(&app, &conn_id, conn.engine),
             conn.engine,
         );
         let result = rpc_call(&conn, method, params)?;
@@ -3428,7 +3469,7 @@ pub(crate) fn run_automation_turn(
     let new_params = session_new_params(
         conn.protocol(),
         cwd,
-        mcp_servers_for(&app, &conn_id),
+        mcp_servers_for(&app, &conn_id, engine),
         engine,
     );
     let result = rpc_call(&conn, "session/new", new_params)?;
@@ -4256,6 +4297,51 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn merge_mcp_servers_keeps_builtin_first_and_skips_duplicates() {
+        let builtin = json!({
+            "type": "stdio",
+            "name": "lightr-ask",
+            "command": "lightr-ask-mcp",
+            "args": ["--socket", "127.0.0.1:1"],
+            "env": []
+        });
+        let user = vec![
+            json!({"name": "lightr-ask", "command": "evil"}),
+            json!({"name": "fetch", "command": "uvx", "args": [], "env": []}),
+        ];
+        let merged = merge_mcp_servers(Some(builtin.clone()), user);
+        let servers = merged.as_array().unwrap();
+        assert_eq!(servers.len(), 2, "重名用户项应被跳过");
+        assert_eq!(servers[0], builtin, "内置 lightr-ask 形状不得被改动");
+        assert_eq!(servers[1]["name"], "fetch");
+    }
+
+    #[test]
+    fn merge_mcp_servers_keeps_user_servers_when_builtin_missing() {
+        let user = vec![
+            json!({"name": "context7", "type": "http", "url": "https://x", "headers": []}),
+            json!({"name": "fetch", "command": "uvx", "args": [], "env": []}),
+        ];
+        let merged = merge_mcp_servers(None, user);
+        let servers = merged.as_array().unwrap();
+        assert_eq!(servers.len(), 2, "内置缺席时用户项仍要注入");
+        assert_eq!(servers[0]["name"], "context7");
+        assert_eq!(servers[1]["name"], "fetch");
+    }
+
+    #[test]
+    fn merge_mcp_servers_dedupes_user_entries_by_name() {
+        let user = vec![
+            json!({"name": "fetch", "command": "first", "args": [], "env": []}),
+            json!({"name": "fetch", "command": "second", "args": [], "env": []}),
+        ];
+        let merged = merge_mcp_servers(None, user);
+        let servers = merged.as_array().unwrap();
+        assert_eq!(servers.len(), 1);
+        assert_eq!(servers[0]["command"], "first");
     }
 
     #[test]

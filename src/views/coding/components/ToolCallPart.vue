@@ -134,6 +134,32 @@ const statusLabel = computed(() => {
       return '已完成'
   }
 })
+
+/** ACP 内置文件/命令类别：胶囊显示中文动词；其余（MCP、扩展工具）显示工具名 */
+const VERB_KINDS = ['execute', 'edit', 'delete', 'move', 'read', 'search', 'fetch']
+
+/**
+ * 工具名：agent 的 title 形如 `context7: resolve-library-id · 描述…`，
+ * 取 ` · ` 前的首段作为胶囊文字；title 缺失时 name 会回落成 toolCallId（无展示意义）。
+ */
+const toolName = computed(() => {
+  const name = props.part.name.trim()
+  if (!name || name === props.part.id) return ''
+  const head = name.split(' · ')[0] ?? ''
+  return head.trim() || name
+})
+
+/** 胶囊文字：避免 MCP / 未知类别一律显示「工具」，让用户知道具体是哪个工具 */
+const capsuleLabel = computed(() => {
+  if (VERB_KINDS.includes(props.part.kind ?? '')) return kindLabel.value
+  return toolName.value || kindLabel.value
+})
+
+/** 胶囊 hover 提示：完整工具标题；name 回落成 toolCallId（或为空）时不给无意义的 id */
+const capsuleTitle = computed(() => {
+  const name = props.part.name.trim()
+  return name && name !== props.part.id ? name : undefined
+})
 </script>
 
 <template>
@@ -155,12 +181,13 @@ const statusLabel = computed(() => {
         }"
       />
 
-      <!-- 类别胶囊：图标 + 动词（图3 的「[🌐 等待]」形态） -->
+      <!-- 类别胶囊：图标 + 动词 / 工具名（MCP 等未知类别显示具体工具） -->
       <span
         class="flex shrink-0 items-center gap-1 rounded-md bg-neutral-100 px-1.5 py-0.5 text-[11px] text-neutral-500"
+        :title="capsuleTitle"
       >
-        <component :is="icon" class="h-3 w-3" />
-        {{ kindLabel }}
+        <component :is="icon" class="h-3 w-3 shrink-0" />
+        <span class="max-w-[180px] truncate">{{ capsuleLabel }}</span>
       </span>
 
       <!-- 标题 + 摘要。命令类只显示 `$ xxx`，标题已在胶囊里聚合过，不必重复 -->

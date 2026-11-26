@@ -1,0 +1,7 @@
+{"file": ".trellis/spec/frontend/tauri-bridge.md", "reason": "Rust command → service 层唯一 invoke → mock 双通道边界；应用数据命名空间硬规则与设置页数据文件约定。"}
+{"file": ".trellis/spec/frontend/type-safety.md", "reason": "新增 skills/mcp 域类型使用字符串字面量联合，禁止 TS enum；类型集中在 src/types。"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "新增 skills/mcp Pinia store 的职责划分、加载/写入状态与错误处理约定。"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "设置页卡片/对话框/列表组件拆分与命名约定。"}
+{"file": ".trellis/spec/frontend/ui-style.md", "reason": "卡片网格、状态点、徽章、按钮与对话框的既有视觉规范。"}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "文件系统层、Tauri 命令层、service 层与 UI 层的契约划分。"}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "复用 atomic_write、open_folder、engineIcons、AgentAssignPicker，避免重复实现。"}

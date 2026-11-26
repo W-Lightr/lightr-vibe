@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 设置左菜单：本期仅「Agent 管理」真实可用；其余设计图条目以禁用态呈现，
+// 设置左菜单：Agent 管理 / Skills / MCP 已可用；其余设计图条目以禁用态呈现，
 // 点击给中文占位反馈（PRD R1，与 TopBar notImplemented 惯例一致）。
 import { useMessage } from 'naive-ui'
 import {
@@ -43,8 +43,8 @@ const entries: MenuEntry[] = [
   { id: 'appearance', label: '外观', icon: Palette, enabled: false },
   { id: 'general', label: '常规', icon: Cog, enabled: false },
   { id: 'collaboration', label: '协作', icon: Users, enabled: false },
-  { id: 'mcp', label: 'MCP', icon: Plug, enabled: false },
-  { id: 'skills', label: 'Skills', icon: Sparkles, enabled: false },
+  { id: 'mcp', label: 'MCP', icon: Plug, enabled: true },
+  { id: 'skills', label: 'Skills', icon: Sparkles, enabled: true },
   { id: 'skill-packs', label: '技能包', icon: Package, enabled: false },
   { id: 'model-providers', label: '模型供应商', icon: Brush, enabled: false },
   { id: 'quick-messages', label: '快捷消息', icon: Radio, enabled: false },

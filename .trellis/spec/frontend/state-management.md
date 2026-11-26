@@ -212,3 +212,17 @@ follow the same async rule (await the service, replace the row). They are called
   Rust validates the same `runSeq` again, so a stale callback is a no-op server-side
   too (it returns the row unchanged, never an error).
 
+**Same pattern: the skills / MCP registry stores** (`stores/skills.ts`,
+`stores/mcp.ts`, task 11-25-skills-mcp-management). They are small async-registry
+stores, not in-memory UI state:
+
+- The on-disk registry is the truth. Every mutation (`create` / `update` / `remove` /
+  `assign` / `setEnabled` / `copy`) `await`s the service and then **replaces** the row
+  from the returned view — no optimistic toggle. `assign` is full-set, not incremental.
+- `load(force = false)` is idempotent behind `loaded`; `load(true)` re-reads after
+  external edits. Errors are stored in `error` and **rethrown** so the view can toast.
+- Components call the store, the store calls `services/skillsService.ts` /
+  `mcpService.ts` (the only `invoke` sites); components never `invoke` themselves.
+- The Rust side owns link reconcile and session-time MCP filtering, so a frontend
+  success merely means "written", not "active" — UI copy must say 新建/重连会话后生效.
+

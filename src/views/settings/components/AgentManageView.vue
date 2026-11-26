@@ -71,9 +71,18 @@ function onSelect(agent: AgentDef) {
     return
   }
   selectedAgentId.value = agent.id
-  // 切换引擎后按新选中项重新检测（预检/徽章对应该引擎）
+  // 检测每次启动只做一次：切换引擎只加载该引擎的配置/环境变量（无缓存才补测）
   if ((BUILTIN_ENGINE_WIRES as string[]).includes(agent.id)) {
-    void refresh(agent.id)
+    void focus(agent.id)
+  }
+}
+
+/** 切换引擎的配套加载：使用本次启动已有的检测结果，不重新探测。 */
+async function focus(engineId: string) {
+  try {
+    await agentStore.focusEngine(engineId as EngineWire)
+  } catch (e) {
+    message.error(`加载引擎信息失败：${e instanceof Error ? e.message : String(e)}`)
   }
 }
 
@@ -120,8 +129,7 @@ async function setDelegationDepth(depthLimit: number) {
 }
 
 onMounted(async () => {
-  // 先拉注册表，再按注册表逐个检测（徽章各引擎独立，不共用一次检测结果）。
-  // detectAll 只按当前聚焦引擎加载一次配置/环境变量，避免后测的引擎把先测的缓存清掉。
+  // 先拉注册表；引擎检测每次启动只自动跑一次，之后进页面/切换引擎都复用缓存。
   try {
     await engineStore.load()
     await delegationStore.load()
@@ -133,7 +141,14 @@ onMounted(async () => {
     if ((BUILTIN_ENGINE_WIRES as string[]).includes(selectedAgentId.value)) {
       agentStore.activeEngineId = selectedAgentId.value as EngineWire
     }
-    await agentStore.detectAll(engineStore.agents.map((a) => a.agentType))
+    if (agentStore.checkedThisSession) {
+      // 本次启动已检测过：只加载当前聚焦引擎的配置/环境变量，徽章直接用缓存结果。
+      if ((BUILTIN_ENGINE_WIRES as string[]).includes(selectedAgentId.value)) {
+        await agentStore.focusEngine(selectedAgentId.value as EngineWire)
+      }
+    } else {
+      await agentStore.detectAll(engineStore.agents.map((a) => a.agentType))
+    }
   } catch (e) {
     // runDetect 失败会向上抛（loadSupporting 已自行降级）：不能让 onMounted 成为
     // 未处理的 rejection，至少给出可见反馈。
@@ -171,7 +186,9 @@ onMounted(async () => {
             {{ agent.name }}
           </option>
         </select>
-        <p class="mt-1.5 text-[11px] text-neutral-400">新建会话时默认预选该引擎</p>
+        <p class="mt-1.5 text-[11px] text-neutral-400">
+          新建会话时优先预选内置 Lightr Agent；它不可用时使用此引擎
+        </p>
       </div>
 
       <div class="shrink-0 border-t border-neutral-200 p-3">

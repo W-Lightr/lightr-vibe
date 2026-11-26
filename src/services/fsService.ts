@@ -42,6 +42,18 @@ export const fsService = {
     return null
   },
 
+  /** 原生 JSON 文件选择对话框（MCP 导入用）；浏览器 / 取消返回 null */
+  async pickFile(): Promise<string | null> {
+    if (!isTauri()) return null
+    const { open } = await import('@tauri-apps/plugin-dialog')
+    const picked = await open({
+      multiple: false,
+      filters: [{ name: 'JSON', extensions: ['json'] }],
+    })
+    if (typeof picked === 'string') return picked
+    return null
+  },
+
   /** 列目录（懒加载）；root 为项目根路径（边界校验基准，双通道一致） */
   async listDir(path: string, root: string): Promise<DirEntry[]> {
     if (!isInsideProject(path, root)) throw new Error('outside-project')

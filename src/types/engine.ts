@@ -15,6 +15,21 @@ export const BUILTIN_ENGINE_WIRES: EngineWire[] = [
 /** 默认引擎 wire（设置页不可用时的兜底）。 */
 export const DEFAULT_ENGINE_WIRE: EngineWire = 'open_code'
 
+/** 前端静态显示名兜底；权威名称来自引擎注册表 / SkillEngineView.label。 */
+export const ENGINE_LABELS: Record<EngineWire, string> = {
+  lightr_agent: 'Lightr Agent',
+  open_code: 'OpenCode',
+  claude_code: 'Claude Code',
+  codex: 'Codex CLI',
+}
+
+/** 可分配引擎的通用视图（AgentAssignPicker 用，技能 / MCP 共用）。 */
+export interface AssignableEngine {
+  engine: EngineWire
+  label: string
+  supported: boolean
+}
+
 /** Rust `acp_list_agents` 返回项（camelCase 契约）。 */
 export interface AcpAgentInfo {
   /** 引擎 wire 标识（Rust AgentType 序列化） */

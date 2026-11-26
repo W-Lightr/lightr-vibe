@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::agent_type::AgentType;
 use crate::engine;
 
 /// 项目规则文件：lightr 自有规则 + 跨工具通用 AGENTS.md。
@@ -120,6 +121,11 @@ fn copy_dir_overwrite(src: &Path, dst: &Path) -> Result<(), String> {
             .map_err(|e| format!("读取技能条目类型失败: {}", e))?;
         let from = entry.path();
         let to = dst.join(entry.file_name());
+        // 目标已是链接（reconcile 建好的或用户手放的）：goose 能直接读透，绝不穿过链接复制，
+        // 否则会写回源目录/链接目标。
+        if crate::links::is_directory_link(&to) {
+            continue;
+        }
         if file_type.is_dir() {
             copy_dir_overwrite(&from, &to)?;
         } else if file_type.is_file() {
@@ -202,14 +208,38 @@ pub fn apply_env(cmd: &mut Command) -> Result<(), String> {
     if let Err(error) = ensure_branded_prompts(&root) {
         eprintln!("[lightr-agent] {}（引擎仍会启动，身份保持默认）", error);
     }
-    // 短技能目录 → goose 扫描目录的同步（同样不阻断启动）
+    // 短技能目录 → goose 扫描目录：链接优先（skills reconcile），
+    // 链接不可用（环境限制 / 单项失败）时回退到原有复制同步，保证 Lightr Agent 仍能看到技能。
     match lightr_skills_dir() {
         Ok(skills) => {
-            if let Err(error) = std::fs::create_dir_all(&skills)
-                .map_err(|e| format!("创建技能目录失败: {}", e))
-                .and_then(|_| sync_skills(&root, &skills))
-            {
-                eprintln!("[lightr-agent] 技能同步失败: {}", error);
+            if let Err(error) = std::fs::create_dir_all(&skills) {
+                eprintln!("[lightr-agent] 创建技能目录失败: {}", error);
+            }
+            let linked = match crate::skills::reconcile_at(Some(AgentType::LightrAgent)) {
+                Ok(results) => {
+                    let mut ok = true;
+                    for item in results
+                        .iter()
+                        .filter(|item| item.state == crate::skills::LinkOutcome::Error)
+                    {
+                        ok = false;
+                        eprintln!(
+                            "[lightr-agent] 技能链接失败 {}: {}",
+                            item.skill_dir,
+                            item.message.as_deref().unwrap_or("未知原因")
+                        );
+                    }
+                    ok
+                }
+                Err(error) => {
+                    eprintln!("[lightr-agent] 技能链接同步失败: {}", error);
+                    false
+                }
+            };
+            if !linked {
+                if let Err(error) = sync_skills(&root, &skills) {
+                    eprintln!("[lightr-agent] 技能复制回退失败: {}", error);
+                }
             }
         }
         Err(error) => eprintln!("[lightr-agent] 无法定位技能目录: {}", error),

@@ -8,6 +8,10 @@ mod engine;
 mod delegation;
 mod fs;
 mod lightr_agent;
+mod links;
+mod mcp;
+mod skills;
+mod storage;
 mod task;
 mod worktree;
 
@@ -46,6 +50,23 @@ pub fn run() {
             lightr_agent::lightr_agent_settings_get,
             lightr_agent::lightr_agent_settings_set,
             lightr_agent::lightr_agent_skills_dir,
+            // 技能管理（task 11-25-skills-mcp-management Step 2）
+            skills::skills_list,
+            skills::skills_create,
+            skills::skills_import,
+            skills::skills_update,
+            skills::skills_delete,
+            skills::skills_assign,
+            skills::skills_sync,
+            skills::skills_link_status,
+            skills::skills_open_dir,
+            // MCP 管理（task 11-25-skills-mcp-management Step 4）
+            mcp::mcp_list,
+            mcp::mcp_create,
+            mcp::mcp_update,
+            mcp::mcp_delete,
+            mcp::mcp_set_enabled,
+            mcp::mcp_assign,
             fs::fs_list_dir,
             fs::fs_read_file,
             fs::fs_write_file,

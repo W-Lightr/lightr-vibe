@@ -8,6 +8,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Settings } from 'lucide-vue-next'
 import SettingsMenu from './components/SettingsMenu.vue'
 import AgentManageView from './components/AgentManageView.vue'
+import SkillsManageView from './components/SkillsManageView.vue'
+import McpManageView from './components/McpManageView.vue'
 import WindowControls from '../coding/components/WindowControls.vue'
 import { getAppWindow } from '../../utils/window'
 import type { SettingsSectionId } from '../../types/settings'
@@ -20,7 +22,7 @@ const appWindow = getAppWindow()
 /** 独立设置窗口形态（返回按钮语义变为「关闭窗口」） */
 const isStandalone = computed(() => route.name === 'settings-window')
 
-/** 当前分区：本期仅 Agent 管理真实可用，其余菜单项为禁用占位（design D4） */
+/** 当前分区：Agent 管理 / Skills / MCP 已实现，其余菜单项为禁用占位（design D4） */
 const activeSection = ref<SettingsSectionId>('agent')
 
 /** 独立窗口：关闭当前窗口；页内形态：返回上一页，无历史（直接打开 /settings）时兜底回首页 */
@@ -68,6 +70,8 @@ function goBack() {
       <!-- overflow-hidden + flex-col：滚动只发生在左右两列内部，外层不产生整页滚动条 -->
       <main class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-neutral-50">
         <AgentManageView v-if="activeSection === 'agent'" />
+        <SkillsManageView v-else-if="activeSection === 'skills'" />
+        <McpManageView v-else-if="activeSection === 'mcp'" />
       </main>
     </div>
   </div>

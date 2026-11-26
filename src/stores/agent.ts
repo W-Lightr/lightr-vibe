@@ -29,6 +29,8 @@ export const useAgentStore = defineStore('agent', () => {
   const detectResults = ref<Record<string, DetectResult>>({})
   /** 正在检测的引擎 wire；null = 未在检测（列表徽章据此只点亮自己那一行） */
   const detectingEngineId = ref<string | null>(null)
+  /** 本次启动是否已完成一次全量检测：完成后再进设置页只读缓存，不重复探测 */
+  const checkedThisSession = ref(false)
   /** 当前设置页/详情页聚焦的引擎（默认 opencode） */
   const activeEngineId = ref<EngineWire>(DEFAULT_ENGINE_WIRE)
   /** 浏览器 dev 环境标记：界面显示 mock 提示条（PRD R3） */
@@ -187,10 +189,22 @@ export const useAgentStore = defineStore('agent', () => {
       // 继续假装在转（它的 detectResults 其实已经落桶）。
       detectingEngineId.value = null
       await loadSupporting(activeEngineId.value)
+      // 本次启动的自动检测已完成；重进设置页 / 切换引擎都不再重复探测。
+      checkedThisSession.value = true
     } finally {
       detecting.value = false
       detectingEngineId.value = null
     }
+  }
+
+  /** 切换聚焦引擎：有检测缓存时只加载该引擎的配置/环境变量，不重新探测；
+   *  缓存缺失（如检测后新增引擎）才补一次单个检测。 */
+  async function focusEngine(engineId: EngineWire): Promise<void> {
+    if (detectResults.value[engineId]) {
+      await loadSupporting(engineId)
+      return
+    }
+    await detect(engineId)
   }
 
   /** 读引擎配置文件原文 + mtime 并缓存（engineId 缺省当前聚焦引擎） */
@@ -319,6 +333,7 @@ export const useAgentStore = defineStore('agent', () => {
   return {
     detecting,
     detectingEngineId,
+    checkedThisSession,
     detectResult,
     detectResults,
     activeEngineId,
@@ -337,6 +352,7 @@ export const useAgentStore = defineStore('agent', () => {
     writing,
     detect,
     detectAll,
+    focusEngine,
     loadConfig,
     loadEnv,
     saveModel,

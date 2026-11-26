@@ -182,7 +182,12 @@ Settings opens in its own Tauri window instead of navigating the main window.
 - **Capabilities**: `main` needs `core:webview:allow-create-webview-window` plus
   `allow-show` / `allow-set-focus` / `allow-unminimize` (`getAllWebviews` comes from
   `core:default`). `settings-window` has its own `capabilities/settings.json` limited
-  to `core:default` + start-dragging/toggle-maximize/minimize/close + `opener:default`.
+  to `core:default` + start-dragging/toggle-maximize/minimize/close + `opener:default`
+  + `dialog:allow-open`. **Every capability the settings UI actually calls must be
+  listed in BOTH files** — permissions are per-window, so a picker that works on
+  `main` fails on `settings-window` with
+  `dialog.open not allowed on window "settings-window"` until the entry is added
+  there too (this is exactly how the skill-import picker broke).
   Custom `#[tauri::command]`s are not capability-gated, so `agent_detect` /
   `engine_default_set` / `delegation_*` keep working there.
 - **Layout**: the settings page is a two-column independent-scroll shell. `<main>` is
@@ -1029,13 +1034,22 @@ its own bucket. Never hand a shared/global status value to every row.
   **exactly once** for `activeEngineId` (a per-engine loop that called `loadSupporting`
   for each id would let the last engine's `configExists:false` clear opencode's loaded
   config from under the detail panel).
+- `checkedThisSession` (`ref<boolean>`) — set once `detectAll()` finishes successfully.
+  Engine detection is an **once-per-app-launch** auto check: re-entering the settings
+  page or switching the selected engine must reuse the cached `detectResults` instead
+  of probing every engine again. Manual row refresh remains an explicit re-detect.
+- `focusEngine(engineId)` — selection helper: when a cached detect result exists it only
+  runs `loadSupporting(engineId)` (refresh that engine's config/env view, no probe);
+  otherwise it falls back to a single `detect(engineId)`.
 
 Row/action wiring in `AgentManageView.vue`:
 
 ```
-onMounted   → engineStore.load() → set activeEngineId (= selectedAgentId) → detectAll(all agentTypes)
-onSelect    → selectedAgentId = id → watcher writes activeEngineId → detect(id)
-row @refresh→ refresh(rowId) → detect(rowId)   // NOT the currently selected engine
+onMounted   → engineStore.load() → set activeEngineId (= selectedAgentId)
+              → !checkedThisSession ? detectAll(all agentTypes)
+                                    : focusEngine(selectedAgentId)
+onSelect    → selectedAgentId = id → watcher writes activeEngineId → focus(id)
+row @refresh→ refresh(rowId) → detect(rowId)   // explicit manual re-detect, NOT selection
 watch(selectedAgentId) → if builtin wire: agentStore.activeEngineId = id
 ```
 
@@ -1883,3 +1897,172 @@ goose 只扫描 `<GOOSE_PATH_ROOT>/config/skills` 等固定根。设置页展示
 否则有既有应用数据（`projects.json` / `sessions-index.json` / `tasks.json` /
 `settings.json` / `agent-env.json` 任一）→ `open_code`；否则 → `lightr_agent`。
 不写回、不迁移数据，纯函数 `default_engine_for()` 可单测。
+
+## Skills 管理（`src-tauri/src/skills.rs` + `links.rs`，task 11-25-skills-mcp-management）
+
+设置窗口左侧「Skills」分区。事实源是文件系统目录，注册表只存**元数据与分配**；
+分发靠**链接**，不做内容复制。
+
+### 1. Scope / Trigger
+
+修改 `skills_*` 命令面、`skills.json` 形状、引擎技能目录映射、链接创建/删除逻辑，
+或 `Lightr Agent` 启动前 `sync_skills` 的行为时必须读本节。
+
+### 2. Signatures（camelCase，`Result<_, String>`）
+
+```rust
+skills_list()                                       -> SkillsSnapshot { skills, engines }
+skills_create(name, description?, content?)     -> SkillView
+skills_import(sourceDir)                            -> SkillView
+skills_update(id, name?, description?, enabled?)    -> SkillView
+skills_delete(id)                                   -> ()
+skills_assign(id, agents: string[])                 -> AssignResult { skill, links }
+skills_sync(id?)                                    -> SyncResult { results }
+skills_link_status()                                -> SkillLinkState[]
+skills_open_dir(id?)                                -> ()
+```
+
+- `SkillView`：`id / dir / name / description / enabled / agents / mtimeMs /
+  state(ok|missing|conflict) / links[{engine, path, state}]`。
+- `skills_list` **只下发应用技能库**（`~/.lightr-vibe/lightr-vibe/skills` + 注册表），
+  不扫描各引擎目录里既有的第三方技能：引擎自带技能不归本应用管理，也不应因此
+  出现在列表里。Lightr Agent 只加载自己目录（`<goose_root>/config/skills`），
+  绝不加载其他引擎目录。
+- `SkillLinkState.state` 是 `LinkOutcome` 的 snake_case：`linked / created / removed /
+  missing / conflict / unassigned / error`（`message` 携带中文原因）。
+- `skills_assign` 的 `agents` 是**全量**分配（不是增量）：未列出的引擎会被移除链接。
+- `skills_sync` 用于启动/手动修复：只补分配中缺失的链接，不改变分配表。
+
+### 3. Contracts
+
+- **源目录**：`~/.lightr-vibe/lightr-vibe/skills/<dir>/SKILL.md`。`dir` 只接受安全单层
+  目录名（`storage::is_safe_segment`），任何 `..` / 分隔符 → `invalid-source`。
+- **注册表**：`~/.lightr-vibe/lightr-vibe/skills.json`
+  `{version, skills:[{id, dir, name, description, agents, enabled, createdAt, updatedAt}]}`。
+  原子写；损坏时先备份 `.bak` 再回退空表（记录保留在磁盘，不静默删除技能目录）。
+- **引擎目标目录**（固定顺序，前端不硬编码路径）：
+  `lightr_agent` → `<goose_root>/config/skills`（`engines/lightr/config/skills`）；
+  `claude_code` → `~/.claude/skills`；`open_code` → `~/.config/opencode/skills`；
+  `codex` → `~/.codex/skills`。`skills_list().engines` 返回绝对路径与支持状态。
+- **链接语义**：`symlink_dir` 失败回退 `cmd /C mklink /J`（junction，`CREATE_NO_WINDOW`）。
+  只创建/删除链接本体：删除前校验重解析点（`FILE_ATTRIBUTE_REPARSE_POINT`），
+  真实目录一律不删，只报 `conflict`。
+- **冲突**：目标位置已有同名真实目录或其他链接 → 该组合 `conflict`，真实内容不动，
+  UI 显示「冲突」；不自动覆盖、不删除用户目录。
+- **删除技能**：先清掉本应用创建的链接，再删源目录；只删源目录与链接，
+  绝不跟随链接删除目标内容。UI 侧必须二次确认。
+- **Lightr Agent 目录同步**：`apply_env` 前 `sync_skills` 由**链接**提供技能；
+  `copy_dir_overwrite` 遇到链接条目（`links::is_directory_link`）必须跳过，
+  否则复制会写回源目录/链接目标。
+
+### 4. Validation & Error Matrix
+
+| 条件 | 行为 |
+|---|---|
+| `dir` 含路径分隔符 / `..` / 非法字符 | `invalid-source: ...` |
+| 名称重复 | 创建时自动生成唯一 `dir`，显示名允许重复 |
+| 源目录或 `SKILL.md` 缺失 | 卡片 `state: missing`，记录保留，不自动删 |
+| 目标位置被真实目录占据 | `conflict`，真实目录内容不变 |
+| 取消分配 | 仅删除指向该源目录的链接；源目录与其他引擎链接保持完好 |
+| `skills.json` 损坏 | `.bak` 备份 + 空表；下次写入前不会覆盖原文 |
+| 浏览器模式 | `skillsMock` 返回同形状数据，UI 显示 mock 提示条 |
+
+### 5. Good / Base / Bad
+
+- **Good**：`skills_assign(id, ['claude_code'])` → 源目录不动，`~/.claude/skills/<dir>`
+  出现链接；再 `assign(id, [])` 只移除该链接。
+- **Base**：`skills_sync()` 在重启后补齐被手工删掉的链接，分配表不变。
+- **Bad**：复制技能内容到目标目录（用户更新源目录后目标不跟随）；删除链接时用
+  `remove_dir_all` 跟随目标；在组件里拼引擎目录。
+
+### 6. Tests Required
+
+- 注册表 camelCase 往返；创建/导入/更新/删除；`assign_with_links_at` 精确断言
+  `claude_code == Created` 且其余引擎 `Unassigned`。
+- 冲突矩阵：真实目录 / 正确链接 / 指向别处链接 → `conflict` / `linked` / `conflict`。
+- 删除只删链接本体，源目录与目标真实目录内容不变。
+- **链接用例必须串行**：`links::tests::link_test_guard()`（`require_links!` 宏内置），
+  并发创建重解析点会间歇性 `Access Denied`。
+
+## MCP 管理（`src-tauri/src/mcp.rs` + `acp.rs` merge，task 11-25-skills-mcp-management）
+
+设置窗口左侧「MCP」分区。用户 MCP 只存本应用注册表，**不写**任何第三方配置文件
+（`~/.claude.json`、`~/.codex/config.toml`、`opencode.jsonc`、goose `config.yaml`）。
+
+### 1. Scope / Trigger
+
+修改 `mcp_*` 命令面、`mcp.json` 形状、ACP 注入形状或 `merge_mcp_servers` 时必须读本节。
+
+### 2. Signatures（camelCase，`Result<_, String>`）
+
+```rust
+mcp_list()                                -> McpServerView[]
+mcp_create(server: McpServerInput)        -> McpServerView
+mcp_update(id, server: McpServerInput)    -> McpServerView
+mcp_delete(id)                            -> ()
+mcp_set_enabled(id, enabled)              -> McpServerView
+mcp_assign(id, agents: string[])          -> McpServerView   // 全量分配
+```
+
+`McpServerInput`：`name / type(stdio|http|sse) / command? / args[] / env[{name,value}] /
+url? / headers[{name,value}]`。`McpServerView` 另带 `id / enabled / agents /
+createdAt / updatedAt`。
+
+### 3. Contracts
+
+- **文件**：`~/.lightr-vibe/lightr-vibe/mcp.json`，`{version, servers:[...]}`，原子写，
+  损坏时 `.bak` 备份 + 空表。未知顶层键与未知传输类型跳过而不是让整表丢失；
+  `id` 缺失的记录读取层跳过并记日志（`#[serde(default)]` 防止整表反序列化失败）。
+- **保留名**：`name` 大小写不敏感地以 `lightr-` 开头 → `invalid-name`（内置
+  `lightr-ask` 占用该命名空间）；注入层再兜底跳过一次，防止手工写入的条目抢注。
+- **注入时机**：只在 ACP `session/new` / `session/load`（含 delegation child 与
+  automation 会话）按 `conn.engine`（wire 名）过滤后注入；**不写第三方配置**。
+  修改分配/启停后对**已打开**会话不生效，UI 必须提示「新建或重连会话后生效」。
+- **ACP 形状**：stdio 必须**省略 `type`**（`{name, command, args, env}`）；
+  http/sse 带 `type`（`{type, name, url, headers}`）。`args / env / headers` 恒为数组。
+  env/headers 是 `{name, value}` 数组，不是对象。
+- **合并顺序**：内置 `lightr-ask`（若 companion bin 与监听可用）永远第一；
+  用户 MCP 同名条目跳过并 `eprintln!`（不允许覆盖内置项）。
+  内置项的 JSON 形状保持原样（含 `"type":"stdio"`），由 SDK 侧剥离，零回归。
+- **前端唯一入口**：`src/services/mcpService.ts`（`isTauri()` 双通道，浏览器走
+  `mcpMock.ts`）；`stores/mcp.ts` 持有列表与 `loaded`，组件不直接 `invoke`。
+- **JSON 导入**：唯一解析点是 `src/utils/mcpImport.ts`（`parseMcpImport`），接受
+  `mcpServers` 映射 / `servers` 数组 / 顶层数组 / 单个 server 对象四种形态；逐条经
+  `mcpService.create`（`mcp_create`）创建，同名已存在按 `invalid-name` 失败，**不做覆盖**。
+  文件选择走 `fsService.pickFile()`（`dialog:allow-open`，浏览器分支返回 `null` 且按钮
+  隐藏），读取所选路径复用 `fs_read_text`——路径由系统对话框给出，等于用户显式授权，
+  因此不套项目根边界，也没有 `fs_read_file` 的 2MB / 二进制限制。解析阶段的跳过条目
+  与创建失败一样留在弹窗内（只有**全部成功**才关闭并 `imported`），否则「被跳过的条目」
+  会随弹窗关闭静默丢失。
+
+### 4. Validation & Error Matrix
+
+| 条件 | 行为 |
+|---|---|
+| 名称为空 / 重复 / `lightr-` 前缀 | `invalid-name`，中文提示 |
+| `type` 不在 stdio/http/sse | `invalid-transport` |
+| stdio 缺 `command` | `invalid-command` |
+| http/sse 缺 `url` 或非 http(s) | `invalid-url` |
+| env / headers 条目缺 name | `invalid-entry` |
+| `id` 不存在 | `not-found` |
+| 未分配任何引擎 | 保存成功但不注入 |
+| 取消分配 / 停用 / 删除 | 新会话不注入；已打开会话不变 |
+| `mcp.json` 手工写坏 | `.bak` + 空表；缺 id / 未知传输 / 保留前缀均跳过 |
+| 浏览器模式 | mock 3 条种子（http + Authorization / stdio / 停用 sse），显示提示条 |
+
+### 5. Good / Base / Bad
+
+- **Good**：`mcp_create` → `mcp_assign(id, ['claude_code'])` → 新开 Claude 会话，
+  `session/new.mcpServers` 同时含 `lightr-ask` 与该 server。
+- **Base**：同一 server 分配给 claude_code 与 codex，两个引擎各自的新会话都注入，
+  opencode 不注入。
+- **Bad**：把 MCP 写进 `~/.claude.json` / `opencode.jsonc`（与用户手工配置打架）；
+  stdio 条目带 `"type":"stdio"`（`claude-agent-acp` 会跳过该 server）；
+  凭据明文展示或写入日志。
+
+### 6. Tests Required
+
+- `mcp::`：注册表 camelCase 往返、名称/传输/必填/entry 校验、引擎过滤、
+  三种传输的 ACP 形状、更新/删除/分配、手工编辑防御（缺 id / `lightr-evil` 不注入）。
+- `acp::`：`merge_mcp_servers` 内置优先、同名去重、内置缺席时用户项照常注入。
+- 前端：`vue-tsc --noEmit` + `pnpm build`；浏览器模式下 mock 列表/分配可操作。

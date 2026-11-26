@@ -44,6 +44,23 @@ watch(
 
 const generating = computed(() => workspace.isGenerating(props.session.id))
 
+/** 悬浮/聚焦「回到最新」按钮时显示箭头（运行中默认显示波浪省略号） */
+const hoverBackToLatest = ref(false)
+
+/**
+ * 按钮标题随运行态变化；悬浮/聚焦时已切回箭头，标题同步回「回到最新消息」。
+ * 同一份文案也作为 aria-label，避免仅依赖 title（读屏软件支持不一致）。
+ */
+const backToLatestLabel = computed(() =>
+  generating.value && !hoverBackToLatest.value ? '正在生成，回到最新消息' : '回到最新消息',
+)
+
+// 滚回底部 / 切会话会直接卸载按钮，浏览器不会再派发 mouseleave/blur；
+// 这里主动复位，避免下次出现时残留「悬浮」态而只显示箭头。
+watch(showBackToLatest, (visible) => {
+  if (!visible) hoverBackToLatest.value = false
+})
+
 /**
  * 渲染单元。
  *
@@ -278,14 +295,25 @@ function onFork(block: Extract<Block, { kind: 'turn' }>) {
       </div>
     </div>
 
-    <!-- 返回最新消息 -->
+    <!-- 返回最新消息：输入框正上方居中，不在底部时出现；运行中显示波浪省略号，悬浮/聚焦时变成箭头 -->
     <button
       v-if="showBackToLatest"
-      class="absolute right-6 bottom-4 flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-neutral-200 bg-white text-neutral-500 shadow-sm hover:bg-neutral-50"
-      title="回到最新消息"
+      type="button"
+      class="absolute bottom-4 left-1/2 flex h-8 w-8 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full border border-neutral-200 bg-white text-neutral-500 shadow-sm hover:bg-neutral-50"
+      :title="backToLatestLabel"
+      :aria-label="backToLatestLabel"
+      @mouseenter="hoverBackToLatest = true"
+      @mouseleave="hoverBackToLatest = false"
+      @focus="hoverBackToLatest = true"
+      @blur="hoverBackToLatest = false"
       @click="scrollToBottom"
     >
-      <ArrowDown class="h-4 w-4" />
+      <span v-if="generating && !hoverBackToLatest" class="scroll-wave" aria-hidden="true">
+        <span />
+        <span />
+        <span />
+      </span>
+      <ArrowDown v-else class="h-4 w-4" />
     </button>
   </div>
 </template>
@@ -335,6 +363,53 @@ function onFork(block: Extract<Block, { kind: 'turn' }>) {
 
 @media (prefers-reduced-motion: reduce) {
   .typing-dots > span {
+    animation: none;
+    opacity: 0.6;
+  }
+}
+
+/*
+ * 「回到最新」按钮的运行态：三点波浪抖动。
+ * 比打字指示器更小（按钮内 8px 见方），振幅也压到 3px，避免在圆形按钮里跳得发散；
+ * 悬浮后由模板切回箭头，所以这里不需要 hover 规则。
+ */
+.scroll-wave {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.scroll-wave > span {
+  width: 4px;
+  height: 4px;
+  border-radius: 9999px;
+  background-color: currentColor;
+  animation: scroll-wave 1.1s ease-in-out infinite;
+}
+
+.scroll-wave > span:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.scroll-wave > span:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@keyframes scroll-wave {
+  0%,
+  60%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.45;
+  }
+  30% {
+    transform: translateY(-3px);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scroll-wave > span {
     animation: none;
     opacity: 0.6;
   }

@@ -75,10 +75,13 @@ export const useEngineStore = defineStore('engine', () => {
 
   /**
    * 新建会话弹窗的预选引擎（含 fallback 语义，照 codeg AgentSelector）：
-   * 默认引擎可用 → 用它；否则回退首个 available；都没有 → 首个引擎。**不写回默认**
-   * （fallback 不是用户确认）。
+   * 内置 Lightr Agent 可用 → 优先选它（产品默认「开箱即用」）；否则用默认引擎；
+   * 默认不可用回退首个 available；都没有 → 首个引擎。**不写回默认**
+   * （预选不是用户确认，改默认引擎要走 `setDefaultEngine`）。
    */
   const preselectedEngineId = computed<EngineWire>(() => {
+    const lightr = agents.value.find((a) => a.agentType === 'lightr_agent')
+    if (lightr?.available) return 'lightr_agent'
     const def = defaultAgent.value
     if (def?.available) return def.agentType
     const firstAvail = availableAgents.value[0]
