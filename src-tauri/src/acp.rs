@@ -217,12 +217,12 @@ fn initialize_params(protocol: AcpProtocol) -> Value {
         AcpProtocol::V1 => json!({
             "protocolVersion": 1,
             "clientCapabilities": client_capabilities(),
-            "clientInfo": { "name": "lightr-vibe", "version": "0.1.0" }
+            "clientInfo": { "name": "lightr-vibe", "version": env!("CARGO_PKG_VERSION") }
         }),
         AcpProtocol::V2 => json!({
             "protocolVersion": 2,
             "capabilities": client_capabilities_for(AcpProtocol::V2),
-            "info": { "name": "lightr-vibe", "title": "Lightr Vibe", "version": "0.1.0" }
+            "info": { "name": "lightr-vibe", "title": "Lightr Vibe", "version": env!("CARGO_PKG_VERSION") }
         }),
     }
 }

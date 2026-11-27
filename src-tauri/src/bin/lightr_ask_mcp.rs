@@ -100,7 +100,7 @@ fn handle_line(msg: &serde_json::Value, args: &Args) -> Option<serde_json::Value
             serde_json::json!({
                 "protocolVersion": "2024-11-05",
                 "capabilities": { "tools": {} },
-                "serverInfo": { "name": "lightr-ask", "version": "0.1.0" }
+                "serverInfo": { "name": "lightr-ask", "version": env!("CARGO_PKG_VERSION") }
             }),
         )),
         "tools/list" => {
