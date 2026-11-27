@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { MessageSquarePlus } from 'lucide-vue-next'
 import TopBar from './components/TopBar.vue'
 import SidebarPanel from './components/SidebarPanel.vue'
@@ -51,6 +51,28 @@ const activeSession = computed(() => sessionStore.get(workspace.activeSessionId)
  */
 const browserActive = computed(
   () => workspace.inspectorVisible && workspace.rightTab === 'browser' && browser.enabled,
+)
+
+/**
+ * Agent 在侧栏收起时打开标签：自动展开右栏、切到「浏览器」并把新标签设为活动
+ * 标签，让用户立即看到它操作的页面。启动时的 listTabs 快照合并不写
+ * `lastAddedTabId`，因此应用启动不会无故展开；侧栏已展开时保持用户当前页签。
+ *
+ * 信号消费一次即清空：即使侧栏已展开（不自动切换）也先消费，避免收起侧栏或
+ * 组件重挂载后拿旧标签再展开一次。`immediate` 用于处理离开编码页期间到达的
+ * 新标签；没有待处理信号时不会做任何事。
+ */
+watch(
+  [() => browser.lastAddedTabId, () => browser.enabled],
+  ([, enabled]) => {
+    if (!enabled) return
+    const tabId = browser.consumeLastAddedTabId()
+    if (!tabId || workspace.inspectorVisible) return
+    browser.activateTab(tabId)
+    workspace.rightTab = 'browser'
+    workspace.inspectorVisible = true
+  },
+  { immediate: true },
 )
 
 // 底部终端抽屉（顶栏终端按钮切换）

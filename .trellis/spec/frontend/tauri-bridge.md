@@ -2167,6 +2167,14 @@ loading / canGoBack / canGoForward / agentGrant`。`Bounds` = `{x,y,width,height
   `transitionend` 都触发 rAF 同步；`rect.width < 1 || rect.height < 1` 或面板折叠时
   `hideShown()`。bounds 差 < 0.5 逻辑像素不发命令。页签激活期间 `CodingWorkspace`
   给 `.col` 加 `no-anim`，避免过渡动画逐帧改 bounds。
+- **Agent 打开标签自动展开右栏**：`browser` store 在 `applyState` 插入新标签时记录
+  `lastAddedTabId`（启动时 `listTabs` 快照合并不记录，避免应用启动无故展开）。
+  `CodingWorkspace` 监听 `lastAddedTabId` 与 `enabled`：`enabled` 为真且
+  `inspectorVisible` 为假时，调用 `browser.activateTab(tabId)`、设
+  `rightTab='browser'`、`inspectorVisible=true`；侧栏已展开时保持用户当前页签。
+  信号经 `consumeLastAddedTabId()` 消费一次即清空（侧栏已展开时也先消费），
+  因此收起侧栏、开关变化或组件重挂载都不会拿旧标签重复展开。watcher 带
+  `immediate`，用于处理离开编码页期间到达的新标签。
 
 ### 4. Validation & Error Matrix
 

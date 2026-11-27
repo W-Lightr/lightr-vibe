@@ -198,6 +198,10 @@ Phase 1–3、5–7 未实现，任务保持 `in_progress`。
   之后跨 origin 导航撤销且不再自动共享。2026-11-27 用户明确要求：Agent 打开的标签
   默认按 defaultAgentGrant 共享，覆盖此前 AC10 的不共享行为。
   `project_nav_tab` 复用 `project_tab`，未共享只输出 5 个基础字段。
+- 侧栏联动：Agent 打开新标签时，若右栏收起，`CodingWorkspace` 监听
+  `browser.lastAddedTabId` 自动展开右栏、切到「浏览器」并把新标签设为活动标签；
+  启动时的快照合并不触发，信号经 `consumeLastAddedTabId()` 消费一次即清空，
+  重挂载/开关变化不重放；侧栏已展开时只消费、保持用户页签。2026-11-27 用户要求。
 - 活动：`open_tab` / `navigate` / `close_tab` 每次尝试（含失败与工具组关闭）都 emit；
   前端 `BrowserActivityAction`、活动文案与未知 action 原样回退已补齐。
 - AC10 slug 偏差：`policy` 对 `file:` 等返回 `browser_bad_address`，MCP 边界按契约

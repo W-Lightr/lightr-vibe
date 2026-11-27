@@ -44,6 +44,12 @@ export const useBrowserStore = defineStore('browser', () => {
   /** 本批次结构来自 Rust 词表；前端本地异常的 slug 仅用于展示，不跨 wire。 */
   const lastError = ref<BrowserCommandError | null>(null)
   const initialized = ref(false)
+  /**
+   * 最近一次由状态事件**新插入**、尚未被工作区处理的标签 id。启动时的 listTabs
+   * 快照合并不设置它，避免应用启动就展开右栏；工作区消费后清空，因此侧栏重新
+   * 打开或组件重挂载时不会重放旧标签。
+   */
+  const lastAddedTabId = ref<string | null>(null)
 
   // getters
   const activeTab = computed(
@@ -64,9 +70,23 @@ export const useBrowserStore = defineStore('browser', () => {
   /** 把一次状态快照并入列表：存在则替换，不存在则追加。 */
   function applyState(tab: BrowserTabState): void {
     const index = tabs.value.findIndex((item) => item.id === tab.id)
-    if (index >= 0) tabs.value.splice(index, 1, tab)
-    else tabs.value.push(tab)
+    if (index >= 0) {
+      tabs.value.splice(index, 1, tab)
+    } else {
+      tabs.value.push(tab)
+      lastAddedTabId.value = tab.id
+    }
     if (!activeTabId.value) activeTabId.value = tab.id
+  }
+
+  /**
+   * 取出并清空「新增标签」信号：每个标签只被消费一次。工作区无论是否展开右栏
+   * 都应调用它，避免旧信号在开关变化或组件重挂载后再次触发自动展开。
+   */
+  function consumeLastAddedTabId(): string | null {
+    const id = lastAddedTabId.value
+    lastAddedTabId.value = null
+    return id
   }
 
   /** 追加一条 Agent 活动；新记录在前，单标签最多 50 条。 */
@@ -306,6 +326,8 @@ export const useBrowserStore = defineStore('browser', () => {
     activityByTab,
     lastError,
     initialized,
+    lastAddedTabId,
+    consumeLastAddedTabId,
     initialize,
     activateTab,
     openTab,
