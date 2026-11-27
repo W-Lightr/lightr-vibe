@@ -2305,7 +2305,7 @@ browser_list_tabs()                              -> 标签投影数组
 browser_snapshot(tabId, maxChars?)               -> YAML 树 + generation
 browser_console_messages(tabId, since?, limit?, minLevel?) -> 行 + nextSince/dropped/more
 browser_screenshot(tabId, generation?, ref?, maxWidth?, format?) -> image block
-browser_open_tab(url 1..2048)                    -> AgentNavTab（新标签未共享）
+browser_open_tab(url 1..2048)                    -> AgentNavTab（默认 read/control 已共享，none 未共享）
 browser_navigate(tabId, url 1..2048)             -> AgentNavTab（按 grant 投影）
 browser_close_tab(tabId)                         -> { ok: true }（幂等）
 ```
@@ -2328,10 +2328,13 @@ bridge 线格式：请求 `{kind, token, connId, arguments}`；响应 `{ok:true,
 - **loopback pin**：仅 loopback origin 探测监听进程；pin 记录可执行文件路径。
   重启同程序保留授权；换程序监听同端口则撤销并返回 `browser_grant_required`；
   多监听进程或无监听不建 pin（保留现有 grant）。
-- **默认授权**：`defaultAgentGrant` 只作用于**用户新开标签首次提交的可授权 origin**，
-  每个标签只套用一次；弹窗与 **Agent 经 MCP 打开**（`OpenSource::Agent`）的标签不套用；
-  已有 grant 不覆盖。因此即使默认级别是 `control`，`browser_open_tab` 新建的标签
-  仍保持未共享，直到用户主动共享。
+- **默认授权**：`defaultAgentGrant` 有效级别为 `read`/`control` 时，**用户打开**
+  与 **Agent 经 MCP 打开**（`OpenSource::Agent`）的标签都在**首次可授权主框架提交**
+  时套用一次；弹窗（`OpenSource::Popup`）不套用。Agent 打开时 `open_tab_core` 在
+  返回前**立即**套用一次（不消耗标记），使 MCP 响应就是已共享投影；首次提交负责
+  消耗标记：同 origin 只置标记、不改写已有 grant，重定向到新 origin 时先撤销旧
+  grant，再把默认授权改授到最终 origin。之后跨 origin 导航仍按不变量撤销，且标记
+  已消耗，不会再次自动共享。`defaultAgentGrant = none` 时 Agent 打开的标签保持未共享。
 - **读取两阶段**：准备阶段锁内取 `{origin, grant, epoch, handle}` → 解锁 probe →
   锁内复核 origin/grant → 解锁 eval/capture → 读后按 world 返回的 `url` 再复核 origin。
   任何阶段失败都发一条 activity。
@@ -2357,7 +2360,8 @@ bridge 线格式：请求 `{kind, token, connId, arguments}`；响应 `{ok:true,
 - **导航投影**：`AgentNavTab` 复用 `project_tab` 的授权判定；未共享或 grant 不覆盖
   当前 origin 时只输出 `tabId/kind/loading/canGoBack/canGoForward`，共享后才补
   `title/url`，任何级别都不输出 `origin`。`browser_open_tab` 新建标签一律
-  `OpenSource::Agent`，返回保持未共享。
+  `OpenSource::Agent`：默认 `read`/`control` 时返回已共享投影；默认 `none`，或
+  跨 origin 导航后，返回未共享投影。
 - **导航地址错误**：白名单仍由 `policy::normalize_address` 单点判断；MCP 边界把
   `browser_bad_address` 中「可解析但 scheme 不在白名单」的输入（`file:` /
   `javascript:` / `data:` / `ftp:` 等）重映射为 `browser_blocked`。空串在参数层即
@@ -2392,7 +2396,7 @@ bridge 线格式：请求 `{kind, token, connId, arguments}`；响应 `{ok:true,
 | 截图超尺寸 / 缩放后仍超体积 | `browser_read_failed` |
 | `toolsEnabled=false`，已有会话调用读工具 | `browser_unavailable`，`isError:false` |
 | `toolsEnabled=false`，已有会话调用导航工具 | `browser_unavailable` + 一条 `failed` activity |
-| `browser_open_tab` 新建标签 | `AgentNavTab` 未共享投影；默认授权不套用 |
+| `browser_open_tab` 新建标签 | 默认 `read`/`control`：已共享投影；默认 `none`：未共享投影 |
 | 导航到非法 scheme（`file:` / `javascript:` / `data:` / `ftp:`） | `browser_blocked`，`isError:false` |
 | 导航 `url` 为空串 / 超过 2048 字符 | JSON-RPC `-32602`（空串不进入 policy） |
 | 导航 `url` 为纯空白或不可解析 | `browser_bad_address`，`isError:false` |
@@ -2412,13 +2416,15 @@ message 为空才用 slug fallback。
   MCP `browser_snapshot` 经 bridge 调 `agent_snapshot_core` → 返回 YAML + generation →
   前端活动列表出现“读取快照 · 完成”（由 `browser://activity` 驱动）。
 - **Good（导航）**：Agent 调 `browser_open_tab({url})` → `open_tab_core` 以
-  `OpenSource::Agent` 建标签 → 返回 5 个基础字段（无 title/url）→ 活动条出现
-  “打开标签 · 完成”；用户在内置浏览器看到页面后主动共享。
+  `OpenSource::Agent` 建标签 → 默认授权为 `read`/`control` 时返回前立即共享，MCP
+  响应含 `title/url`（页面标题未到时至少含 `url`）→ 活动条出现“打开标签 · 完成”。
+  默认授权为 `none` 时返回 5 个基础字段（无 title/url），等用户主动共享。
 - **Base**：设置里只开总开关、工具组关闭 → 新会话没有 `lightr-browser`；
   旧会话调用得到 `browser_unavailable`（导航调用同时留一条 `failed` activity）；
   浏览与 `lightr-ask` 不受影响。
 - **Bad**：在 `companion_bridge` 里判断 grant；让 `browser_open_tab` 复用
-  `OpenSource::User`（默认授权会把 Agent 打开的标签自动共享）；导航成功结果直接
+  `OpenSource::User`（无法区分来源，Agent 打开时“返回前立即共享”的路径不会触发，
+  且后续语义判断会混淆）；导航成功结果直接
   序列化 `BrowserTabState`（泄露 title/url/origin）；前端选择级别后先本地改徽标再等命令；
   console 读取在 registry 锁内 clone 整段文本；设置只 `setSettings({ enabled })`
   （serde 默认值会把工具组/默认授权/快照预算重置）；在 `Runtime.exceptionThrown`
@@ -2428,7 +2434,7 @@ message 为空才用 slug fallback。
 
 - `cargo test browser::`：`GrantLevel::allows` 矩阵、`covers` 精确匹配、
   `grantable_origin`、loopback pin（同程序/换程序/无监听/多监听）、默认授权路径
-  （含 `OpenSource::Agent` 不套用）、快照按行截断与硬上限、console ring
+  （User/Agent 套用、Popup 不套用、首次提交消耗）、快照按行截断与硬上限、console ring
   （容量/seq/clear/since/limit/minLevel/dropped/速率窗口/不可用）、capture 数学
   （scale/crop/clamp/region/clipped/maxWidth/体积重试）。
 - `cargo test browser::mcp`：7 个工具名、未知字段与越界参数 `-32602`、结果映射
@@ -2488,9 +2494,11 @@ if revoked {
 > `isError:false` 的结构化拒绝，只有 bridge/传输失败才是 `isError:true`。混用会让
 > Agent 把正常拒绝当成基础设施故障。
 >
-> **Gotcha**：`browser_open_tab` 不能复用 `OpenSource::User`。默认授权为
-> `read`/`control` 时，User 标签会在首次提交自动共享，Agent 就能替用户分享页面；
-> 必须用 `OpenSource::Agent` 并在 `default_grant_decision` 内拒绝。
+> **Gotcha**：`browser_open_tab` 必须用 `OpenSource::Agent` 以区分来源，不能复用
+> `OpenSource::User`。默认授权由 `open_tab_core` 在返回前**立即套用**（Agent 标签），
+> 并在首次主框架提交时消耗标记；不能简单在打开时置 `default_grant_applied`（会让
+> 重定向改变 origin 后的标签保持未共享），也不能在 `browser_navigate` 之后重新套用
+> （会破坏跨 origin 撤销）。
 >
 > **Gotcha**：`policy::normalize_address` 对 `file:` 等一律返回 `browser_bad_address`；
 > MCP 契约要求 `browser_blocked`。重映射只放在 `browser::mcp` 边界，不要改

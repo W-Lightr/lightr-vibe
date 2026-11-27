@@ -120,7 +120,7 @@ function onDefaultGrant(value: string): Promise<void> {
           <div class="min-w-0 flex-1">
             <p class="text-[13px] font-medium text-neutral-800">默认授权</p>
             <p class="mt-0.5 text-[11px] text-neutral-500">
-              只作用于你新开标签首次加载的网站；弹窗不自动授权。
+              作用于你或 Agent 新开标签首次加载的网站；Agent 打开的标签会立即共享，弹窗不自动授权。
             </p>
           </div>
           <div class="w-32 shrink-0">

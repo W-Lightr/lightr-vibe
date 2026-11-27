@@ -54,7 +54,7 @@
 - loopback origin 的 grant 附带 `ListenerIdentity { program, workdir }`。每次读取前在锁外重新探测；若 grant 有 pin 且探测到的身份不同，撤销 grant 并返回 `browser_grant_required`。探测失败（无法命名监听进程）不撤销；同一端口有多个不同监听进程时不建立 pin。
 - **绑定监听程序而不是 pid**：开发服务器（`vite`、`nodemon`、`cargo watch`、`uvicorn --reload`）在每次保存后会换 pid；如果 pin 住 pid 或启动时间，Agent 驱动的编辑循环会每分钟撤销多次授权，用户最终会学会忽略提示。pin 记录“是哪个程序在服务这个端口”（可执行文件路径；平台能提供时再加工作目录），同一程序重启仍视为同一个授权对象；换程序接管端口才撤销。
 - Windows 上 `workdir` 固定为 `None`（读取目标进程 PEB 需要更高权限与未文档化结构，本期不实现）。因此 Windows 的 pin 是可执行文件路径；两个不同项目都用 `node.exe` 监听同一端口时，pin 无法区分它们。这是已记录的深度限制，不是遗漏；profile 隔离仍限制跨站 cookie 影响。
-- `defaultAgentGrant` 默认 `none`。非 `none` 时，只对**用户主动打开**的标签在首次提交可授权 origin 时套用一次；`window.open` 弹窗、后续导航、授权被撤销后的重新导航都不自动套用。该默认值是用户预先表达的授权，不是 Agent 发起的授权。
+- `defaultAgentGrant` 默认 `none`。非 `none` 时，对**用户或 Agent 主动打开**的标签在首次提交可授权 origin 时套用一次（Agent 打开的标签在 `browser_open_tab` 返回前立即套用）；`window.open` 弹窗、后续导航、授权被撤销后的重新导航都不自动套用。该默认值是用户预先表达的授权；Agent 打开的标签会自动套用，但 Agent 仍不能主动修改 grant。
 
 ### R2 — 隔离世界脚本包与快照
 
@@ -173,7 +173,7 @@
 - [ ] 选择“不共享”后，下一次读取立即返回 `browser_grant_required`。
 - [ ] 授权后导航到不同 origin，下一次读取返回 `browser_grant_required`；`browser://state` 已把 `agentGrant` 清空。
 - [ ] loopback 标签授权后：同一程序重启，授权保留；换成另一个可执行文件监听同一端口，下一次读取返回 `browser_grant_required` 且说明监听程序已变化；探测失败时授权保留。
-- [ ] `defaultAgentGrant=none` 时新标签默认未共享；设为 `read` 后，用户新开标签首次提交 http(s) origin 自动为 `read`；`window.open` 弹窗不自动授权。
+- [ ] `defaultAgentGrant=none` 时新标签默认未共享；设为 `read` 后，用户或 Agent 新开标签首次提交 http(s) origin 自动为 `read`；`window.open` 弹窗不自动授权。
 - [ ] `browser_snapshot` 返回 YAML aria 树，含 ref、`generation`、`truncated`、`url`；`maxChars=2000` 时按整行截断且 `truncated=true`；`maxChars=0` 时不截断。
 - [ ] 同一文档内重复读取不重复注入 bundle；未共享标签的隔离世界不存在 `__lightrAgent`。
 - [ ] console 读取返回 `seq` 与 `nextSince`；写入 250 行后 ring 只保留最近 200 行且 `dropped>0`；导航到新文档后旧行清空而 `seq` 继续递增。
@@ -202,5 +202,5 @@
 
 - **“未授权不渲染 title/url”** 约束的是 Agent 可见响应；人类标签条仍需显示 title/url。`BrowserAgentAccess.vue` 作为“Agent 访问”面板，对未共享标签只显示“未共享”，不重复渲染页面标题/地址。
 - **“整页截图”** 在本任务指整个可见视口；不实现滚动拼接长图。
-- **默认授权** 是用户在设置中预先表达的意图，只作用于用户新开标签的首次可授权 origin；不是 Agent 可调用的授权通道。
+- **默认授权** 是用户在设置中预先表达的意图，作用于用户或 Agent 新开标签的首次可授权 origin；Agent 打开的标签自动套用，Agent 仍不能主动修改 grant。
 - **MCP 层不做授权检查** 不是“少做校验”，而是把授权判断收敛到唯一核心函数，避免两套判断在边界情况下分叉。

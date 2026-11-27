@@ -379,7 +379,7 @@ async fn agent_act_core(app, tab_id, req) -> ActionOutcome
 
 ### 5.4 导航工具与授权投影
 
-- `browser_open_tab { url }` → 在 `call_tool` 内调用 `browser_open_tab` 的 core（owner window 取主窗口，不经前端 `invoke`；`url` 必填）。返回新标签的**授权投影**：`{ tabId, kind, loading }`，不含标题/URL（新标签未共享）。失败：`browser_bad_address` / `browser_blocked` / `browser_open_failed`。
+- `browser_open_tab { url }` → 在 `call_tool` 内调用 `browser_open_tab` 的 core（owner window 取主窗口，不经前端 `invoke`；`url` 必填）。返回新标签的**授权投影**：`{ tabId, kind, loading }`；默认授权为 `read`/`control` 时在 core 返回前已共享，投影含 title/url；默认 `none` 时未共享，只含基础字段。失败：`browser_bad_address` / `browser_blocked` / `browser_open_failed`。
 - `browser_navigate { tabId, url }` → 调用 `browser_navigate` 的 core。返回标签投影，按该标签 grant 决定是否含 title/url；未共享只有 `tabId/kind/loading/canGoBack/canGoForward`。投影是 MCP 层形状，`tabId` 取自 `BrowserTabState.id`，不直接透出 `BrowserTabState`。导航到不同 origin 后由 hooks 撤销授权。
 - `browser_close_tab { tabId }` → 调用 `browser_close` 的 core（幂等）。返回 `{ ok: true }`。
 - 三者都受工具组开关约束；不要求 Control（沿用父契约的表面命令语义），但绝不返回超出授权投影的页面内容，且每次留活动记录。

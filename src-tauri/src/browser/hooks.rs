@@ -9,7 +9,7 @@ use tauri::{AppHandle, Manager, Url};
 use super::agent;
 use super::console::ConsoleEvent;
 use super::registry::{BrowserRegistry, OpenSource};
-use super::types::GrantLevel;
+use super::types::{BrowserTabState, GrantLevel};
 use super::{events, listener, policy, settings};
 
 /// `started` 为 `true` 时是页面开始加载，`false` 是完成。
@@ -110,16 +110,22 @@ pub fn main_frame_commit(app: &AppHandle, tab_id: &str, url: &str) {
         }
 
         let grantable = new_origin.is_some();
-        if default_grant_decision(
+        if default_grant_should_consume(
             settings.default_agent_grant,
             tab.open_source,
             tab.default_grant_applied,
-            tab.state.agent_grant.is_some(),
             grantable,
         ) {
+            // 「消耗」与「是否已有 grant」解耦：Agent 打开时已由
+            // `apply_default_grant_now` 立即共享、但标记未置位；这里统一把标记
+            // 置位，避免后续导航再次自动共享。
             tab.default_grant_applied = true;
-            if let Some(origin) = new_origin.clone() {
-                pending_default = Some((settings.default_agent_grant, origin));
+            // 已有 grant（例如 Agent 打开时立即套用的默认授权，或重定向后仍
+            // 覆盖当前 origin）不覆盖；只有在当前 origin 尚无 grant 时才改授。
+            if tab.state.agent_grant.is_none() {
+                if let Some(origin) = new_origin.clone() {
+                    pending_default = Some((settings.default_agent_grant, origin));
+                }
             }
         }
         Some(tab.state.clone())
@@ -151,22 +157,57 @@ pub fn main_frame_commit(app: &AppHandle, tab_id: &str, url: &str) {
     }
 }
 
-/// 默认授权是否应在本轮提交套用（design §4.6）。
+/// Agent 经 MCP 打开标签后立即套用默认授权，使 `browser_open_tab` 的返回即为
+/// 共享投影。只处理 `OpenSource::Agent`；不消耗 `default_grant_applied`（首次
+/// 提交仍会消耗，并可在重定向改变 origin 时改授到最终 origin）。
+pub(crate) fn apply_default_grant_now(
+    app: &AppHandle,
+    tab_id: &str,
+) -> Option<BrowserTabState> {
+    let registry = app.try_state::<BrowserRegistry>()?;
+    let settings = settings::load();
+    let origin = {
+        let tabs = registry.lock();
+        let tab = tabs.get(tab_id)?;
+        if tab.open_source != OpenSource::Agent
+            || tab.default_grant_applied
+            || tab.state.agent_grant.is_some()
+        {
+            return None;
+        }
+        tab.state.origin.clone()?
+    };
+    if settings.default_agent_grant == GrantLevel::None {
+        return None;
+    }
+    let probed = listener::loopback_port(&origin).and_then(listener::probe);
+    let mut tabs = registry.lock();
+    let tab = tabs.get_mut(tab_id)?;
+    if tab.state.origin.as_deref() != Some(origin.as_str()) || tab.state.agent_grant.is_some() {
+        return None;
+    }
+    agent::apply_grant(&mut tab.state, settings.default_agent_grant, probed.as_ref()).ok()?;
+    Some(tab.state.clone())
+}
+
+/// 默认授权是否应在本轮提交「消耗」一次（design §4.6）。
 ///
-/// 只作用于用户主动打开的标签的**首次可授权 origin**：弹窗、Agent 经 MCP 打开的
-/// 标签、后续导航、已有 grant、不可授权 origin 都不套用。`Agent` 来源永远返回
-/// false——默认授权不能把 Agent 打开的标签自动共享（AC10）。
-fn default_grant_decision(
+/// 用户主动打开（`OpenSource::User`）与 Agent 经 MCP 打开（`OpenSource::Agent`）
+/// 的标签都套用：每个标签只在**首次可授权 origin** 消耗一次。弹窗
+/// （`OpenSource::Popup`）、后续导航（`already_applied`）、不可授权 origin 不套用。
+///
+/// 「消耗」与「是否已有 grant」解耦：Agent 打开时可能已经由
+/// [`apply_default_grant_now`] 立即套用了默认授权，但标记仍必须在这里消耗，否则
+/// 后续跨 origin 导航撤销后会被再次自动共享。是否改写 grant 由调用方另行判断。
+fn default_grant_should_consume(
     level: GrantLevel,
     source: OpenSource,
     already_applied: bool,
-    has_grant: bool,
     origin_grantable: bool,
 ) -> bool {
     level != GrantLevel::None
-        && source == OpenSource::User
+        && source != OpenSource::Popup
         && !already_applied
-        && !has_grant
         && origin_grantable
 }
 
@@ -176,30 +217,27 @@ mod tests {
 
     #[test]
     fn default_grant_applies_to_first_grantable_commit() {
-        assert!(default_grant_decision(
+        assert!(default_grant_should_consume(
             GrantLevel::Read,
             OpenSource::User,
             false,
-            false,
             true
         ));
-        assert!(default_grant_decision(
+        assert!(default_grant_should_consume(
             GrantLevel::Control,
             OpenSource::User,
-            false,
             false,
             true
         ));
     }
 
     #[test]
-    fn default_grant_skips_agent_opened_tabs() {
-        // Agent 经 MCP 打开的标签在任何默认级别下都不得自动共享。
+    fn default_grant_applies_to_agent_opened_tabs() {
+        // Agent 经 MCP 打开的标签同样在首次可授权提交时套用默认授权。
         for level in [GrantLevel::Read, GrantLevel::Control] {
-            assert!(!default_grant_decision(
+            assert!(default_grant_should_consume(
                 level,
                 OpenSource::Agent,
-                false,
                 false,
                 true
             ));
@@ -209,46 +247,43 @@ mod tests {
     #[test]
     fn default_grant_skips_popup_and_repeat() {
         // 弹窗不套用。
-        assert!(!default_grant_decision(
+        assert!(!default_grant_should_consume(
             GrantLevel::Read,
             OpenSource::Popup,
-            false,
             false,
             true
         ));
         // 已套用过（第二次导航）不套用。
-        assert!(!default_grant_decision(
+        assert!(!default_grant_should_consume(
             GrantLevel::Read,
             OpenSource::User,
             true,
-            false,
             true
         ));
     }
 
     #[test]
-    fn default_grant_skips_existing_or_ungrantable() {
-        // 已有 grant 不覆盖。
-        assert!(!default_grant_decision(
-            GrantLevel::Read,
-            OpenSource::User,
-            false,
-            true,
-            true
-        ));
+    fn default_grant_skips_ungrantable_and_none() {
         // opaque / 未提交文档不套用。
-        assert!(!default_grant_decision(
+        assert!(!default_grant_should_consume(
             GrantLevel::Read,
             OpenSource::User,
-            false,
             false,
             false
         ));
         // 设置为 none。
-        assert!(!default_grant_decision(
+        assert!(!default_grant_should_consume(
             GrantLevel::None,
             OpenSource::User,
             false,
+            true
+        ));
+        // 「消耗」与「是否已有 grant」解耦：即使当前 origin 已有 grant（例如
+        // Agent 打开时已立即套用），首次提交仍要消耗标记，避免后续导航再次
+        // 自动共享。
+        assert!(default_grant_should_consume(
+            GrantLevel::Read,
+            OpenSource::Agent,
             false,
             true
         ));

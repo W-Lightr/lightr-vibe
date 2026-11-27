@@ -190,7 +190,7 @@
 - [ ] **AC7 逐条确认**：`evalApprovalOn=false` 时不弹卡直接执行；开启后弹卡并显示完整代码与 origin/title；拒绝 → `browser_eval_declined`；不操作 120 秒 → `browser_eval_declined` 且 15 秒内同标签再调不再弹卡；另一标签或冷却后仍可执行；同时两个 eval → 第二个 `browser_eval_busy`。
 - [ ] **AC8 地址独立**：eval `return { url: "https://evil.invalid" }` 时 `outcome.url` 仍是真实页面地址；eval 内 `location.href` 跳到另一 origin → 结果被扣留 + `browser_grant_required`，下一次快照也 `browser_grant_required`。
 - [ ] **AC9 保真度**：Windows 下默认点击 `fidelity: "synthetic"`；开启受信路径后 `fidelity: "trusted"` 且页面收到真实指针事件（页面若检测 `isTrusted` 为真）；人为让投递失败 → 回退 `synthetic` 且 `note` 说明；`Partial` → `browser_action_failed`。
-- [ ] **AC10 导航工具**：`browser_open_tab` 打开合法 URL；`browser_navigate` 切换页面；`browser_close_tab` 关闭；`file:///...` → `browser_blocked`；空 URL → `browser_bad_address`；未共享标签的导航响应不含 title/url。
+- [ ] **AC10 导航工具**：`browser_open_tab` 打开合法 URL；`browser_navigate` 切换页面；`browser_close_tab` 关闭；`file:///...` → `browser_blocked`；空 URL → `browser_bad_address`；未共享标签的导航响应不含 title/url。默认授权为 `read`/`control` 时，`browser_open_tab` 返回已共享投影；默认 `none` 时未共享。
 - [ ] **AC11 活动审计**：动作成功、拒绝、失败每次都在活动条留一条；eval 记录不含代码与结果；type 记录不含输入文本。
 - [ ] **AC12 回归**：关闭浏览器设置后既有会话、提问卡、委派、技能与 MCP 管理正常；`pnpm smoke:ask-mcp` 通过；capability 断言测试通过；无新增 capability 文件。
 - [ ] **AC13 构建**：`pnpm browser:agent` 产物与 `pnpm browser:agent:check` 一致；`pnpm build`、`cd src-tauri && cargo check`、`cargo test` 通过。

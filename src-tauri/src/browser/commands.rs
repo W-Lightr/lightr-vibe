@@ -163,6 +163,12 @@ fn open_tab_in_window(
             return Err(open_failed(format!("创建浏览器表面失败：{err}")));
         }
     }
+    // Agent 打开立即共享：默认授权为 read/control 时在导航启动前套用，使返回
+    // 响应就是已共享投影，也避免主框架提交恰好插在导航与返回之间。用户（UI）
+    // 打开仍等首次主框架提交再套用。只取最终 state、只 emit 一次。
+    if open_source == OpenSource::Agent {
+        let _ = super::hooks::apply_default_grant_now(app, &tab_id);
+    }
     if let (Some(url), Some(surface)) = (normalized, registry.surface(&tab_id)) {
         if let Err(err) = surface.navigate(url.as_str()) {
             registry.remove(&tab_id);

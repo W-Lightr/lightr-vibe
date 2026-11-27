@@ -535,7 +535,7 @@ pnpm tauri dev
 | E9 | 导航到不同 origin | grant 清空；下一次读取 `browser_grant_required` |
 | E10 | loopback 重启同程序 | grant 保留 |
 | E11 | 换程序监听同端口 | grant 撤销；`browser_grant_required` |
-| E12 | 默认授权 none/read | 新标签默认不共享 / 用户新开标签首次提交自动 read；弹窗不自动 |
+| E12 | 默认授权 none/read | 新标签默认不共享 / 用户或 Agent 新开标签首次提交自动 read（Agent 打开即在返回前共享）；弹窗不自动 |
 | E13 | 活动列表 | 每次读取/拒绝/失败都有记录；list 无记录 |
 | E14 | 关闭工具组，新会话 | 无 browser 工具；ask 正常 |
 | E15 | 关闭工具组，旧会话调用 | `browser_unavailable`，非传输错误 |

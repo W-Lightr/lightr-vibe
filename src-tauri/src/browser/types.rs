@@ -84,7 +84,8 @@ pub struct BrowserSettings {
     /// 浏览器 Agent 工具组；false 时既无 MCP 广告也无读取能力。
     #[serde(default)]
     pub tools_enabled: bool,
-    /// 用户新开标签首次提交可授权 origin 时套用的默认级别。
+    /// 用户或 Agent 新开标签首次提交可授权 origin 时套用的默认级别；Agent
+    /// 标签在 `browser_open_tab` 返回前立即套用，弹窗不套用。
     #[serde(default)]
     pub default_agent_grant: GrantLevel,
     /// 脚本执行占位：只持久化，不接任何执行路径（PRD R8）。

@@ -411,12 +411,13 @@ unlock
 `defaultAgentGrant` 只在以下条件全部满足时套用一次：
 
 1. 设置为 `read` 或 `control`；
-2. 标签由用户主动打开（`open_source == User`，surface 提供；弹窗为 `Popup`）；
+2. 标签由用户或 Agent 主动打开（`open_source != Popup`；surface 提供，弹窗为 `Popup`）；
 3. 该标签尚未套用过默认值（`default_grant_applied: bool`，内存态）；
 4. 首次主框架提交的 origin 可授权；
-5. 当前没有 grant。
+5. 首次提交时若当前 origin 尚无 grant 才写入；已有 grant（含 Agent 打开时立即套用的）不改写，只消耗标记。
 
-弹窗、后续导航、撤销后的重新导航都不套用。默认授权是用户预先表达的意图；Agent 无法触发“首次提交”。
+弹窗、后续导航、撤销后的重新导航都不套用。Agent 打开时立即套用、首次提交消耗
+（2026-11-27 用户决策）。
 
 ### 4.7 不变量
 
@@ -1105,7 +1106,7 @@ function setAgentGrant(tabId: string, grant: AgentGrant | null) { /* 更新 tabs
 - `SettingsView.vue`：增加 `v-else-if="section === 'browser'"` 分支，渲染 `BrowserSettingsView`。
 - `BrowserSettingsView.vue`：
   - `工具组`：`NSwitch`，说明“允许 Agent 通过 MCP 读取共享标签；默认关闭”。
-  - `默认授权`：`NSelect`（不共享 / 可读 / 允许操作），说明“只作用于你新开的标签首次加载的网站；弹窗不自动授权”。
+  - `默认授权`：`NSelect`（不共享 / 可读 / 允许操作），说明“作用于你或 Agent 新开标签首次加载的网站；弹窗不自动授权”。（2026-11-27 决策：Agent 打开的标签也自动套用，见 §4.6。）
   - `browser_eval`：`NSwitch` 禁用，说明“下一子任务启用；当前版本不执行脚本”。
   - 保存：切换即保存（`browserSettingsSet`），失败回滚 UI 并提示；加载失败用默认值并提示。
 - 类型：`src/types/settings.ts` 增加 `BrowserSettings` 与 `DEFAULT_BROWSER_SETTINGS`。
@@ -1174,7 +1175,7 @@ pub struct BrowserSettings {
 - `grantable_origin`：http/https 通过；about/data/file/blob/None 拒绝。
 - `revoke_if_listener_replaced`：pin+同程序保留；pin+不同程序撤销；pin+probe None 保留；无 pin 保留；workdir 仅在一方有值时保留。
 - `apply_grant`：None 清空；Read/Control 在不可授权 origin 报错；在可授权 origin 写入。
-- 默认授权：user-opened 首次提交套用；popup 不套用；第二次导航不套用；已有 grant 不覆盖。
+- 默认授权：User/Agent 首次提交套用并消耗标记；popup 不套用；第二次导航不套用；已有 grant 不改写（Agent 打开时已立即套用）。
 - 快照截断：按行、首行超限、0 不截断、默认 40000、宿主保护上限。
 - Console ring：容量 200、seq、clear 保留 seq、since、limit、minLevel、dropped、速率窗口（注入时钟）、不可用。
 - Capture 数学：scale/crop/clamp/region/clipped、maxWidth 默认/上限/下限、体积重试（注入编码器）。

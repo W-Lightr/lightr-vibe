@@ -178,7 +178,7 @@ cd src-tauri; cargo test browser::
 pnpm build
 ```
 
-**Gate G4**：smoke 中三类返回结构正确；手工确认新标签不泄露标题/URL。
+**Gate G4**：smoke 中三类返回结构正确；手工确认默认 `none` 时新标签不泄露标题/URL，默认 `read`/`control` 时 `browser_open_tab` 返回已共享投影（见 Phase 4 完成记录）。
 
 **回滚点 R4**：删除 3 个 schema 条目与路由；表面命令仍供 UI 使用。
 
@@ -193,8 +193,11 @@ Phase 1–3、5–7 未实现，任务保持 `in_progress`。
   schema 共 7 项；url `1..2048`，tabId 非空，`additionalProperties:false`。
 - `commands.rs` 抽出 `open_tab_core` / `navigate_core` / `close_core`，MCP 直接调用，
   不经前端 `invoke`；Tauri 命令签名与行为不变。
-- `OpenSource::Agent`：MCP 打开的标签不套用默认授权（即使 `defaultAgentGrant=control`），
-  新标签保持未共享；`project_nav_tab` 复用 `project_tab`，未共享只输出 5 个基础字段。
+- `OpenSource::Agent`：MCP 打开的标签按 `defaultAgentGrant` 自动共享——`read`/`control`
+  时 `open_tab_core` 在返回前立即套用，`none` 时保持未共享；首次主框架提交消耗标记，
+  之后跨 origin 导航撤销且不再自动共享。2026-11-27 用户明确要求：Agent 打开的标签
+  默认按 defaultAgentGrant 共享，覆盖此前 AC10 的不共享行为。
+  `project_nav_tab` 复用 `project_tab`，未共享只输出 5 个基础字段。
 - 活动：`open_tab` / `navigate` / `close_tab` 每次尝试（含失败与工具组关闭）都 emit；
   前端 `BrowserActivityAction`、活动文案与未知 action 原样回退已补齐。
 - AC10 slug 偏差：`policy` 对 `file:` 等返回 `browser_bad_address`，MCP 边界按契约

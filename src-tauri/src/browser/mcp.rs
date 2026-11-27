@@ -471,7 +471,7 @@ pub fn call_tool(
             Err(error) => Ok(error_result(Some(&tab_id), error)),
         },
         // 导航三件套直接调用命令的 core，不经前端 `invoke`；打开标签一律以
-        // `OpenSource::Agent` 登记，保证默认授权不会自动共享（AC10）。
+        // `OpenSource::Agent` 登记；默认授权为 read/control 时 core 返回前已共享。
         ParsedCall::OpenTab { url } => {
             match commands::open_tab_core(app, Some(url.clone()), None, None, OpenSource::Agent) {
                 Ok(state) => {
@@ -605,7 +605,7 @@ fn render_nav_tab(state: &BrowserTabState) -> CallToolResult {
         text.push_str(&format!("\nurl: {url}"));
     }
     if tab.title.is_none() && tab.url.is_none() {
-        text.push_str("\n(title and url are hidden until the user shares this tab)");
+        text.push_str("\n(this tab is not shared with the agent; title and url are hidden)");
     }
     CallToolResult {
         content: vec![text_block(text)],
