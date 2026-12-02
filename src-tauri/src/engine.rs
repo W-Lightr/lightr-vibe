@@ -16,7 +16,9 @@ use crate::agent_type::{AgentType, BUILTIN_AGENT_TYPES};
 pub enum ContextWindowSource {
     /// opencode：用户配置（config.json/opencode.json/opencode.jsonc）→ models.dev 缓存目录
     OpenCodeConfigAndCatalog,
-    /// 无已知来源：返回 None（前端保持既有分母，不臆造）。claude/codex/lightr 当前使用。
+    /// 内置 Lightr Agent：读 lightr-agent.json 里每个模型自己配置的 `contextWindow`
+    LightrAgentSettings,
+    /// 无已知来源：返回 None（前端保持既有分母，不臆造）。claude/codex 当前使用。
     None,
 }
 
@@ -197,7 +199,8 @@ const LIGHTR_AGENT_META: AcpAgentMeta = AcpAgentMeta {
         detect_args: &["--version"],
         acp_probe_args: &["--version"],
         config_path: None, // 专属设置卡（lightr-agent.json），不用通用配置编辑器
-        context_window: ContextWindowSource::None,
+        // 窗口来自 lightr-agent.json 的逐模型配置（由设置卡管理，不读外部引擎配置）
+        context_window: ContextWindowSource::LightrAgentSettings,
         kind: LaunchKind::Bundled {
             bin_name: "goose-acp",
         },
@@ -847,7 +850,11 @@ mod tests {
         );
         assert_eq!(meta.launch.env_profile, EngineEnvProfile::LightrAgent);
         assert_eq!(meta.launch.config_path, None);
-        assert_eq!(meta.launch.context_window, ContextWindowSource::None);
+        // 逐模型窗口来自内置引擎自己的设置文件
+        assert_eq!(
+            meta.launch.context_window,
+            ContextWindowSource::LightrAgentSettings
+        );
         assert_eq!(meta.launch.install_hint, None);
         assert_eq!(meta.launch.detect_args, &["--version"]);
         assert_eq!(meta.launch.acp_probe_args, &["--version"]);

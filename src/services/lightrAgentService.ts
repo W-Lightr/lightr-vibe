@@ -2,9 +2,9 @@
 // 浏览器 dev 走 lightrAgentMock；组件/页面不得直接 invoke。
 
 import { invoke } from '@tauri-apps/api/core'
-import type { LightrAgentSettings } from '../types/lightrAgent'
+import type { LightrAgentSettings, LightrRemoteModel } from '../types/lightrAgent'
 import { isTauri } from '../utils/isTauri'
-import { mockGetSettings, mockSetSettings } from './lightrAgentMock'
+import { mockFetchModels, mockGetSettings, mockSetSettings } from './lightrAgentMock'
 
 export const lightrAgentService = {
   async get(): Promise<LightrAgentSettings> {
@@ -18,6 +18,12 @@ export const lightrAgentService = {
       return
     }
     await invoke('lightr_agent_settings_set', { settings })
+  },
+
+  /** 从 OpenAI 兼容上游拉取模型列表（`GET <base>/v1/models`）。 */
+  async fetchModels(baseUrl: string, apiKey: string): Promise<LightrRemoteModel[]> {
+    if (!isTauri()) return mockFetchModels()
+    return invoke<LightrRemoteModel[]>('lightr_agent_models_fetch', { baseUrl, apiKey })
   },
 
   /** 用户可见的短技能目录（Rust 侧会确保存在） */

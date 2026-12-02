@@ -1,12 +1,29 @@
 <script setup lang="ts">
-// 内置 Lightr Agent（goose-acp）专属详情：内置二进制状态 + provider 设置卡。
+// 内置 Lightr Agent（goose-acp）专属详情：内置二进制状态 + 多模型设置卡。
 // 该引擎无通用配置文件（config_path=None），全部配置收敛在 lightr-agent.json，
 // 由 lightrAgentService 读写；保存后只在下次启动该引擎子进程时注入 GOOSE_* 环境。
+// 每个模型可单独设置上下文窗口（注入 GOOSE_CONTEXT_LIMIT）与最大输出（GOOSE_MAX_TOKENS）。
 import { computed, onMounted, ref } from 'vue'
-import { useMessage } from 'naive-ui'
-import { Eye, EyeOff, FolderOpen, Info, LoaderCircle, Save, ShieldAlert } from 'lucide-vue-next'
+import { NAutoComplete, NInputNumber, NModal, useMessage } from 'naive-ui'
+import {
+  Check,
+  Download,
+  Eye,
+  EyeOff,
+  FolderOpen,
+  Info,
+  LoaderCircle,
+  Plus,
+  Save,
+  ShieldAlert,
+  Trash2,
+} from 'lucide-vue-next'
 import type { EngineWire } from '../../../types/engine'
-import type { LightrAgentSettings } from '../../../types/lightrAgent'
+import type {
+  LightrAgentSettings,
+  LightrModelSettings,
+  LightrRemoteModel,
+} from '../../../types/lightrAgent'
 import { emptyLightrAgentSettings } from '../../../types/lightrAgent'
 import { lightrAgentService } from '../../../services/lightrAgentService'
 import { fsService } from '../../../services/fsService'
@@ -53,10 +70,154 @@ const PROVIDER_PRESETS = [
   'xai',
 ]
 
+/** 联想选项（NAutoComplete 仍允许输入任意自定义值） */
+const providerOptions = PROVIDER_PRESETS.map((preset) => ({ label: preset, value: preset }))
+
+// ---------- 模型列表编辑 ----------
+
+const manualId = ref('')
+
+// 把输入值规整为正整数，空/非法/≤0 → null（表示“跟随上游默认”）。
+function toPositiveInt(value: unknown): number | null {
+  const n = typeof value === 'number' ? value : Number(String(value ?? '').trim())
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : null
+}
+
+function isActive(id: string): boolean {
+  return settings.value.model.trim().toLowerCase() === id.trim().toLowerCase()
+}
+
+function setActive(id: string) {
+  settings.value.model = id
+}
+
+/** 编辑模型 id 时同步「当前模型」（否则改完 id，radio 会莫名其妙取消选中）。 */
+function onIdInput(row: LightrModelSettings, event: Event) {
+  const next = (event.target as HTMLInputElement).value
+  const same = settings.value.model.trim().toLowerCase() === row.id.trim().toLowerCase()
+  if (same) settings.value.model = next
+  row.id = next
+}
+
+function hasModel(id: string): boolean {
+  const key = id.trim().toLowerCase()
+  return settings.value.models.some((m) => m.id.trim().toLowerCase() === key)
+}
+
+function removeModel(index: number) {
+  const [removed] = settings.value.models.splice(index, 1)
+  if (removed && isActive(removed.id)) {
+    settings.value.model = settings.value.models[0]?.id ?? ''
+  }
+}
+
+/** 手动添加一个模型（去重、去空白）。 */
+function addManual() {
+  const id = manualId.value.trim()
+  if (!id) return
+  if (hasModel(id)) {
+    message.info(`模型 ${id} 已在列表中`)
+    return
+  }
+  const row: LightrModelSettings = { id, contextWindow: null, maxTokens: null }
+  settings.value.models.push(row)
+  if (!settings.value.model.trim()) settings.value.model = id
+  manualId.value = ''
+}
+
+// ---------- 从上游拉取 ----------
+
+const pickerOpen = ref(false)
+const fetching = ref(false)
+const fetchError = ref('')
+const remoteModels = ref<LightrRemoteModel[]>([])
+const remoteSearch = ref('')
+const picked = ref<string[]>([])
+
+const filteredRemote = computed(() => {
+  const q = remoteSearch.value.trim().toLowerCase()
+  if (!q) return remoteModels.value
+  return remoteModels.value.filter((m) => m.id.toLowerCase().includes(q))
+})
+
+function onPickerShow(value: boolean) {
+  pickerOpen.value = value
+}
+
+async function openPicker() {
+  pickerOpen.value = true
+  remoteSearch.value = ''
+  picked.value = []
+  fetchError.value = ''
+  fetching.value = true
+  try {
+    remoteModels.value = await lightrAgentService.fetchModels(
+      settings.value.baseUrl.trim(),
+      settings.value.apiKey.trim(),
+    )
+  } catch (e) {
+    remoteModels.value = []
+    fetchError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    fetching.value = false
+  }
+}
+
+function togglePick(id: string) {
+  if (hasModel(id)) return
+  const index = picked.value.indexOf(id)
+  if (index >= 0) picked.value.splice(index, 1)
+  else picked.value.push(id)
+}
+
+/** 把勾选的模型加入列表（用上游给出的窗口/输出作为初始值）。 */
+function applyPicked() {
+  if (picked.value.length === 0) return
+  for (const id of picked.value) {
+    if (hasModel(id)) continue
+    const remote = remoteModels.value.find((m) => m.id === id)
+    settings.value.models.push({
+      id,
+      contextWindow: toPositiveInt(remote?.contextWindow),
+      maxTokens: toPositiveInt(remote?.maxTokens),
+    })
+    if (!settings.value.model.trim()) settings.value.model = id
+  }
+  message.success(`已添加 ${picked.value.length} 个模型`)
+  picked.value = []
+  pickerOpen.value = false
+}
+
+// ---------- 读写 ----------
+
+/** 旧配置只有一个 model 字段：把它补成一行，避免看不到/改不了窗口。 */
+function normalizeLoaded(value: LightrAgentSettings): LightrAgentSettings {
+  const models = Array.isArray(value.models)
+    ? value.models
+        .map((m) => ({
+          id: (m?.id ?? '').trim(),
+          contextWindow: toPositiveInt(m?.contextWindow),
+          maxTokens: toPositiveInt(m?.maxTokens),
+        }))
+        .filter((m) => m.id !== '')
+    : []
+  const model = (value.model ?? '').trim()
+  if (model && !models.some((m) => m.id.toLowerCase() === model.toLowerCase())) {
+    models.push({ id: model, contextWindow: null, maxTokens: null })
+  }
+  return {
+    provider: value.provider ?? '',
+    model: model || (models[0]?.id ?? ''),
+    apiKey: value.apiKey ?? '',
+    baseUrl: value.baseUrl ?? '',
+    models,
+  }
+}
+
 async function load() {
   loading.value = true
   try {
-    settings.value = await lightrAgentService.get()
+    settings.value = normalizeLoaded(await lightrAgentService.get())
   } catch (e) {
     message.error(`读取内置引擎设置失败：${e instanceof Error ? e.message : String(e)}`)
   } finally {
@@ -81,18 +242,42 @@ async function openSkills() {
 async function save() {
   if (saving.value) return
   if (!configured.value) {
-    message.warning('请至少填写 provider 与 model')
+    message.warning('请至少填写 provider，并在模型列表里选择一个当前模型')
     return
   }
+  // 去空白 + 去重（大小写不敏感，保留第一次出现）；空 id 丢弃
+  const seen = new Set<string>()
+  const models: LightrModelSettings[] = []
+  for (const row of settings.value.models) {
+    const id = row.id.trim()
+    const key = id.toLowerCase()
+    if (!id || seen.has(key)) continue
+    seen.add(key)
+    models.push({
+      id,
+      contextWindow: toPositiveInt(row.contextWindow) ?? undefined,
+      maxTokens: toPositiveInt(row.maxTokens) ?? undefined,
+    })
+  }
+  // 当前模型必须在列表里（否则窗口/输出配置无处绑定）
+  let model = settings.value.model.trim()
+  if (model && !seen.has(model.toLowerCase())) {
+    if (models.length > 0) model = models[0].id
+  }
+  if (!model && models.length > 0) model = models[0].id
+
   saving.value = true
   try {
     await lightrAgentService.set({
       provider: settings.value.provider.trim(),
-      model: settings.value.model.trim(),
+      model,
       apiKey: settings.value.apiKey.trim(),
       baseUrl: settings.value.baseUrl.trim(),
+      models,
     })
-    message.success('已保存，下次启动该引擎时生效')
+    settings.value.model = model
+    settings.value.models = models
+    message.success('已保存；上下文窗口与输出上限会同步到已打开的会话')
   } catch (e) {
     message.error(`保存失败：${e instanceof Error ? e.message : String(e)}`)
   } finally {
@@ -103,6 +288,13 @@ async function save() {
 function resetForm() {
   settings.value = emptyLightrAgentSettings()
   showKey.value = false
+  picked.value = []
+}
+
+function formatTokens(n: number): string {
+  if (n >= 1_000_000) return `${Number((n / 1_000_000).toFixed(1))}M`
+  if (n >= 1_000) return `${Math.round(n / 1_000)}K`
+  return String(n)
 }
 
 onMounted(load)
@@ -164,38 +356,31 @@ onMounted(load)
       v-if="!configured && !loading"
       class="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-700"
     >
-      尚未配置 provider 与 model，发送消息前请先在下方填写。
+      尚未配置 provider 与模型，发送消息前请先在下方填写。
     </div>
 
     <!-- 设置卡 -->
     <section class="rounded-md border border-neutral-200 bg-white">
-      <div class="flex items-center justify-between border-b border-neutral-200 px-3 py-2">
+      <div class="flex items-center justify-between gap-2 border-b border-neutral-200 px-3 py-2">
         <span class="text-xs font-medium text-neutral-600">模型配置</span>
-        <span class="text-[11px] text-neutral-400">保存到 ~/.lightr-vibe/lightr-vibe/lightr-agent.json</span>
+        <span
+          class="min-w-0 truncate text-[11px] text-neutral-400"
+          title="保存到 ~/.lightr-vibe/lightr-vibe/lightr-agent.json"
+        >
+          lightr-agent.json
+        </span>
       </div>
 
       <div class="flex flex-col gap-3 p-3">
         <label class="flex flex-col gap-1">
           <span class="text-[11px] text-neutral-500">Provider</span>
-          <input
-            v-model="settings.provider"
-            list="lightr-agent-providers"
-            class="rounded-md border border-neutral-300 px-2 py-1.5 text-[13px] text-neutral-700 outline-none focus:border-blue-400"
+          <NAutoComplete
+            class="w-full"
+            size="medium"
+            :value="settings.provider"
+            :options="providerOptions"
             placeholder="openai / anthropic / ollama …"
-            spellcheck="false"
-          />
-          <datalist id="lightr-agent-providers">
-            <option v-for="p in PROVIDER_PRESETS" :key="p" :value="p">{{ p }}</option>
-          </datalist>
-        </label>
-
-        <label class="flex flex-col gap-1">
-          <span class="text-[11px] text-neutral-500">Model</span>
-          <input
-            v-model="settings.model"
-            class="rounded-md border border-neutral-300 px-2 py-1.5 text-[13px] text-neutral-700 outline-none focus:border-blue-400"
-            placeholder="gpt-5-mini / claude-sonnet-4-5 …"
-            spellcheck="false"
+            @update:value="(value: string | null) => (settings.provider = value ?? '')"
           />
         </label>
 
@@ -229,8 +414,150 @@ onMounted(load)
             placeholder="https://api.openai.com/v1"
             spellcheck="false"
           />
-          <span class="text-[11px] text-neutral-400">留空使用 provider 默认；兼容 OpenAI 的网关都填这里。</span>
+          <span class="text-[11px] text-neutral-400">
+            留空使用 provider 默认；兼容 OpenAI 的网关都填这里（`/v1` 会自动补齐，重复填写也不会变成
+            `/v1/v1`）。
+          </span>
         </label>
+
+        <!-- 模型列表：表格式紧凑布局，行间分隔线代替逐行卡片 -->
+        <div class="flex flex-col gap-2 border-t border-neutral-200 pt-3">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-1.5">
+              <span class="text-[11px] font-medium text-neutral-600">模型</span>
+              <span
+                class="rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] tabular-nums text-neutral-500"
+              >
+                {{ settings.models.length }}
+              </span>
+            </div>
+            <button
+              class="flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-neutral-200 px-2.5 text-[11px] text-neutral-500 transition-colors hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-700 disabled:cursor-not-allowed disabled:opacity-40"
+              :disabled="loading"
+              @click="openPicker"
+            >
+              <Download class="h-3.5 w-3.5" />
+              从上游拉取
+            </button>
+          </div>
+
+          <div
+            v-if="settings.models.length > 0"
+            class="overflow-hidden rounded-md border border-neutral-200"
+          >
+            <!-- 表头 -->
+            <div
+              class="grid grid-cols-[44px_minmax(0,1fr)_96px_96px_28px] items-center gap-2 border-b border-neutral-200 bg-neutral-50 px-2 py-1.5 text-[10px] text-neutral-400"
+            >
+              <span class="text-center">当前</span>
+              <span>模型</span>
+              <span class="pr-1 text-right">上下文窗口</span>
+              <span class="pr-1 text-right">最大输出</span>
+              <span></span>
+            </div>
+
+            <!-- 模型行 -->
+            <div
+              v-for="(row, index) in settings.models"
+              :key="index"
+              class="group grid grid-cols-[44px_minmax(0,1fr)_96px_96px_28px] items-center gap-2 border-b border-neutral-100 px-2 py-1.5 transition-colors last:border-b-0"
+              :class="isActive(row.id) ? 'bg-blue-50/50' : 'hover:bg-neutral-50'"
+            >
+              <button
+                class="mx-auto flex h-7 w-7 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-neutral-100/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/50"
+                role="radio"
+                :aria-checked="isActive(row.id)"
+                :aria-label="`设为当前模型 ${row.id || ''}`.trim()"
+                :title="isActive(row.id) ? '当前模型' : '设为当前模型'"
+                @click="setActive(row.id)"
+              >
+                <span
+                  class="flex h-3.5 w-3.5 items-center justify-center rounded-full border transition-colors"
+                  :class="isActive(row.id) ? 'border-blue-500 bg-white' : 'border-neutral-300'"
+                >
+                  <span v-if="isActive(row.id)" class="h-1.5 w-1.5 rounded-full bg-blue-500" />
+                </span>
+              </button>
+
+              <input
+                :value="row.id"
+                class="h-7 min-w-0 rounded-md border border-transparent bg-transparent px-1.5 font-mono text-[12px] text-neutral-700 outline-none transition-colors hover:border-neutral-200 focus:border-blue-400 focus:bg-white"
+                placeholder="模型 id"
+                spellcheck="false"
+                @input="onIdInput(row, $event)"
+              />
+
+              <NInputNumber
+                class="w-full"
+                size="small"
+                :show-button="false"
+                :min="1"
+                :precision="0"
+                :value="row.contextWindow ?? null"
+                :input-props="{
+                  class: 'text-right font-mono',
+                  'aria-label': '上下文窗口（tokens）',
+                }"
+                placeholder="默认"
+                @update:value="(value: number | null) => (row.contextWindow = value)"
+              />
+
+              <NInputNumber
+                class="w-full"
+                size="small"
+                :show-button="false"
+                :min="1"
+                :precision="0"
+                :value="row.maxTokens ?? null"
+                :input-props="{
+                  class: 'text-right font-mono',
+                  'aria-label': '最大输出（tokens）',
+                }"
+                placeholder="默认"
+                @update:value="(value: number | null) => (row.maxTokens = value)"
+              />
+
+              <button
+                class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-neutral-300 transition-colors hover:bg-red-50 hover:text-red-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400/40"
+                title="移除该模型"
+                @click="removeModel(index)"
+              >
+                <Trash2 class="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+
+          <!-- 空态：给出下一步，而不是一段说明 -->
+          <div
+            v-else-if="!loading"
+            class="rounded-md border border-neutral-200 bg-neutral-50/60 px-3 py-5 text-center"
+          >
+            <p class="text-[12px] text-neutral-500">还没有模型</p>
+            <p class="mt-0.5 text-[11px] text-neutral-400">从上游拉取，或在下方手动输入模型 id</p>
+          </div>
+
+          <div class="flex items-center gap-2">
+            <input
+              v-model="manualId"
+              class="h-8 min-w-0 flex-1 rounded-md border border-neutral-200 bg-neutral-50/60 px-2 font-mono text-[12px] text-neutral-700 outline-none transition-colors focus:border-blue-400 focus:bg-white"
+              placeholder="手动输入模型 id…"
+              spellcheck="false"
+              @keyup.enter="addManual"
+            />
+            <button
+              class="flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-neutral-200 px-2.5 text-[11px] text-neutral-600 transition-colors hover:border-neutral-300 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-40"
+              :disabled="!manualId.trim()"
+              @click="addManual"
+            >
+              <Plus class="h-3.5 w-3.5" />
+              添加
+            </button>
+          </div>
+
+          <p class="text-[11px] leading-4 text-neutral-400">
+            窗口用于上下文用量与自动压缩；输出上限用于单次回复。留空跟随上游默认（未知模型回退 128K）。
+          </p>
+        </div>
 
         <div class="flex items-center justify-end gap-2 pt-1">
           <button
@@ -285,5 +612,100 @@ onMounted(load)
 
     <!-- 预检（诊断按钮复用现有 store.detect） -->
     <PrecheckPanel />
+
+    <!-- 上游模型选择 -->
+    <NModal
+      :show="pickerOpen"
+      preset="card"
+      title="从上游选择模型"
+      :style="{ width: '560px' }"
+      @update:show="onPickerShow"
+    >
+      <p class="text-[12px] leading-5 text-neutral-500">
+        请求 OpenAI 兼容的 <code class="rounded bg-neutral-100 px-1 font-mono text-[11px]">/v1/models</code>。
+        上游通常只返回模型 id，窗口与输出上限可在添加后手动填写。
+      </p>
+
+      <input
+        v-model="remoteSearch"
+        class="mt-3 w-full rounded-md border border-neutral-300 px-2.5 py-1.5 text-[12px] text-neutral-700 outline-none focus:border-blue-400"
+        placeholder="搜索模型…"
+        spellcheck="false"
+      />
+
+      <div v-if="fetching" class="mt-3 flex items-center gap-2 px-1 text-[12px] text-neutral-500">
+        <LoaderCircle class="h-3.5 w-3.5 animate-spin" />
+        正在拉取模型列表…
+      </div>
+
+      <div v-else-if="fetchError" class="mt-3 rounded-md bg-red-50 px-2.5 py-2">
+        <p class="text-[11px] font-medium text-red-600">拉取失败</p>
+        <p class="mt-1 break-all text-[11px] leading-4 text-red-600">{{ fetchError }}</p>
+        <button
+          class="mt-2 cursor-pointer rounded-md border border-red-200 px-2.5 py-1 text-[11px] text-red-600 transition-colors hover:bg-red-100"
+          @click="openPicker"
+        >
+          重试
+        </button>
+      </div>
+
+      <div
+        v-else
+        class="mt-2 max-h-[320px] overflow-y-auto rounded-md border border-neutral-200"
+      >
+        <button
+          v-for="model in filteredRemote"
+          :key="model.id"
+          class="flex w-full cursor-pointer items-center gap-2 border-b border-neutral-100 px-3 py-2 text-left transition-colors last:border-b-0 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-50"
+          :disabled="hasModel(model.id)"
+          @click="togglePick(model.id)"
+        >
+          <span
+            class="flex h-4 w-4 shrink-0 items-center justify-center rounded border"
+            :class="
+              hasModel(model.id)
+                ? 'border-neutral-200 bg-neutral-100 text-neutral-400'
+                : picked.includes(model.id)
+                  ? 'border-blue-500 bg-blue-500 text-white'
+                  : 'border-neutral-300 text-transparent'
+            "
+          >
+            <Check class="h-3 w-3" />
+          </span>
+          <span class="min-w-0 flex-1 truncate font-mono text-[12px] text-neutral-700">
+            {{ model.id }}
+          </span>
+          <span v-if="model.contextWindow" class="shrink-0 text-[10px] text-neutral-400">
+            {{ formatTokens(model.contextWindow) }}
+          </span>
+          <span v-if="hasModel(model.id)" class="shrink-0 text-[10px] text-neutral-400">已添加</span>
+        </button>
+        <p
+          v-if="filteredRemote.length === 0"
+          class="px-3 py-4 text-center text-[12px] text-neutral-400"
+        >
+          没有匹配的模型
+        </p>
+      </div>
+
+      <template #footer>
+        <div class="flex items-center justify-end gap-2">
+          <button
+            class="cursor-pointer rounded-md border border-neutral-200 px-3 py-1.5 text-[12px] text-neutral-600 transition-colors hover:bg-neutral-50"
+            @click="pickerOpen = false"
+          >
+            取消
+          </button>
+          <button
+            class="flex cursor-pointer items-center gap-1.5 rounded-md bg-neutral-900 px-3 py-1.5 text-[12px] text-white transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-40"
+            :disabled="picked.length === 0"
+            @click="applyPicked"
+          >
+            <Plus class="h-3.5 w-3.5" />
+            添加所选{{ picked.length > 0 ? `（${picked.length}）` : '' }}
+          </button>
+        </div>
+      </template>
+    </NModal>
   </div>
 </template>

@@ -590,9 +590,15 @@ export const useSessionStore = defineStore('session', () => {
   function setContextUsage(sessionId: string, used: number, size?: number) {
     const s = get(sessionId)
     if (!s) return
-    // size **只增不减**：Claude 等适配器同一会话内会把 size 从 800k 跳到 1M（甚至回落），
-    // 单调取大避免分母抖动/回落（容量是会话级常量，变大必是真值，变小是适配器噪声）。
-    if (size && size > 0) s.tokenUsage.contextWindow = Math.max(s.tokenUsage.contextWindow, size)
+    if (size && size > 0) {
+      // 内置引擎的 size 来自我们写入的运行时配置（切模型/改设置后会变小），
+      // 必须如实采用；其他适配器存在同一会话内 size 抖动（800k→1M→回落），
+      // 单调取大避免分母回落（容量是会话级常量，变小多为适配器噪声）。
+      s.tokenUsage.contextWindow =
+        s.engineId === 'lightr_agent'
+          ? size
+          : Math.max(s.tokenUsage.contextWindow, size)
+    }
     s.tokenUsage.total = used
   }
 

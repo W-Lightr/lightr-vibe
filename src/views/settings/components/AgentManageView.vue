@@ -3,7 +3,7 @@
 // 列表由引擎注册表 store 驱动（acp_list_agents，前端不写死）；本期仅 OpenCode 可配置，
 // 其余引擎为禁用占位行。新增「默认引擎」选择，写 settings.json（engine_default_set）。
 import { computed, onMounted, ref, watch } from 'vue'
-import { useMessage } from 'naive-ui'
+import { NSelect, useMessage } from 'naive-ui'
 import { engineIcon } from '../../../utils/engineIcons'
 import type { AgentDef } from '../../../types/agent'
 import type { EngineWire } from '../../../types/engine'
@@ -45,6 +45,17 @@ const agents = computed<AgentDef[]>(() => {
 
 /** 当前选中引擎（响应式；默认聚焦有注册表的首个，否则首个占位） */
 const selectedAgentId = ref<string>(engineStore.agents[0]?.agentType ?? 'open_code')
+
+/** 默认引擎下拉：注册表顺序，label 用注册表的展示名 */
+const engineOptions = computed(() =>
+  engineStore.agents.map((agent) => ({ label: agent.name, value: agent.agentType })),
+)
+
+/** 子代理委派最大层级 */
+const depthOptions = [1, 2, 3, 4].map((depth) => ({
+  label: depth === 1 ? '1（仅直接委派）' : String(depth),
+  value: depth,
+}))
 
 /** 详情区是否展示 OpenCode 专用面板（唯一带配置编辑的引擎） */
 const showOpencodeDetail = computed(() => selectedAgentId.value === 'open_code')
@@ -177,15 +188,13 @@ onMounted(async () => {
       <!-- 默认引擎：新建会话弹窗的预选项（固定可见，不随列表滚动被压缩） -->
       <div class="shrink-0 border-t border-neutral-200 p-3">
         <div class="mb-1.5 text-xs font-medium text-neutral-500">默认引擎</div>
-        <select
-          class="w-full cursor-pointer rounded-md border border-neutral-300 bg-white px-2 py-1.5 text-[13px] text-neutral-700 outline-none focus:border-blue-400"
+        <NSelect
+          class="w-full"
+          size="medium"
           :value="engineStore.defaultEngineId"
-          @change="onDefaultEngineChange(($event.target as HTMLSelectElement).value)"
-        >
-          <option v-for="agent in engineStore.agents" :key="agent.agentType" :value="agent.agentType">
-            {{ agent.name }}
-          </option>
-        </select>
+          :options="engineOptions"
+          @update:value="(value: string) => onDefaultEngineChange(value)"
+        />
         <p class="mt-1.5 text-[11px] text-neutral-400">
           新建会话时优先预选内置 Lightr Agent；它不可用时使用此引擎
         </p>
@@ -206,16 +215,13 @@ onMounted(async () => {
         </p>
         <label class="mt-2 flex items-center justify-between gap-2 text-[11px] text-neutral-500">
           最大层级
-          <select
-            class="rounded border border-neutral-200 bg-white px-1.5 py-1 text-[11px] text-neutral-600 outline-none focus:border-blue-400"
+          <NSelect
+            class="w-[150px]"
+            size="small"
             :value="delegationStore.settings.depthLimit"
-            @change="setDelegationDepth(Number(($event.target as HTMLSelectElement).value))"
-          >
-            <option :value="1">1（仅直接委派）</option>
-            <option :value="2">2</option>
-            <option :value="3">3</option>
-            <option :value="4">4</option>
-          </select>
+            :options="depthOptions"
+            @update:value="(value: number) => setDelegationDepth(value)"
+          />
         </label>
       </div>
     </aside>

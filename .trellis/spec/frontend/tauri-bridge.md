@@ -824,6 +824,40 @@ split on the **first** `/` only (the modelId itself may contain `/`, e.g.
 the resolved window to `tokenUsage.contextWindow` immediately (best-effort,
 never blocks); the live `usage_update.size` still refines it per turn.
 
+**Built-in Lightr Agent (goose) uses its own settings, not opencode.** Lightr Agent
+declares `ContextWindowSource::LightrAgentSettings`; the resolver reads
+`~/.lightr-vibe/lightr-vibe/lightr-agent.json` and matches the requested model id
+case-insensitively against its `models[]` entries (`id` + `contextWindow`). It never
+reads opencode config or the models.dev cache. Unlisted/empty → `None` (no guessing).
+
+**Windows home.** `$HOME` is unset in the GUI process on Windows, so the opencode paths
+fall back to `$USERPROFILE` (`home_dir_from`). Both the config files and the
+`models.dev` cache use it (`~/.config/opencode`, `~/.cache/opencode/models.json`).
+
+**goose auto-compaction / max output.** These limits are **not** process env vars
+(an env var is frozen at spawn). Instead `lightr_agent::apply_env` writes a per-connection
+runtime file `<GOOSE_PATH_ROOT>/config/lightr-runtime/<connId>.json` (JSON = YAML subset)
+with `GOOSE_CONTEXT_LIMIT` / `GOOSE_MAX_TOKENS` for the model recorded in `LIGHTR_MODEL`,
+and injects it through `GOOSE_ADDITIONAL_CONFIG_FILES`. goose's `Config::load()` re-reads
+that file on every `get_param`, so limits stay live:
+
+- `acp_set_config(config_id="model")` rewrites the file **before** forwarding the request:
+  `on_set_model` then rebuilds `ModelConfig` with the new `max_tokens`, and the next turn
+  resolves the context limit from the same file. After the response it re-syncs to the
+  model the agent actually settled on (a rejected/fallback model must not keep the old
+  limits).
+- `acp_session_new` / `acp_session_load` sync the file from the model reported in the
+  response, so a resumed session always matches goose's real model.
+- Saving the settings card refreshes every live Lightr Agent connection
+  (`acp::refresh_lightr_runtime_configs`), so edited windows apply without a restart.
+- Empty/0 or unlisted model → only `LIGHTR_MODEL` is written; goose keeps its own
+  resolution/default (`DEFAULT_CONTEXT_LIMIT = 128_000`). Inherited
+  `GOOSE_CONTEXT_LIMIT` / `GOOSE_MAX_TOKENS` are removed from the child env so the file
+  stays the single source of truth.
+
+Each session has its own goose process and runtime file, so two concurrently open sessions
+with different models don't overwrite each other's limits.
+
 **Engine-agnostic fallback (task 10-14-acp-stream-control, AC10 fix).** Claude Code
 and Codex declare `ContextWindowSource::None` (no config/catalog lookup), so the
 above opencode sources don't apply. For them the resolver falls back to
@@ -941,8 +975,9 @@ use `?`. `command_from_spawn_spec()` is the pure, unit-tested argv builder.
 
 `(provider, model, engineId?)`. **`provider` and `model` are separate params** (not a
 joined `provider/model`). The Rust side dispatches on the engine's
-`ContextWindowSource` (`OpenCodeConfigAndCatalog` today) — the opencode
-config→models.dev-cache lookup lives behind that variant, not inline in a branch.
+`ContextWindowSource` (`OpenCodeConfigAndCatalog` for opencode, `LightrAgentSettings`
+for the built-in Lightr Agent) — each source's lookup lives behind that variant, not
+inline in a branch.
 
 ### Engine-specific code placement (AC8)
 
@@ -1884,10 +1919,24 @@ goose 只扫描 `<GOOSE_PATH_ROOT>/config/skills` 等固定根。设置页展示
 ### 设置卡与命令
 
 - 存储：`~/.lightr-vibe/lightr-vibe/lightr-agent.json`
-  `{ provider, model, apiKey, baseUrl }`（camelCase，原子写，损坏回退空值）。
-- 命令：`lightr_agent_settings_get` / `lightr_agent_settings_set`（注册在 `lib.rs`）。
+  `{ provider, model, apiKey, baseUrl, models[] }`（camelCase，原子写，损坏回退空值）。
+  `models[]` 每项 `{ id, contextWindow?, maxTokens? }`；`model` 是当前选中项。
+  旧配置没有 `models` 时按空列表兼容（`model` 仍可用，只是没有窗口覆盖）。
+- 命令：`lightr_agent_settings_get` / `lightr_agent_settings_set` /
+  `lightr_agent_models_fetch`（注册在 `lib.rs`）。
+- `lightr_agent_models_fetch(baseUrl, apiKey)`：`GET <base>/v1/models`（`Authorization:
+  Bearer`），返回 `{ id, contextWindow?, maxTokens? }[]`。base URL 规范化：去尾部 `/`、
+  去 `/chat/completions`·`/models` 后缀，path 为空才补 `/v1`（已带版本段不重复拼）。
 - 前端唯一入口 `services/lightrAgentService.ts`（Tauri/mock 双通道）；
   详情组件 `LightrAgentDetail.vue`，由 `AgentManageView` 按 wire 分流。
+- **窗口/输出上限是“随时可读”的**：不写进程级 env（spawn 后无法修改），而是每会话一份
+  `<GOOSE_PATH_ROOT>/config/lightr-runtime/<connId>.json`（键 `GOOSE_CONTEXT_LIMIT` /
+  `GOOSE_MAX_TOKENS` / `LIGHTR_MODEL`），经 `GOOSE_ADDITIONAL_CONFIG_FILES` 注入。
+  `acp_set_config(model)` 在转发前改写该文件，`session/new`·`session/load` 后按响应里的
+  真实模型再同步一次，设置页保存时重写所有在线会话；goose 每次 `get_param` 都重读文件，
+  所以会话中途切模型或改设置无需重启进程。
+- 会话输入框的模型列表对内置引擎只展示 `models[]`（空则回退 `settings.model`）；
+  `usage_update.size` 在 `lightr_agent` 下直接采用（允许变小），其他引擎仍取大值防抖。
 - `config_path = None`：该引擎不参与通用配置文件读写；
   `stores/agent.ts` 的「配置文件」预检行对 `lightr_agent` 改为说明由设置卡管理。
 

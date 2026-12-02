@@ -724,6 +724,32 @@ function isAcpTimeoutError(err: unknown): boolean {
   return text.includes('timeout:')
 }
 
+/** 建连（load）后回放用户选定的模型。
+ *  goose 的 `session/load` 会恢复它自己保存的模型；用户可能在进程断开期间在下拉里
+ *  换过模型（当时只写了本地），不回放就会「界面显示 B、实际请求用 A」。
+ *  内置引擎的模型 id 可能不在 goose inventory 里，但 on_set_model 接受任意串，
+ *  因此不做选项内校验。任何异常都不逃出（建连路径上不得断言 load 失败）。 */
+async function replayPreferredModel(
+  session: { engineId?: string; model?: string; configOptions?: AcpConfigOption[] },
+  sessionId: string,
+  acpSessionId: string,
+): Promise<void> {
+  if (session.engineId !== 'lightr_agent') return
+  const wanted = session.model
+  const modelOpt = session.configOptions?.find((o) => o.id === 'model' || o.category === 'model')
+  if (!wanted || !modelOpt) return
+  if (modelOpt.currentValue === wanted) return
+  try {
+    const opts = await acpService.setConfig(sessionId, acpSessionId, modelOpt.id, wanted)
+    if (opts) {
+      const applied = opts.find((o) => o.id === 'model' || o.category === 'model')
+      if (applied && typeof applied.currentValue === 'string') session.model = applied.currentValue
+    }
+  } catch {
+    // 回放失败保持界面选择，不阻断后续 prompt
+  }
+}
+
 /** 确保 ACP 会话可用（connId = 本地会话 id）：connect(幂等) → live 直接复用；
  * 否则 load → 失败 new + 标题「（已重连）」。同会话并发调用共享同一 in-flight Promise */
 function ensureAcpSession(sessionId: string): Promise<string> {
@@ -771,6 +797,8 @@ async function ensureAcpSessionInner(sessionId: string): Promise<string> {
         session.configOptions = loaded.configOptions
         // load 同样会重置 effort → 回放用户选择（失败绝不断言 load 失败）
         await replayPreferredEffort(session, sessionId, loaded.sessionId)
+        // 内置引擎：断连期间改过模型时，按当前选择覆盖 load 恢复的模型
+        await replayPreferredModel(session, sessionId, loaded.sessionId)
       }
       liveAcpSessions.add(sessionId)
       syncLiveSessions()
@@ -792,11 +820,15 @@ async function ensureAcpSessionInner(sessionId: string): Promise<string> {
     const modelOpt = created.configOptions.find((o) => o.id === 'model' || o.category === 'model')
     if (modelOpt) {
       // workspace.selectedModel 作为新建会话默认值：仅当它在 ACP 模型列表中才应用
-      // （PRD R2；静态 MODELS 标签可能不是合法模型 id，盲发会 -32602）
+      // （PRD R2；静态 MODELS 标签可能不是合法模型 id，盲发会 -32602）。
+      // 内置引擎例外：它的模型清单来自设置页（goose 的 inventory 不含这些自定义
+      // 模型 id，但 goose-acp 的 on_set_model 接受任意模型串），不应用就会静默
+      // 回落到 GOOSE_MODEL，用户在草稿里选的模型失效。
       const wanted = session.model
       const available = collectOptionValues(modelOpt.options)
+      const allowCustomModel = session.engineId === 'lightr_agent'
       let applied = typeof modelOpt.currentValue === 'string' ? modelOpt.currentValue : wanted
-      if (wanted && available.includes(wanted) && applied !== wanted) {
+      if (wanted && (allowCustomModel || available.includes(wanted)) && applied !== wanted) {
         try {
           await acpService.setConfig(sessionId, created.sessionId, modelOpt.id, wanted)
           applied = wanted

@@ -350,7 +350,11 @@ fn command_from_spawn_spec(
 /// env_strip 剔除父进程可能继承的 server 凭据（如 opencode 的
 /// `OPENCODE_SERVER_USERNAME/PASSWORD`）：泄漏给子进程会让 Zen 免费通道上游鉴权失败
 /// （`-32603 ... Invalid credential`）。剔除后回到干净态，与 codeg 独立启动等价。
-fn build_acp_command(app: &AppHandle, meta: &AcpAgentMeta) -> Result<Command, String> {
+fn build_acp_command(
+    app: &AppHandle,
+    meta: &AcpAgentMeta,
+    conn_id: &str,
+) -> Result<Command, String> {
     let bundle_dir = app.path().resource_dir().ok();
     let mut cmd = command_from_spawn_spec(
         engine::resolve_spawn(meta, bundle_dir.as_deref()),
@@ -363,7 +367,7 @@ fn build_acp_command(app: &AppHandle, meta: &AcpAgentMeta) -> Result<Command, St
     }
     // 内置引擎专属环境（目录隔离 + provider）；其他引擎 env_profile=None 完全不变。
     if meta.launch.env_profile == engine::EngineEnvProfile::LightrAgent {
-        crate::lightr_agent::apply_env(&mut cmd)?;
+        crate::lightr_agent::apply_env(&mut cmd, conn_id)?;
     }
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -466,6 +470,23 @@ impl AcpConn {
 fn conns() -> &'static Mutex<HashMap<String, Arc<AcpConn>>> {
     static CONNS: OnceLock<Mutex<HashMap<String, Arc<AcpConn>>>> = OnceLock::new();
     CONNS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 设置页保存后调用：按新配置重写所有内置引擎连接的运行时文件。
+/// goose 每次读取配置都会重新加载该文件，因此窗口/输出上限无需重启进程即可生效。
+pub fn refresh_lightr_runtime_configs() {
+    let ids: Vec<String> = conns()
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(_, conn)| conn.engine == AgentType::LightrAgent)
+        .map(|(id, _)| id.clone())
+        .collect();
+    for id in ids {
+        if let Err(error) = crate::lightr_agent::refresh_runtime_config(&id) {
+            eprintln!("[lightr-agent] 刷新会话运行时配置失败 {id}: {error}");
+        }
+    }
 }
 
 /// 取指定会话的连接（不存在或已死亡返回 None）
@@ -1216,6 +1237,44 @@ fn normalize_config_option(option: &mut Value) {
                 g.insert("group".into(), v);
             }
         }
+    }
+}
+
+/// 从已归一化的 configOptions 中取 model 的 `currentValue`。
+fn config_model_value(config_options: &Value) -> Option<&str> {
+    let items = config_options.as_array()?;
+    for item in items {
+        let Some(obj) = item.as_object() else { continue };
+        let is_model = obj.get("id").and_then(Value::as_str) == Some("model")
+            || obj.get("category").and_then(Value::as_str) == Some("model");
+        if is_model {
+            if let Some(value) = obj.get("currentValue").and_then(Value::as_str) {
+                return Some(value);
+            }
+        }
+    }
+    None
+}
+
+/// 会话响应 / set_config 响应都可能整体包一层 `configOptions`。
+fn config_options_slice(value: &Value) -> &Value {
+    value.get("configOptions").unwrap_or(value)
+}
+
+/// 内置引擎：把「当前真实模型」同步到该会话的运行时配置，保证重连 / 切换后
+/// 窗口与输出上限都对应 goose 实际在用的模型（goose 每次读取配置都会重载文件）。
+fn sync_lightr_runtime_model(conn: &AcpConn, value: &Value) {
+    if conn.engine != AgentType::LightrAgent {
+        return;
+    }
+    let Some(model) = config_model_value(config_options_slice(value)) else {
+        return;
+    };
+    if let Err(error) = crate::lightr_agent::write_runtime_config_for(&conn.conn_id, model) {
+        eprintln!(
+            "[lightr-agent] 同步会话模型运行时配置失败 {}: {}",
+            conn.conn_id, error
+        );
     }
 }
 
@@ -2002,7 +2061,7 @@ fn connect_inner(
     ensure_idle_sweep(&app);
 
     let meta = engine::get_agent_meta(engine);
-    let mut cmd = build_acp_command(&app, &meta)?;
+    let mut cmd = build_acp_command(&app, &meta, &conn_id)?;
     // ACP 自身 cwd 与会话 cwd 无关（session/new 传 cwd），无需 --cwd
 
     let mut child = cmd
@@ -2368,7 +2427,8 @@ fn probe_options_inner(app: &AppHandle, cwd: Option<String>, engine: AgentType) 
     let cwd_str = work_dir.to_string_lossy().into_owned();
 
     let meta = engine::get_agent_meta(engine);
-    let mut cmd = build_acp_command(app, &meta)?;
+    // 探针只需要模型清单；运行时配置用一个固定 id，不与会话文件冲突。
+    let mut cmd = build_acp_command(app, &meta, "__probe")?;
 
     let mut child = cmd
         .spawn()
@@ -2416,6 +2476,24 @@ fn probe_options_inner(app: &AppHandle, cwd: Option<String>, engine: AgentType) 
 
 // ---------- 模型上下文窗口解析（对齐 codeg parse/opencode_context_window） ----------
 
+/// 用户 home：Unix 用 `$HOME`；Windows 的 GUI 进程通常没有 `HOME`，回退 `$USERPROFILE`
+/// （opencode 1.x 在 Windows 上也把配置放在 `~/.config/opencode`，本机实测存在）。
+fn home_dir() -> Option<PathBuf> {
+    home_dir_from(
+        std::env::var("HOME").ok(),
+        std::env::var("USERPROFILE").ok(),
+    )
+}
+
+/// 纯函数便于单测：HOME 优先，其次 USERPROFILE；空白值视为缺失。
+fn home_dir_from(home: Option<String>, userprofile: Option<String>) -> Option<PathBuf> {
+    [home, userprofile]
+        .into_iter()
+        .flatten()
+        .find(|h| !h.trim().is_empty())
+        .map(PathBuf::from)
+}
+
 /// `~/.config/opencode`（XDG 语义）：`$XDG_CONFIG_HOME/opencode`，否则 `$HOME/.config/opencode`。
 /// Windows 上 opencode 1.x 同样用 `~/.config/opencode`（本机实测存在）。
 fn opencode_config_dir() -> Option<PathBuf> {
@@ -2424,10 +2502,7 @@ fn opencode_config_dir() -> Option<PathBuf> {
             return Some(PathBuf::from(xdg).join("opencode"));
         }
     }
-    std::env::var("HOME")
-        .ok()
-        .filter(|h| !h.trim().is_empty())
-        .map(|h| PathBuf::from(h).join(".config").join("opencode"))
+    home_dir().map(|h| h.join(".config").join("opencode"))
 }
 
 /// 剥离 JSONC 注释与尾逗号（轻量版；不做字符串转义的完整处理，仅用于容错解析配置）。
@@ -2538,6 +2613,7 @@ fn lookup_in_catalog(catalog: &Value, provider: &str, model: &str) -> Option<u64
 
 /// opencode 缓存的 models.dev 目录路径：`$OPENCODE_MODELS_PATH` →
 /// `$XDG_CACHE_HOME/opencode/models.json` → `$HOME/.cache/opencode/models.json`
+/// （Windows 无 HOME 时回退 `$USERPROFILE/.cache/opencode/models.json`）。
 fn opencode_catalog_path() -> Option<PathBuf> {
     if let Ok(p) = std::env::var("OPENCODE_MODELS_PATH") {
         if !p.trim().is_empty() {
@@ -2547,13 +2623,9 @@ fn opencode_catalog_path() -> Option<PathBuf> {
     let cache_root = std::env::var("XDG_CACHE_HOME")
         .ok()
         .filter(|c| !c.trim().is_empty())
-        .or_else(|| {
-            std::env::var("HOME")
-                .ok()
-                .filter(|h| !h.trim().is_empty())
-                .map(|h| format!("{}/.cache", h))
-        })?;
-    Some(PathBuf::from(cache_root).join("opencode").join("models.json"))
+        .map(PathBuf::from)
+        .or_else(|| home_dir().map(|h| h.join(".cache")))?;
+    Some(cache_root.join("opencode").join("models.json"))
 }
 
 /// 从模型名字串里的容量后缀取窗口：`[1M]` / `[500k]` / `[1.5m]`（照 codeg
@@ -2714,9 +2786,10 @@ fn parse_context_hint_text(hint: &str) -> Option<u64> {
     None
 }
 
-/// 解析模型上下文窗口（按引擎的 context-window 策略）：opencode 用
-/// 用户配置 → models.dev 缓存目录；Claude/Codex 无配置来源，用模型名后缀 /
-/// claude 家族启发式 / 前端 hint 兜底。都查不到返回 None（前端保持既有分母，不臆造）。
+/// 解析模型上下文窗口（按引擎的 context-window 策略）：opencode 用本机 opencode
+/// 用户配置 → models.dev 缓存目录；内置 Lightr Agent 用它自己设置文件里的逐模型
+/// `contextWindow`；Claude/Codex 无配置来源，用模型名后缀 / claude 家族启发式 /
+/// 前端 hint 兜底。都查不到返回 None（前端保持既有分母，不臆造）。
 fn model_context_window_inner(
     provider: &str,
     model: &str,
@@ -2729,11 +2802,21 @@ fn model_context_window_inner(
         return None;
     }
     let meta = engine::get_agent_meta(engine);
-    // 1) 引擎声明的配置/目录来源（opencode：用户配置 → models.dev 缓存）
-    if let ContextWindowSource::OpenCodeConfigAndCatalog = meta.launch.context_window {
-        if let Some(ctx) = model_context_window_opencode(provider, model) {
-            return Some(ctx);
+    // 1) 引擎声明的配置/目录来源
+    match meta.launch.context_window {
+        // opencode：本机用户配置 → models.dev 缓存目录
+        ContextWindowSource::OpenCodeConfigAndCatalog => {
+            if let Some(ctx) = model_context_window_opencode(provider, model) {
+                return Some(ctx);
+            }
         }
+        // 内置引擎：lightr-agent.json 里每个模型自己的 contextWindow
+        ContextWindowSource::LightrAgentSettings => {
+            if let Some(ctx) = crate::lightr_agent::read_settings().context_window_for(model) {
+                return Some(ctx);
+            }
+        }
+        ContextWindowSource::None => {}
     }
     // 2) 引擎无关兜底：模型名容量后缀 / claude 家族启发式，再退到前端 hint
     //    （选项 name/description，如 `deepseek-v4.1-flash[1m]`、`(1M context)`）。
@@ -3048,7 +3131,10 @@ pub async fn acp_session_new(app: AppHandle, conn_id: String, cwd: String) -> Re
         );
         let result = rpc_call(&conn, "session/new", params)?;
         touch_activity(&conn);
-        parse_session_result(&result, None)
+        let parsed = parse_session_result(&result, None)?;
+        // 会话实际模型确定后同步运行时配置（窗口/输出上限跟随真实模型）。
+        sync_lightr_runtime_model(&conn, &result);
+        Ok(parsed)
     })
     .await
     .map_err(|e| format!("acp 任务执行失败: {}", e))?
@@ -3079,7 +3165,10 @@ pub async fn acp_session_load(
         touch_activity(&conn);
         // 历史重放（v2 resume）的整消息累积不应影响后续 live turn。
         conn.message_text.lock().unwrap().clear();
-        parse_session_result(&result, Some(id))
+        let parsed = parse_session_result(&result, Some(id))?;
+        // 恢复的会话可能沿用别的模型：按响应里的实际模型重写运行时配置。
+        sync_lightr_runtime_model(&conn, &result);
+        Ok(parsed)
     })
     .await
     .map_err(|e| format!("acp 任务执行失败: {}", e))?
@@ -3224,11 +3313,25 @@ pub async fn acp_set_config(
 ) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let conn = require_conn(&conn_id)?;
+        // 内置引擎：切模型前先改写该会话的运行时配置，goose 在 on_set_model（输出上限）
+        // 与下一 turn 的上下文解析（窗口）时会重新读取，无需重启进程。
+        if conn.engine == AgentType::LightrAgent && config_id == "model" {
+            if let Some(model) = value.as_str() {
+                if let Err(error) = crate::lightr_agent::write_runtime_config_for(&conn_id, model) {
+                    eprintln!(
+                        "[lightr-agent] 切换模型时写入运行时配置失败 {}: {}",
+                        conn_id, error
+                    );
+                }
+            }
+        }
         let params = set_config_params(conn.protocol(), &session_id, &config_id, &value)?;
         let mut out = rpc_call(&conn, "session/set_config_option", params)?;
         touch_activity(&conn);
         // v2 响应用 configId/groupId：先归一化，再比对落定值（依赖 `id`）。
         normalize_config_options(&mut out);
+        // 落定模型可能与请求不同（agent 回退）：按响应里的真实模型重写运行时配置。
+        sync_lightr_runtime_model(&conn, &out);
         // 比对落定值：仅当请求值为字符串且被落成别的字符串时才提示
         if let Some(requested) = value.as_str() {
             if let Some(actual) = detect_config_rejection(&out, &config_id, requested) {
@@ -3884,6 +3987,23 @@ mod tests {
         assert_eq!(parse_context_hint_text("128000 ctx"), Some(128_000));
         assert_eq!(parse_context_hint_text("Custom Haiku model"), None);
         assert_eq!(parse_context_hint_text("qwen3.8-max-0902"), None);
+    }
+
+    #[test]
+    fn home_dir_falls_back_to_userprofile() {
+        assert_eq!(
+            home_dir_from(None, Some("C:\\Users\\x".into())),
+            Some(PathBuf::from("C:\\Users\\x"))
+        );
+        assert_eq!(
+            home_dir_from(Some(" ".into()), Some("/home/x".into())),
+            Some(PathBuf::from("/home/x"))
+        );
+        assert_eq!(
+            home_dir_from(Some("/home/x".into()), Some("/home/y".into())),
+            Some(PathBuf::from("/home/x"))
+        );
+        assert_eq!(home_dir_from(None, None), None);
     }
 
     #[test]

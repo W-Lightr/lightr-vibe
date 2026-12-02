@@ -1,8 +1,12 @@
 // 内置 Lightr Agent（goose-acp）的专属设置与环境变量注入。
 //
 // 职责边界（design §2.3 / §4）：
-// - provider/model/apiKey/baseUrl 存在应用命名空间 `~/.lightr-vibe/lightr-vibe/lightr-agent.json`；
+// - provider/apiKey/baseUrl + **多模型列表**存在应用命名空间
+//   `~/.lightr-vibe/lightr-vibe/lightr-agent.json`；
 // - 启动前把 `GOOSE_PATH_ROOT` / `CONTEXT_FILE_NAMES` / provider 变量注入**该引擎**子进程；
+// - 当前选中模型的上下文窗口 / 输出上限写入**每会话的运行时配置文件**（经
+//   `GOOSE_ADDITIONAL_CONFIG_FILES` 注入），goose 每次读取配置都会重新加载该文件，
+//   因此会话中途切模型/改设置后无需重启进程即可生效；
 // - 其他引擎（OpenCode/Claude/Codex）完全不经过这里，环境保持不变。
 
 use serde::{Deserialize, Serialize};
@@ -16,24 +20,119 @@ use crate::engine;
 /// goose 会把该值当 JSON 数组反序列化（`CONTEXT_FILE_NAMES`，无 GOOSE_ 前缀）。
 pub const CONTEXT_FILE_NAMES: &str = r#"[".lightvibe/RULES.md","AGENTS.md"]"#;
 
+/// 单个模型的用户配置。`contextWindow` / `maxTokens` 留空表示不覆盖上游默认
+/// （goose 自己解析；查不到时回退 `DEFAULT_CONTEXT_LIMIT = 128_000`）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LightrModelSettings {
+    /// 上游模型 id（OpenAI `/models` 返回的 id，也是 goose 的 `GOOSE_MODEL`）
+    #[serde(default)]
+    pub id: String,
+    /// 上下文窗口（tokens）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<u64>,
+    /// 单次最大输出（tokens）→ `GOOSE_MAX_TOKENS`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_tokens: Option<u64>,
+}
+
+impl LightrModelSettings {
+    /// 有效窗口（0 视为未设置）。
+    pub fn context_window(&self) -> Option<u64> {
+        self.context_window.filter(|v| *v > 0)
+    }
+
+    /// 有效输出上限（0 视为未设置）。
+    pub fn max_tokens(&self) -> Option<u64> {
+        self.max_tokens.filter(|v| *v > 0)
+    }
+}
+
 /// 设置卡管理的字段（camelCase 与 TS 契约一致）。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LightrAgentSettings {
     #[serde(default)]
     pub provider: String,
+    /// 当前选中模型（`models` 里的 id；也允许手工填写未登记的 id）
     #[serde(default)]
     pub model: String,
     #[serde(default)]
     pub api_key: String,
     #[serde(default)]
     pub base_url: String,
+    /// 用户添加的模型（可多个；旧的单模型配置自动兼容：`models` 为空）
+    #[serde(default)]
+    pub models: Vec<LightrModelSettings>,
 }
 
 impl LightrAgentSettings {
     /// 是否已具备发送一次请求的最小配置（provider + model）。
     pub fn is_configured(&self) -> bool {
         !self.provider.trim().is_empty() && !self.model.trim().is_empty()
+    }
+
+    /// 按模型 id 查找（去空白、大小写不敏感）。空 id → None。
+    pub fn find_model(&self, id: &str) -> Option<&LightrModelSettings> {
+        let id = id.trim();
+        if id.is_empty() {
+            return None;
+        }
+        self.models
+            .iter()
+            .find(|m| m.id.trim().eq_ignore_ascii_case(id))
+    }
+
+    /// 当前选中模型对应的配置。
+    pub fn active_model(&self) -> Option<&LightrModelSettings> {
+        self.find_model(&self.model)
+    }
+
+    /// 前端/启动期解析上下文窗口：`model` 为空时用当前选中模型。
+    /// 未登记该模型 → None（不臆造，goose 保持自己的解析）。
+    pub fn context_window_for(&self, model: &str) -> Option<u64> {
+        let entry = if model.trim().is_empty() {
+            self.active_model()
+        } else {
+            self.find_model(model)
+        };
+        entry.and_then(LightrModelSettings::context_window)
+    }
+
+    /// 指定模型的输出上限：`model` 为空时用当前选中模型。
+    pub fn max_tokens_for(&self, model: &str) -> Option<u64> {
+        let entry = if model.trim().is_empty() {
+            self.active_model()
+        } else {
+            self.find_model(model)
+        };
+        entry.and_then(LightrModelSettings::max_tokens)
+    }
+
+    /// 保存前规整：去空白、去空模型、按 id 去重（大小写不敏感）、丢弃 0 值；
+    /// 模型列表非空时保证 `model` 指向列表内的项。
+    pub fn normalize(&mut self) {
+        self.provider = self.provider.trim().to_string();
+        self.model = self.model.trim().to_string();
+        self.api_key = self.api_key.trim().to_string();
+        self.base_url = self.base_url.trim().to_string();
+
+        let mut seen = std::collections::HashSet::new();
+        self.models.retain_mut(|model| {
+            model.id = model.id.trim().to_string();
+            model.context_window = model.context_window.filter(|v| *v > 0);
+            model.max_tokens = model.max_tokens.filter(|v| *v > 0);
+            !model.id.is_empty() && seen.insert(model.id.to_ascii_lowercase())
+        });
+
+        if !self.models.is_empty()
+            && !self
+                .models
+                .iter()
+                .any(|m| m.id.eq_ignore_ascii_case(&self.model))
+        {
+            self.model = self.models[0].id.clone();
+        }
     }
 }
 
@@ -81,6 +180,110 @@ pub fn read_settings() -> LightrAgentSettings {
 pub fn write_settings(settings: &LightrAgentSettings) -> Result<(), String> {
     let path = settings_path()?;
     write_settings_to(&path, settings)
+}
+
+// ---------- 每会话运行时配置（窗口 / 输出上限） ----------
+
+/// 运行时配置目录：`<GOOSE_PATH_ROOT>/config/lightr-runtime/`。
+/// goose 只扫描 `config/` 下的已知项（config.yaml / skills / prompts），该子目录不会干扰。
+const RUNTIME_DIR: &str = "lightr-runtime";
+/// 记录该会话当前选中的模型，便于设置变更时按同一模型重算限制（goose 忽略此键）。
+const RUNTIME_MODEL_KEY: &str = "LIGHTR_MODEL";
+
+/// 会话 id 只含 `[A-Za-z0-9-_]`（`ses-xxxx`）；防御性地替换其他字符，避免路径穿越。
+fn safe_conn_id(conn_id: &str) -> String {
+    let mut out: String = conn_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if out.is_empty() {
+        out.push_str("session");
+    }
+    out
+}
+
+/// 某连接的运行时配置文件路径。
+pub fn runtime_config_path(root: &Path, conn_id: &str) -> PathBuf {
+    root.join("config")
+        .join(RUNTIME_DIR)
+        .join(format!("{}.json", safe_conn_id(conn_id)))
+}
+
+/// 写入某连接的运行时配置（原子写），返回文件路径。
+///
+/// 文件内容是 JSON（YAML 子集），goose 的 `Config::load()` 每次 `get_param` 都会
+/// 重新读取 `GOOSE_ADDITIONAL_CONFIG_FILES` → 改写后下一 turn 即生效。
+/// 未登记的模型不写限制键，保持 goose 自己的解析/默认值。
+pub fn write_runtime_config(
+    root: &Path,
+    conn_id: &str,
+    settings: &LightrAgentSettings,
+    model: &str,
+) -> Result<PathBuf, String> {
+    let path = runtime_config_path(root, conn_id);
+    let model = model.trim();
+    let mut value = serde_json::Map::new();
+    if !model.is_empty() {
+        value.insert(
+            RUNTIME_MODEL_KEY.to_string(),
+            serde_json::Value::String(model.to_string()),
+        );
+    }
+    if let Some(limit) = settings.context_window_for(model) {
+        value.insert(
+            "GOOSE_CONTEXT_LIMIT".to_string(),
+            serde_json::Value::from(limit),
+        );
+    }
+    // goose 用 i32 解析，超出会直接丢弃；这里先截断，避免写出无效值。
+    if let Some(tokens) = settings.max_tokens_for(model) {
+        value.insert(
+            "GOOSE_MAX_TOKENS".to_string(),
+            serde_json::Value::from(tokens.min(i32::MAX as u64)),
+        );
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("创建运行时配置目录失败: {}", e))?;
+    }
+    let text = serde_json::to_string_pretty(&serde_json::Value::Object(value))
+        .map_err(|e| format!("序列化运行时配置失败: {}", e))?;
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, text).map_err(|e| format!("写入运行时配置失败: {}", e))?;
+    std::fs::rename(&tmp, &path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("重命名运行时配置失败: {}", e)
+    })?;
+    Ok(path)
+}
+
+/// 按当前设置 + 指定模型重写某连接的运行时配置（会话中途切模型时调用）。
+pub fn write_runtime_config_for(conn_id: &str, model: &str) -> Result<(), String> {
+    let root = goose_root_dir()?;
+    write_runtime_config(&root, conn_id, &read_settings(), model).map(|_| ())
+}
+
+/// 按最新设置重写某连接的运行时配置；模型沿用文件里记录的上次选择。
+/// 供设置页保存后刷新“已打开的会话”使用（没有记录模型时只清空限制键）。
+pub fn refresh_runtime_config(conn_id: &str) -> Result<(), String> {
+    let root = goose_root_dir()?;
+    let path = runtime_config_path(&root, conn_id);
+    let model = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .and_then(|value| {
+            value
+                .get(RUNTIME_MODEL_KEY)
+                .and_then(|model| model.as_str())
+                .map(str::to_string)
+        })
+        .unwrap_or_default();
+    write_runtime_config(&root, conn_id, &read_settings(), &model).map(|_| ())
 }
 
 /// 把设置里的 provider 映射到 goose 各 provider 真正读取的环境变量。
@@ -161,7 +364,12 @@ pub fn ensure_branded_prompts(root: &Path) -> Result<(), String> {
 }
 
 /// 纯注入函数（便于单测）：只写非空值，避免空串覆盖 goose 的默认行为。
-fn apply_env_from(cmd: &mut Command, root: &Path, settings: &LightrAgentSettings) {
+fn apply_env_from(
+    cmd: &mut Command,
+    root: &Path,
+    settings: &LightrAgentSettings,
+    conn_id: &str,
+) {
     cmd.env("GOOSE_PATH_ROOT", root);
     cmd.env("CONTEXT_FILE_NAMES", CONTEXT_FILE_NAMES);
     // key 由本应用管理，禁用系统钥匙串，避免弹窗与双源冲突
@@ -192,10 +400,32 @@ fn apply_env_from(cmd: &mut Command, root: &Path, settings: &LightrAgentSettings
             cmd.env(host_var, base_url);
         }
     }
+
+    // 窗口 / 输出上限不再走进程级环境变量（进程启动后无法修改），改走每会话运行时
+    // 配置文件：goose 每次读取配置都会重新加载，会话中途切模型也能即时生效。
+    // 同时清掉可能从父进程继承的同名变量，保证文件是唯一来源。
+    cmd.env_remove("GOOSE_CONTEXT_LIMIT");
+    cmd.env_remove("GOOSE_MAX_TOKENS");
+    match write_runtime_config(root, conn_id, settings, &settings.model) {
+        Ok(path) => match std::env::join_paths([path.as_os_str()]) {
+            Ok(joined) => {
+                cmd.env("GOOSE_ADDITIONAL_CONFIG_FILES", joined);
+            }
+            Err(error) => eprintln!(
+                "[lightr-agent] 组装运行时配置路径失败（沿用 goose 默认窗口/输出）: {}",
+                error
+            ),
+        },
+        Err(error) => eprintln!(
+            "[lightr-agent] 写入运行时配置失败（沿用 goose 默认窗口/输出）: {}",
+            error
+        ),
+    }
 }
 
 /// 为内置引擎子进程注入环境变量（仅 `EngineEnvProfile::LightrAgent` 调用）。
-pub fn apply_env(cmd: &mut Command) -> Result<(), String> {
+/// `conn_id` 是前端会话 id，同时用作每会话运行时配置文件名。
+pub fn apply_env(cmd: &mut Command, conn_id: &str) -> Result<(), String> {
     let root = goose_root_dir()?;
     if !root.is_absolute() {
         return Err(format!(
@@ -249,7 +479,7 @@ pub fn apply_env(cmd: &mut Command) -> Result<(), String> {
         // 不阻断启动：goose 会在 session/new 明确报“缺少 provider”；这里只留诊断线索。
         eprintln!("[lightr-agent] provider/model 未配置，请在 Lightr Agent 设置卡填写");
     }
-    apply_env_from(cmd, &root, &settings);
+    apply_env_from(cmd, &root, &settings, conn_id);
     Ok(())
 }
 
@@ -261,8 +491,12 @@ pub fn lightr_agent_settings_get() -> LightrAgentSettings {
 }
 
 #[tauri::command]
-pub fn lightr_agent_settings_set(settings: LightrAgentSettings) -> Result<(), String> {
-    write_settings(&settings)
+pub fn lightr_agent_settings_set(mut settings: LightrAgentSettings) -> Result<(), String> {
+    settings.normalize();
+    write_settings(&settings)?;
+    // 已打开的会话：按新限制重写运行时文件，下一 turn 即生效（无需重启引擎）。
+    crate::acp::refresh_lightr_runtime_configs();
+    Ok(())
 }
 
 /// 返回（并确保存在）用户可见的短技能目录，供设置页展示/打开。
@@ -271,6 +505,222 @@ pub fn lightr_agent_skills_dir() -> Result<String, String> {
     let dir = lightr_skills_dir()?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建技能目录失败: {}", e))?;
     Ok(dir.to_string_lossy().into_owned())
+}
+
+// ---------- 上游模型列表（OpenAI 兼容 /models） ----------
+
+/// 从上游拉取到的模型（只取设置卡需要的字段）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LightrRemoteModel {
+    pub id: String,
+    /// 上游若返回了窗口/输出信息就带上（多数 OpenAI 兼容网关没有）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_tokens: Option<u64>,
+}
+
+/// 规范化用户填的 Base URL：补 scheme / 去尾部 `/` / 去常见端点后缀 / 去 query。
+/// 返回 None 表示空值。
+fn normalize_api_base(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let mut base = if raw.contains("://") {
+        raw.to_string()
+    } else {
+        // 与 goose 的 ensure_url_scheme 同义：本地地址用 http，其余 https
+        let host = raw.split(['/', '?']).next().unwrap_or(raw);
+        let bare = if let Some(rest) = host.strip_prefix('[') {
+            rest.split(']').next().unwrap_or(rest)
+        } else {
+            host.split(':').next().unwrap_or(host)
+        };
+        let local = matches!(bare, "localhost" | "127.0.0.1" | "0.0.0.0" | "::1");
+        format!("{}://{}", if local { "http" } else { "https" }, raw)
+    };
+    if let Some(cut) = base.find(['?', '#']) {
+        base.truncate(cut);
+    }
+    // 先去尾部斜杠，再剥端点后缀：`.../v1/chat/completions/` 也要能被识别。
+    while base.ends_with('/') {
+        base.pop();
+    }
+    for suffix in ["/chat/completions", "/completions", "/models"] {
+        if let Some(stripped) = base.strip_suffix(suffix) {
+            base = stripped.to_string();
+            break;
+        }
+    }
+    while base.ends_with('/') {
+        base.pop();
+    }
+    (!base.is_empty()).then_some(base)
+}
+
+/// URL 的 path 部分（无 path 返回空串）。用于判断 base 是否已带 `/v1` 等版本段。
+fn url_path(url: &str) -> &str {
+    let rest = url.split_once("://").map(|(_, rest)| rest).unwrap_or(url);
+    match rest.find('/') {
+        Some(index) => &rest[index..],
+        None => "",
+    }
+}
+
+/// 拼 `/models` 端点：`https://host` → `/v1/models`；`https://host/v1` →
+/// `/v1/models`；`https://host/proxy` → `/proxy/models`（与 goose 的 base_path 推导一致）。
+fn models_endpoint(base_url: &str) -> Result<String, String> {
+    let base = normalize_api_base(base_url)
+        .ok_or_else(|| "请先填写 Base URL（或使用默认 provider 地址）".to_string())?;
+    if url_path(&base).is_empty() {
+        Ok(format!("{}/v1/models", base))
+    } else {
+        Ok(format!("{}/models", base))
+    }
+}
+
+/// 错误信息里展示的响应片段（截断到 200 字符，压成单行）。
+fn body_snippet(body: &str) -> String {
+    let trimmed = body.trim();
+    let mut out: String = trimmed.chars().take(200).collect();
+    if trimmed.chars().count() > 200 {
+        out.push('…');
+    }
+    out.replace(['\n', '\r'], " ")
+}
+
+fn first_u64(object: &serde_json::Map<String, serde_json::Value>, keys: &[&str]) -> Option<u64> {
+    keys.iter().find_map(|key| {
+        let value = object.get(*key)?;
+        value
+            .as_u64()
+            .or_else(|| value.as_f64().filter(|f| f.is_finite() && *f >= 1.0).map(|f| f as u64))
+            .filter(|v| *v > 0)
+    })
+}
+
+/// 解析 OpenAI 兼容 `/models` 响应：`{ data: [{ id, ... }] }`，也容忍顶层数组 /
+/// `models` 字段 / 纯字符串。按 id 去重并排序。
+fn parse_remote_models(value: &serde_json::Value) -> Vec<LightrRemoteModel> {
+    use serde_json::Value;
+
+    let entries: Vec<&Value> = match value {
+        Value::Array(items) => items.iter().collect(),
+        Value::Object(object) => object
+            .get("data")
+            .or_else(|| object.get("models"))
+            .and_then(Value::as_array)
+            .map(|items| items.iter().collect())
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
+
+    let mut out: Vec<LightrRemoteModel> = Vec::new();
+    for entry in entries {
+        let parsed = match entry {
+            Value::String(id) => Some(LightrRemoteModel {
+                id: id.trim().to_string(),
+                context_window: None,
+                max_tokens: None,
+            }),
+            Value::Object(object) => {
+                let id = object
+                    .get("id")
+                    .or_else(|| object.get("name"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                if id.is_empty() {
+                    continue;
+                }
+                let context_window = first_u64(
+                    object,
+                    &[
+                        "context_window",
+                        "context_length",
+                        "max_context_length",
+                        "max_model_len",
+                        "max_input_tokens",
+                    ],
+                )
+                .or_else(|| {
+                    object
+                        .get("meta")
+                        .and_then(|meta| meta.get("n_ctx"))
+                        .and_then(Value::as_u64)
+                });
+                let max_tokens = first_u64(
+                    object,
+                    &["max_output_tokens", "max_completion_tokens", "max_tokens"],
+                );
+                Some(LightrRemoteModel {
+                    id,
+                    context_window,
+                    max_tokens,
+                })
+            }
+            _ => None,
+        };
+        let Some(model) = parsed else { continue };
+        if model.id.is_empty() || out.iter().any(|m| m.id == model.id) {
+            continue;
+        }
+        out.push(model);
+    }
+    out.sort_by(|a, b| a.id.cmp(&b.id));
+    out
+}
+
+/// 拉取上游模型列表（OpenAI 兼容 `GET <base>/v1/models`）。
+/// 认证用 `Authorization: Bearer <apiKey>`；apiKey 为空时不发认证头。
+#[tauri::command]
+pub async fn lightr_agent_models_fetch(
+    base_url: String,
+    api_key: String,
+) -> Result<Vec<LightrRemoteModel>, String> {
+    let endpoint = models_endpoint(&base_url)?;
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .map_err(|e| format!("创建 HTTP 客户端失败: {}", e))?;
+    let mut request = client
+        .get(&endpoint)
+        .header(reqwest::header::ACCEPT, "application/json");
+    let api_key = api_key.trim();
+    if !api_key.is_empty() {
+        request = request.bearer_auth(api_key);
+    }
+    let response = request
+        .send()
+        .await
+        .map_err(|e| format!("请求模型列表失败（{}）：{}", endpoint, e))?;
+    let status = response.status();
+    let body = response
+        .text()
+        .await
+        .map_err(|e| format!("读取模型列表响应失败: {}", e))?;
+    if !status.is_success() {
+        return Err(format!(
+            "上游返回 HTTP {}（{}）：{}",
+            status.as_u16(),
+            endpoint,
+            body_snippet(&body)
+        ));
+    }
+    let parsed: serde_json::Value = serde_json::from_str(&body)
+        .map_err(|e| format!("上游返回的不是合法 JSON：{}（{}）", e, body_snippet(&body)))?;
+    let models = parse_remote_models(&parsed);
+    if models.is_empty() {
+        return Err(format!(
+            "上游没有返回任何模型（{}）：{}",
+            endpoint,
+            body_snippet(&body)
+        ));
+    }
+    Ok(models)
 }
 
 #[cfg(test)]
@@ -297,8 +747,9 @@ mod tests {
             model: "gpt-5".into(),
             api_key: "sk-test".into(),
             base_url: "https://example.test/v1".into(),
+            models: vec![],
         };
-        apply_env_from(&mut cmd, &root, &settings);
+        apply_env_from(&mut cmd, &root, &settings, "ses-env");
         let env = env_map(&cmd);
         assert_eq!(
             env.get("GOOSE_PATH_ROOT").map(String::as_str),
@@ -330,6 +781,172 @@ mod tests {
         );
     }
 
+    /// 窗口/输出上限写进每会话运行时配置（而非进程级环境变量），这样会话中途切模型
+    /// 才能通过改写文件即时生效。
+    #[test]
+    fn apply_env_writes_per_model_limits_to_runtime_config() {
+        let root = std::env::temp_dir().join(format!(
+            "lightr-vibe-runtime-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        let settings = LightrAgentSettings {
+            provider: "openai".into(),
+            model: "coder390".into(),
+            api_key: "k".into(),
+            base_url: "https://example.test".into(),
+            models: vec![
+                LightrModelSettings {
+                    id: "coder390".into(),
+                    context_window: Some(230_000),
+                    max_tokens: Some(32_000),
+                },
+                LightrModelSettings {
+                    id: "other".into(),
+                    context_window: Some(128_000),
+                    max_tokens: Some(8_000),
+                },
+            ],
+        };
+        let mut cmd = Command::new("stub");
+        apply_env_from(&mut cmd, &root, &settings, "ses-limits");
+        let env = env_map(&cmd);
+        // 进程级变量不再注入，且显式清掉父进程继承值
+        assert!(!env.contains_key("GOOSE_CONTEXT_LIMIT"));
+        assert!(!env.contains_key("GOOSE_MAX_TOKENS"));
+        let path = env
+            .get("GOOSE_ADDITIONAL_CONFIG_FILES")
+            .expect("应注入运行时配置路径");
+        let json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        assert_eq!(json["GOOSE_CONTEXT_LIMIT"], 230_000);
+        assert_eq!(json["GOOSE_MAX_TOKENS"], 32_000);
+        assert_eq!(json["LIGHTR_MODEL"], "coder390");
+
+        // 未登记 / 0 值：只保留模型键，保持 goose 自己的默认解析
+        let bare_root = root.join("bare");
+        let mut bare = Command::new("stub");
+        apply_env_from(
+            &mut bare,
+            &bare_root,
+            &LightrAgentSettings {
+                model: "unlisted".into(),
+                models: vec![LightrModelSettings {
+                    id: "unlisted".into(),
+                    context_window: Some(0),
+                    max_tokens: Some(0),
+                }],
+                ..LightrAgentSettings::default()
+            },
+            "ses-bare",
+        );
+        let bare_env = env_map(&bare);
+        let bare_path = bare_env
+            .get("GOOSE_ADDITIONAL_CONFIG_FILES")
+            .expect("应注入运行时配置路径");
+        let bare_json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(bare_path).unwrap()).unwrap();
+        assert!(bare_json.get("GOOSE_CONTEXT_LIMIT").is_none());
+        assert!(bare_json.get("GOOSE_MAX_TOKENS").is_none());
+        assert_eq!(bare_json["LIGHTR_MODEL"], "unlisted");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 会话中途切模型：重写同一份运行时文件，限制值按新模型更新。
+    #[test]
+    fn write_runtime_config_switches_model_limits() {
+        let root = std::env::temp_dir().join(format!(
+            "lightr-vibe-switch-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        let settings = LightrAgentSettings {
+            provider: "openai".into(),
+            model: "coder390".into(),
+            models: vec![
+                LightrModelSettings {
+                    id: "coder390".into(),
+                    context_window: Some(230_000),
+                    max_tokens: Some(32_000),
+                },
+                LightrModelSettings {
+                    id: "glm-5".into(),
+                    context_window: Some(200_000),
+                    max_tokens: Some(16_000),
+                },
+            ],
+            ..LightrAgentSettings::default()
+        };
+        let path = write_runtime_config(&root, "ses-switch", &settings, "coder390").unwrap();
+        let first: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(first["GOOSE_CONTEXT_LIMIT"], 230_000);
+
+        let path = write_runtime_config(&root, "ses-switch", &settings, "glm-5").unwrap();
+        let second: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(second["LIGHTR_MODEL"], "glm-5");
+        assert_eq!(second["GOOSE_CONTEXT_LIMIT"], 200_000);
+        assert_eq!(second["GOOSE_MAX_TOKENS"], 16_000);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn find_model_is_case_insensitive_and_ignores_whitespace() {
+        let settings = LightrAgentSettings {
+            model: " Coder390 ".into(),
+            models: vec![LightrModelSettings {
+                id: "coder390".into(),
+                context_window: Some(230_000),
+                max_tokens: None,
+            }],
+            ..LightrAgentSettings::default()
+        };
+        assert_eq!(settings.context_window_for(""), Some(230_000));
+        assert_eq!(settings.context_window_for("CODER390"), Some(230_000));
+        assert_eq!(settings.context_window_for("missing"), None);
+        assert_eq!(settings.max_tokens_for(""), None);
+    }
+
+    #[test]
+    fn normalize_trims_dedupes_and_fixes_active_model() {
+        let mut settings = LightrAgentSettings {
+            provider: " openai ".into(),
+            model: "  ".into(),
+            api_key: " k ".into(),
+            base_url: " https://x ".into(),
+            models: vec![
+                LightrModelSettings {
+                    id: " Coder390 ".into(),
+                    context_window: Some(0),
+                    max_tokens: Some(32_000),
+                },
+                LightrModelSettings {
+                    id: "coder390".into(),
+                    context_window: Some(128_000),
+                    max_tokens: None,
+                },
+                LightrModelSettings {
+                    id: "  ".into(),
+                    context_window: Some(1),
+                    max_tokens: None,
+                },
+            ],
+        };
+        settings.normalize();
+        assert_eq!(settings.provider, "openai");
+        assert_eq!(settings.api_key, "k");
+        assert_eq!(settings.base_url, "https://x");
+        assert_eq!(settings.models.len(), 1);
+        assert_eq!(settings.models[0].id, "Coder390");
+        assert_eq!(settings.models[0].context_window, None);
+        assert_eq!(settings.models[0].max_tokens, Some(32_000));
+        // 当前模型为空 → 指向列表第一项
+        assert_eq!(settings.model, "Coder390");
+    }
+
     /// anthropic 走 ANTHROPIC_*（实机验证过：goose anthropic provider 不认通用变量）。
     #[test]
     fn apply_env_maps_anthropic_provider_vars() {
@@ -340,8 +957,9 @@ mod tests {
             model: "auto/glm-5.3".into(),
             api_key: "magpie".into(),
             base_url: "http://127.0.0.1:3425".into(),
+            models: vec![],
         };
-        apply_env_from(&mut cmd, &root, &settings);
+        apply_env_from(&mut cmd, &root, &settings, "ses-anthropic");
         let env = env_map(&cmd);
         assert_eq!(
             env.get("ANTHROPIC_API_KEY").map(String::as_str),
@@ -366,7 +984,9 @@ mod tests {
                 model: "m".into(),
                 api_key: "k".into(),
                 base_url: "http://x".into(),
+                models: vec![],
             },
+            "ses-unknown",
         );
         let env = env_map(&unknown);
         assert!(env.contains_key("GOOSE_PROVIDER__API_KEY"));
@@ -381,7 +1001,9 @@ mod tests {
                 model: "qwen".into(),
                 api_key: String::new(),
                 base_url: "http://127.0.0.1:11434".into(),
+                models: vec![],
             },
+            "ses-ollama",
         );
         let env = env_map(&ollama);
         assert_eq!(
@@ -395,7 +1017,7 @@ mod tests {
     fn apply_env_skips_empty_values() {
         let mut cmd = Command::new("stub");
         let root = std::env::temp_dir();
-        apply_env_from(&mut cmd, &root, &LightrAgentSettings::default());
+        apply_env_from(&mut cmd, &root, &LightrAgentSettings::default(), "ses-empty");
         let env = env_map(&cmd);
         assert!(!env.contains_key("GOOSE_PROVIDER"));
         assert!(!env.contains_key("GOOSE_MODEL"));
@@ -411,12 +1033,24 @@ mod tests {
             model: "claude".into(),
             api_key: "k".into(),
             base_url: String::new(),
+            models: vec![LightrModelSettings {
+                id: "claude".into(),
+                context_window: Some(200_000),
+                max_tokens: Some(8_192),
+            }],
         };
         let text = serde_json::to_string(&settings).unwrap();
         assert!(text.contains("\"apiKey\""));
         assert!(text.contains("\"baseUrl\""));
+        assert!(text.contains("\"contextWindow\""));
+        assert!(text.contains("\"maxTokens\""));
         let parsed: LightrAgentSettings = serde_json::from_str("{}").unwrap();
         assert_eq!(parsed, LightrAgentSettings::default());
+        // 旧配置（没有 models 字段）仍可读，且模型列表为空
+        let legacy: LightrAgentSettings =
+            serde_json::from_str(r#"{"provider":"openai","model":"coder390"}"#).unwrap();
+        assert!(legacy.models.is_empty());
+        assert_eq!(legacy.context_window_for("coder390"), None);
     }
 
     #[test]
@@ -430,6 +1064,11 @@ mod tests {
             model: "gpt-5".into(),
             api_key: "sk".into(),
             base_url: "".into(),
+            models: vec![LightrModelSettings {
+                id: "gpt-5".into(),
+                context_window: Some(400_000),
+                max_tokens: None,
+            }],
         };
         write_settings_to(&path, &settings).unwrap();
         assert_eq!(read_settings_from(&path), settings);
@@ -438,6 +1077,90 @@ mod tests {
         assert_eq!(read_settings_from(&path), LightrAgentSettings::default());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn models_endpoint_normalizes_base_url() {
+        assert_eq!(
+            models_endpoint("https://api.lightr.cn").unwrap(),
+            "https://api.lightr.cn/v1/models"
+        );
+        assert_eq!(
+            models_endpoint("https://api.lightr.cn/").unwrap(),
+            "https://api.lightr.cn/v1/models"
+        );
+        // 已带版本段：不重复拼 /v1（避免 /v1/v1）
+        assert_eq!(
+            models_endpoint("https://api.lightr.cn/v1").unwrap(),
+            "https://api.lightr.cn/v1/models"
+        );
+        assert_eq!(
+            models_endpoint("https://api.lightr.cn/v1/").unwrap(),
+            "https://api.lightr.cn/v1/models"
+        );
+        // 用户粘贴完整端点
+        assert_eq!(
+            models_endpoint("https://api.lightr.cn/v1/chat/completions").unwrap(),
+            "https://api.lightr.cn/v1/models"
+        );
+        // 端点后缀 + 尾部斜杠的顺序无关
+        assert_eq!(
+            models_endpoint("https://api.lightr.cn/v1/chat/completions/").unwrap(),
+            "https://api.lightr.cn/v1/models"
+        );
+        assert_eq!(
+            models_endpoint("https://api.lightr.cn/v1/models/").unwrap(),
+            "https://api.lightr.cn/v1/models"
+        );
+        assert_eq!(
+            models_endpoint("https://api.lightr.cn/v1/models").unwrap(),
+            "https://api.lightr.cn/v1/models"
+        );
+        // 自定义反代路径：沿用路径，不追加 /v1（与 goose base_path 推导一致）
+        assert_eq!(
+            models_endpoint("https://host/proxy").unwrap(),
+            "https://host/proxy/models"
+        );
+        // 无 scheme：本地地址补 http
+        assert_eq!(
+            models_endpoint("127.0.0.1:1234").unwrap(),
+            "http://127.0.0.1:1234/v1/models"
+        );
+        assert!(models_endpoint("  ").is_err());
+    }
+
+    #[test]
+    fn parse_remote_models_accepts_openai_shape_and_hints() {
+        let payload = serde_json::json!({
+            "object": "list",
+            "data": [
+                { "id": "coder390" },
+                { "id": "coder390" },
+                {
+                    "id": "long-ctx",
+                    "context_length": 256000,
+                    "max_output_tokens": 32000
+                },
+                {
+                    "id": "llama-local",
+                    "meta": { "n_ctx": 8192 }
+                },
+                { "id": "" },
+            ]
+        });
+        let models = parse_remote_models(&payload);
+        let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, vec!["coder390", "llama-local", "long-ctx"]);
+        let long = models.iter().find(|m| m.id == "long-ctx").unwrap();
+        assert_eq!(long.context_window, Some(256_000));
+        assert_eq!(long.max_tokens, Some(32_000));
+        let local = models.iter().find(|m| m.id == "llama-local").unwrap();
+        assert_eq!(local.context_window, Some(8_192));
+
+        // 顶层数组 / 纯字符串也容忍
+        let plain = serde_json::json!(["a", "b"]);
+        let ids: Vec<String> = parse_remote_models(&plain).into_iter().map(|m| m.id).collect();
+        assert_eq!(ids, vec!["a", "b"]);
     }
 
     #[test]

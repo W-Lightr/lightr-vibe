@@ -30,6 +30,7 @@ import { useProjectStore } from '../../../stores/project'
 import { useAcpPermission } from '../../../composables/useAcpPermission'
 import { useAcpQuestion } from '../../../composables/useAcpQuestion'
 import { enqueue, getQueueLength, requestFlush } from '../../../composables/useMessageQueue'
+import { lightrAgentService } from '../../../services/lightrAgentService'
 import { shouldQueueDirectSend } from '../../../utils/queueFlush'
 import PermissionCard from './PermissionCard.vue'
 import AskQuestionCard from './AskQuestionCard.vue'
@@ -120,8 +121,38 @@ function flattenOptions(config: AcpConfigOption | null): FlatOption[] {
   return flat
 }
 
-/** 模型列表：configOptions 优先，MODELS 静态数组兜底（浏览器 mock / 未建连） */
+/** 会话是否绑定内置引擎（其模型列表由设置页维护，不用 goose 的全量上游清单） */
+const isLightrEngine = computed(() => session.value?.engineId === 'lightr_agent')
+
+/** 内置引擎当前算力：设置页 `models[]` 的 id（空则回退当前选中 model） */
+const lightrModels = ref<string[]>([])
+
+/** 读取设置页模型列表；失败保持空，回退到 goose 清单，避免下拉变空 */
+async function loadLightrModels(): Promise<void> {
+  if (!isLightrEngine.value) {
+    lightrModels.value = []
+    return
+  }
+  try {
+    const settings = await lightrAgentService.get()
+    const ids = settings.models.map((m) => m.id.trim()).filter(Boolean)
+    if (!ids.length && settings.model.trim()) ids.push(settings.model.trim())
+    lightrModels.value = [...new Set(ids)]
+  } catch {
+    lightrModels.value = []
+  }
+}
+
+/** 模型列表：内置引擎只用设置页配置的模型；其余引擎 configOptions 优先，
+ *  MODELS 静态数组兜底（浏览器 mock / 未建连） */
 const modelOptions = computed<FlatOption[]>(() => {
+  if (isLightrEngine.value && lightrModels.value.length) {
+    const opts = lightrModels.value.map((id) => ({ label: id, value: id }))
+    // 当前模型可能刚在设置里被移除：仍保留一行，避免 chip 显示空白/错位
+    const cur = session.value?.model ?? workspace.selectedModel
+    if (cur && !opts.some((o) => o.value === cur)) opts.unshift({ label: cur, value: cur })
+    return opts
+  }
   const flat = flattenOptions(modelConfig.value)
   if (flat.length) return flat
   return MODELS.map((m) => ({ label: m, value: m }))
@@ -215,6 +246,8 @@ watch(popoverOpen, (open) => {
   if (!open) return
   panel.value = 'root'
   modelSearch.value = ''
+  // 设置页可能刚改过模型列表：每次打开都重读，避免下拉停留在旧集合
+  void loadLightrModels()
 })
 
 /** 选择模型：写 workspace/session 乐观值 + set_config_option('model') */
@@ -421,6 +454,8 @@ watch(
       void refreshAcpStatus(props.sessionId)
       // 打开会话即自动建连（对齐 codeg：标签激活即 connect；best-effort 静默）
       void ensureConnected(props.sessionId)
+      // 内置引擎：模型下拉只展示设置页配置的模型
+      void loadLightrModels()
     }
   },
 )
@@ -437,6 +472,8 @@ onMounted(() => {
   void refreshAcpStatus(props.sessionId)
   // 打开会话即自动建连（不等发送；连上后 configOptions/模型列表即可用）
   void ensureConnected(props.sessionId)
+  // 内置引擎：模型下拉只展示设置页配置的模型
+  void loadLightrModels()
   // 解析上下文窗口分母（模型项就绪即可算，避免长期停在 128k 占位）
   resolveContextWindow(props.sessionId)
 })
@@ -764,9 +801,16 @@ function pickFiles(e: Event) {
                     无匹配模型
                   </div>
                 </div>
-                <!-- 底部：重新获取模型（真实探针刷新） -->
+                <!-- 底部：内置引擎的模型由设置页维护；其余引擎走真实探针刷新 -->
                 <div class="mt-0.5 border-t border-neutral-200 px-0.5 pt-1">
+                  <p
+                    v-if="isLightrEngine"
+                    class="px-2 py-1.5 text-center text-[11px] text-neutral-400"
+                  >
+                    模型在「设置 → Agent → Lightr Agent」中管理
+                  </p>
                   <button
+                    v-else
                     class="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs text-neutral-500 hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-40"
                     :disabled="refreshingModels"
                     title="从 Agent 重新获取模型列表"
