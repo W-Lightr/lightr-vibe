@@ -76,8 +76,17 @@ const canFold = computed(() => {
   return split.value.trailing.length > 0
 })
 
-/** 平铺：已结束且没有最终回答（折叠会变成空壳） */
-const flatten = computed(() => hasProgress.value && !canFold.value)
+/**
+ * 平铺：不可折叠时把本轮全部内容直接铺开。
+ *
+ * 两种情况必须铺开，否则整轮看起来是空的：
+ * - **没有过程分区**（纯文本回答）：`splitTrailingAnswer` 把全部内容放在
+ *   `body`、`trailing` 为空。此时 `canFold=false`，若不铺开，折叠分支和
+ *   尾部回答分支都不会命中 —— 不产出 thinking 分区的引擎（如内置
+ *   Lightr Agent/goose）会表现为「AI 回答了但界面空白」。
+ * - 已结束且没有最终回答（整段以思考/工具结尾）：折叠会变成空壳。
+ */
+const flatten = computed(() => !canFold.value)
 
 /**
  * 是否显示顶部状态行。
@@ -115,8 +124,9 @@ const flatPartsWithArtifacts = computed<ContentPart[]>(() => {
   return artifactsPart.value && showArtifacts.value ? [...base, artifactsPart.value] : base
 })
 
-/** 回答分支：尾部回答 + 文件卡片 */
+/** 回答分支：尾部回答 + 文件卡片；平铺分支已包含全部内容（含文件卡片），避免重复 */
 const answerPartsWithArtifacts = computed<ContentPart[]>(() => {
+  if (flatten.value) return []
   const base = groupAdjacentTools(split.value.trailing)
   return artifactsPart.value && showArtifacts.value ? [...base, artifactsPart.value] : base
 })
