@@ -151,28 +151,28 @@ onMounted(async () => {
 <template>
   <div class="flex h-full min-h-0 flex-col">
     <!-- 页头：标题 / 计数 / 搜索 / 操作 -->
-    <header class="shrink-0 border-b border-neutral-200 bg-white px-5 py-4">
+    <header class="shrink-0 border-b border-line bg-white px-5 py-4">
       <div class="flex flex-wrap items-center gap-2">
-        <h2 class="text-[15px] font-semibold text-neutral-900">Skills</h2>
-        <span class="rounded-full bg-neutral-100 px-1.5 py-0.5 text-[11px] text-neutral-500">
+        <h2 class="text-title-sm font-semibold text-neutral-900">Skills</h2>
+        <span class="rounded-full bg-neutral-100 px-1.5 py-0.5 text-caption text-neutral-500">
           {{ store.count }}
         </span>
         <span class="flex-1" />
 
         <label
-          class="flex h-8 items-center gap-1.5 rounded-md border border-neutral-200 px-2 focus-within:border-neutral-900"
+          class="flex h-8 items-center gap-1.5 rounded-md border border-line px-2 focus-within:border-neutral-900"
         >
-          <Search class="h-3.5 w-3.5 shrink-0 text-neutral-400" />
+          <Search class="h-3.5 w-3.5 shrink-0 text-neutral-500" />
           <input
             v-model="search"
-            class="w-36 border-0 bg-transparent text-[12px] text-neutral-700 outline-none placeholder:text-neutral-400"
+            class="w-36 border-0 bg-transparent text-body-sm text-neutral-700 outline-none placeholder:text-neutral-500"
             placeholder="搜索技能"
           />
         </label>
 
         <button
           type="button"
-          class="flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-neutral-200 px-2.5 text-[12px] text-neutral-600 transition-colors hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-40"
+          class="flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-line px-2.5 text-body-sm text-neutral-700 transition-colors hover:bg-surface-panel disabled:cursor-not-allowed disabled:opacity-40"
           :disabled="store.loading"
           @click="importOpen = true"
         >
@@ -182,7 +182,7 @@ onMounted(async () => {
 
         <button
           type="button"
-          class="flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-neutral-200 px-2.5 text-[12px] text-neutral-600 transition-colors hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-40"
+          class="flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-line px-2.5 text-body-sm text-neutral-700 transition-colors hover:bg-surface-panel disabled:cursor-not-allowed disabled:opacity-40"
           :disabled="store.syncing || store.loading || store.count === 0"
           title="按当前分配重建 / 清理所有引擎链接"
           @click="onSyncAll"
@@ -193,7 +193,7 @@ onMounted(async () => {
 
         <button
           type="button"
-          class="flex h-8 cursor-pointer items-center gap-1.5 rounded-md bg-neutral-900 px-2.5 text-[12px] text-white transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-40"
+          class="flex h-8 cursor-pointer items-center gap-1.5 rounded-md bg-neutral-900 px-2.5 text-body-sm text-white transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-40"
           :disabled="store.loading"
           @click="openCreate"
         >
@@ -202,17 +202,17 @@ onMounted(async () => {
         </button>
       </div>
 
-      <p class="mt-1.5 text-[11px] text-neutral-400">
+      <p class="mt-1.5 text-caption text-neutral-500">
         技能通过目录链接分发到各 Agent；分配变更在新建或重连会话后生效。
       </p>
     </header>
 
     <!-- 内容区：独立滚动 -->
-    <div class="min-h-0 flex-1 overflow-y-auto bg-neutral-50 p-5">
+    <div class="min-h-0 flex-1 overflow-y-auto bg-surface-panel p-5">
       <!-- 浏览器模式提示条 -->
       <div
         v-if="browserMode"
-        class="mb-3 rounded-md border border-neutral-300 bg-neutral-100 px-3 py-1.5 text-[11px] text-neutral-600"
+        class="mb-3 rounded-lg border border-line bg-neutral-100 px-3 py-1.5 text-caption text-neutral-700"
       >
         浏览器模式：数据为内存 mock，不会读写真实技能目录与 Agent 链接。
       </div>
@@ -225,7 +225,7 @@ onMounted(async () => {
         <div
           v-for="n in 4"
           :key="n"
-          class="h-[132px] animate-pulse rounded-md border border-neutral-200 bg-white"
+          class="h-[132px] animate-pulse card-surface"
         />
       </div>
 
@@ -250,16 +250,16 @@ onMounted(async () => {
 
       <!-- 空状态 -->
       <div v-else class="flex h-full min-h-[240px] flex-col items-center justify-center gap-2">
-        <p class="text-[13px] text-neutral-500">
+        <p class="text-body text-neutral-500">
           {{ search.trim() ? '没有匹配的技能' : '还没有技能' }}
         </p>
-        <p v-if="!search.trim()" class="text-[11px] text-neutral-400">
+        <p v-if="!search.trim()" class="text-caption text-neutral-500">
           新建一个空技能，或从本地目录导入。
         </p>
         <button
           v-if="!search.trim()"
           type="button"
-          class="mt-1 flex cursor-pointer items-center gap-1.5 rounded-md bg-neutral-900 px-2.5 py-1.5 text-[12px] text-white transition-colors hover:bg-neutral-800"
+          class="mt-1 flex cursor-pointer items-center gap-1.5 rounded-md bg-neutral-900 px-2.5 py-1.5 text-body-sm text-white transition-colors hover:bg-neutral-800"
           @click="openCreate"
         >
           <Plus class="h-3.5 w-3.5" />

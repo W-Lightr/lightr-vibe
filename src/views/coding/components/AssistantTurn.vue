@@ -219,7 +219,7 @@ function toggle() {
     -->
     <button
       v-if="showHeader"
-      class="flex w-full cursor-pointer items-center gap-1 border-b border-neutral-200 pb-1.5 text-xs font-medium text-neutral-400 transition-colors hover:text-neutral-600"
+      class="flex w-full cursor-pointer items-center gap-1 border-b border-line pb-1.5 text-body-sm font-medium text-neutral-500 transition-colors hover:text-neutral-700"
       :title="open ? '收起过程' : '展开过程'"
       @click="toggle"
     >

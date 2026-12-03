@@ -129,7 +129,7 @@ function onAssign(agents: EngineWire[]) {
 
 <template>
   <div
-    class="group flex cursor-pointer flex-col rounded-md border border-neutral-200 bg-white p-2.5 transition-colors hover:bg-neutral-50"
+    class="group flex cursor-pointer flex-col card-surface p-3 transition-all duration-200 hover:-translate-y-0.5 hover:border-line-strong hover:shadow-elev-2"
     @click="emit('edit')"
   >
     <!-- 头部：状态点 + 名称 + 悬浮工具条（复制 JSON / 启停 / 更多） -->
@@ -141,18 +141,18 @@ function onAssign(agents: EngineWire[]) {
       />
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-1.5">
-          <span class="min-w-0 truncate text-[13px] font-medium text-neutral-800">
+          <span class="min-w-0 truncate text-title-sm font-semibold text-neutral-900">
             {{ props.server.name }}
           </span>
           <span
             v-if="!props.server.enabled"
-            class="shrink-0 rounded-md bg-neutral-100 px-1.5 py-0.5 text-[10px] text-neutral-400"
+            class="shrink-0 rounded-md bg-neutral-100 px-1.5 py-0.5 text-micro text-neutral-500"
           >
             已停用
           </span>
         </div>
         <!-- 单行摘要：窄卡靠截断保持固定高度，全文放 title -->
-        <p class="mt-1 truncate font-mono text-[11px] leading-4 text-neutral-500" :title="summary">
+        <p class="mt-1 truncate font-mono text-caption leading-4 text-neutral-500" :title="summary">
           {{ summary }}
         </p>
       </div>
@@ -162,7 +162,7 @@ function onAssign(agents: EngineWire[]) {
       >
         <button
           type="button"
-          class="flex h-6 shrink-0 cursor-pointer items-center justify-center rounded-md px-1.5 font-mono text-[10px] font-semibold text-neutral-400 transition-colors hover:bg-neutral-200/70 hover:text-neutral-900 disabled:cursor-not-allowed disabled:opacity-40"
+          class="flex h-6 shrink-0 cursor-pointer items-center justify-center rounded-md px-1.5 font-mono text-micro font-semibold text-neutral-500 transition-colors hover:bg-surface-hover hover:text-neutral-900 disabled:cursor-not-allowed disabled:opacity-40"
           :disabled="props.busy"
           title="复制 JSON 配置"
           aria-label="复制 JSON 配置"
@@ -172,7 +172,7 @@ function onAssign(agents: EngineWire[]) {
         </button>
         <button
           type="button"
-          class="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-200/70 hover:text-neutral-900 disabled:cursor-not-allowed disabled:opacity-40"
+          class="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-surface-hover hover:text-neutral-900 disabled:cursor-not-allowed disabled:opacity-40"
           :disabled="props.busy"
           :title="props.server.enabled ? '停用' : '启用'"
           :aria-label="props.server.enabled ? '停用 MCP' : '启用 MCP'"
@@ -189,7 +189,7 @@ function onAssign(agents: EngineWire[]) {
           @select="onAction"
         >
           <button
-            class="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-200/70 hover:text-neutral-900"
+            class="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-surface-hover hover:text-neutral-900"
             :disabled="props.busy"
             title="更多操作"
             aria-label="更多操作"
@@ -203,7 +203,7 @@ function onAssign(agents: EngineWire[]) {
 
     <!-- 底部：传输类型 ｜ 已分配引擎图标（点击取消分配） + 新增分配入口 -->
     <div
-      class="mt-2 flex items-center gap-1.5 border-t border-neutral-100 pt-1.5 text-[11px] text-neutral-400"
+      class="mt-2 flex items-center gap-1.5 border-t border-neutral-100 pt-1.5 text-caption text-neutral-500"
     >
       <component :is="transport.icon" class="h-3 w-3 shrink-0" />
       <span class="shrink-0 font-mono">{{ transport.label }}</span>
@@ -214,21 +214,21 @@ function onAssign(agents: EngineWire[]) {
           v-for="row in assignedRows"
           :key="row.engine"
           type="button"
-          class="flex h-5 w-5 cursor-pointer items-center justify-center rounded-sm text-neutral-700 transition-colors hover:bg-neutral-200/70 disabled:cursor-not-allowed disabled:opacity-40 [&>svg]:h-4 [&>svg]:w-4"
+          class="flex h-5 w-5 cursor-pointer items-center justify-center rounded-sm text-neutral-700 transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-40 [&>svg]:h-4 [&>svg]:w-4"
           :disabled="props.busy"
           :title="engineTitle(row)"
           @click.stop="unassign(row.engine)"
           v-html="engineIcon(row.engine)"
         />
       </template>
-      <span v-else class="shrink-0 text-[10px] text-neutral-400">未分配</span>
+      <span v-else class="shrink-0 text-micro text-neutral-500">未分配</span>
 
       <LoaderCircle v-if="props.busy" class="h-3 w-3 shrink-0 animate-spin text-neutral-500" />
 
       <NPopover trigger="click" placement="bottom-end" :show-arrow="false" raw>
         <template #trigger>
           <button
-            class="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md border border-neutral-200 bg-white text-neutral-500 transition-colors hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-40"
+            class="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center card-surface text-neutral-500 transition-colors hover:bg-surface-panel disabled:cursor-not-allowed disabled:opacity-40"
             :disabled="props.busy"
             title="分配 Agent"
             @click.stop
@@ -236,14 +236,14 @@ function onAssign(agents: EngineWire[]) {
             <Plus class="h-3.5 w-3.5" />
           </button>
         </template>
-        <div class="w-64 rounded-md border border-neutral-200 bg-white p-2" @click.stop>
-          <div class="mb-1.5 text-[11px] font-medium text-neutral-500">分配给 Agent</div>
+        <div class="w-64 card-surface p-2" @click.stop>
+          <div class="mb-1.5 text-caption font-medium text-neutral-500">分配给 Agent</div>
           <AgentAssignPicker
             :model-value="props.server.agents"
             :disabled="props.busy"
             @update:model-value="onAssign"
           />
-          <p class="mt-2 text-[10px] leading-4 text-neutral-400">
+          <p class="mt-2 text-micro leading-4 text-neutral-500">
             勾选后立即保存分配；新建或重连会话后生效。
           </p>
         </div>

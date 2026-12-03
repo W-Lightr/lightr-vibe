@@ -72,12 +72,12 @@ async function copyValue(key: string, value: string) {
       <!-- 会话头部 -->
       <div class="flex items-start justify-between gap-2">
         <div class="min-w-0">
-          <h2 class="truncate text-sm font-semibold text-neutral-800" :title="session.title">
+          <h2 class="truncate text-title-sm font-semibold text-neutral-900" :title="session.title">
             {{ session.title }}
           </h2>
-          <p class="mt-1 truncate text-[11px] text-neutral-400">{{ session.model }}</p>
+          <p class="mt-1 truncate text-body-sm text-neutral-500">{{ session.model }}</p>
         </div>
-        <span class="flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px]" :class="statusClass">
+        <span class="flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-body-sm" :class="statusClass">
           <LoaderCircle
             v-if="workspace.isGenerating(session.id)"
             class="h-3 w-3 animate-spin"
@@ -89,9 +89,9 @@ async function copyValue(key: string, value: string) {
       <!-- 会话元数据 -->
       <div class="mt-4 grid grid-cols-2 gap-x-3 gap-y-2.5">
         <div v-for="item in meta" :key="item.key" class="min-w-0">
-          <div class="text-[11px] text-neutral-400">{{ item.label }}</div>
+          <div class="text-body-sm text-neutral-500">{{ item.label }}</div>
           <div class="mt-0.5 flex items-center gap-1">
-            <span class="truncate font-mono text-[11px] text-neutral-700" :title="item.value">
+            <span class="truncate font-mono text-body-sm text-neutral-700" :title="item.value">
               {{ item.value }}
             </span>
             <button
@@ -106,24 +106,24 @@ async function copyValue(key: string, value: string) {
         </div>
       </div>
 
-      <div class="my-4 h-px bg-neutral-200" />
+      <div class="my-4 h-px bg-line" />
 
       <!-- Token 用量 -->
-      <h3 class="mb-2.5 text-xs font-medium text-neutral-500">Token 用量</h3>
+      <h3 class="mb-2.5 text-body font-medium text-neutral-500">Token 用量</h3>
       <TokenUsagePanel :usage="session.tokenUsage" :duration-ms="durationMs" />
 
-      <div class="my-4 h-px bg-neutral-200" />
+      <div class="my-4 h-px bg-line" />
 
       <!-- 时间信息 -->
-      <h3 class="mb-2.5 text-xs font-medium text-neutral-500">时间信息</h3>
-      <div class="space-y-1.5 text-[11px]">
+      <h3 class="mb-2.5 text-body font-medium text-neutral-500">时间信息</h3>
+      <div class="space-y-1.5 text-body-sm">
         <div class="flex justify-between">
-          <span class="text-neutral-400">创建时间</span>
-          <span class="text-neutral-600">{{ formatDateTime(session.createdAt) }}</span>
+          <span class="text-neutral-500">创建时间</span>
+          <span class="text-neutral-700">{{ formatDateTime(session.createdAt) }}</span>
         </div>
         <div class="flex justify-between">
-          <span class="text-neutral-400">更新时间</span>
-          <span class="text-neutral-600">{{ formatDateTime(session.updatedAt) }}</span>
+          <span class="text-neutral-500">更新时间</span>
+          <span class="text-neutral-700">{{ formatDateTime(session.updatedAt) }}</span>
         </div>
       </div>
   </div>

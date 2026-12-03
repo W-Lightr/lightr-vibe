@@ -4,7 +4,7 @@ import { LoaderCircle } from 'lucide-vue-next'
 </script>
 
 <template>
-  <div class="flex h-full w-full items-center justify-center gap-2 bg-white text-xs text-neutral-400">
+  <div class="flex h-full w-full items-center justify-center gap-2 bg-white text-body-sm text-neutral-500">
     <LoaderCircle class="h-4 w-4 animate-spin text-blue-500" />
     加载编辑器…
   </div>

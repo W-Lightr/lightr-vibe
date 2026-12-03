@@ -18,8 +18,8 @@ const html = computed(() =>
 
 <style>
 .md-body {
-  font-size: 13.5px;
-  line-height: 1.75;
+  font-size: 15px;
+  line-height: 1.7;
   color: #262626;
   word-break: break-word;
 }
@@ -33,7 +33,7 @@ const html = computed(() =>
 .md-body h2,
 .md-body h3 {
   margin: 12px 0 6px;
-  font-size: 14px;
+  font-size: 16px;
   font-weight: 600;
   color: #171717;
 }
@@ -62,7 +62,7 @@ const html = computed(() =>
   background: #f5f5f5;
   border: 1px solid #e5e5e5;
   font-family: Consolas, 'Courier New', monospace;
-  font-size: 12.5px;
+  font-size: 13.5px;
   word-break: break-all;
 }
 .md-body pre {
@@ -77,13 +77,13 @@ const html = computed(() =>
   border: none;
   background: transparent;
   color: #e5e5e5;
-  font-size: 12.5px;
+  font-size: 13.5px;
   word-break: normal;
 }
 .md-body table {
   margin: 8px 0;
   border-collapse: collapse;
-  font-size: 12.5px;
+  font-size: 13.5px;
 }
 .md-body th,
 .md-body td {

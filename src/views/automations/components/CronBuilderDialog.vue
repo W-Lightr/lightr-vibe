@@ -140,12 +140,12 @@ function apply() {
     class="absolute inset-0 z-[60] flex items-center justify-center bg-neutral-900/25"
     @mousedown.self="emit('close')"
   >
-    <div class="w-[460px] rounded-2xl bg-white px-6 pt-5 pb-5 shadow-xl">
+    <div class="w-[460px] rounded-2xl bg-white px-6 pt-5 pb-5 shadow-elev-3">
       <!-- 标题 -->
       <div class="flex items-center justify-between">
-        <span class="text-[15px] font-medium text-neutral-900">计划生成器</span>
+        <span class="text-title-sm font-medium text-neutral-900">计划生成器</span>
         <button
-          class="flex h-6 w-6 cursor-pointer items-center justify-center rounded text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700"
+          class="flex h-6 w-6 cursor-pointer items-center justify-center rounded text-neutral-500 hover:bg-surface-hover hover:text-neutral-700"
           title="关闭"
           @click="emit('close')"
         >
@@ -154,19 +154,19 @@ function apply() {
       </div>
 
       <!-- 频率 -->
-      <p class="mt-4 text-[11px] text-neutral-500">频率</p>
+      <p class="mt-4 text-caption text-neutral-500">频率</p>
       <div class="mt-1.5 flex items-center gap-1.5">
         <div class="relative">
           <select
             v-model="frequency"
-            class="h-9 cursor-pointer appearance-none rounded-full border border-neutral-200 bg-neutral-50 pr-7 pl-3.5 text-[12px] text-neutral-700 outline-none focus:border-neutral-400"
+            class="field-focus h-9 cursor-pointer appearance-none rounded-lg border border-line bg-surface-panel pr-7 pl-3.5 text-body-sm text-neutral-700 outline-none"
           >
             <option v-for="f in FREQUENCIES" :key="f.value" :value="f.value">
               {{ f.label }}
             </option>
           </select>
           <span
-            class="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-[9px] text-neutral-400"
+            class="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-micro text-neutral-500"
           >
             ▾
           </span>
@@ -176,14 +176,14 @@ function apply() {
         <div v-if="frequency === 'week'" class="relative">
           <select
             v-model="weekday"
-            class="h-9 cursor-pointer appearance-none rounded-full border border-neutral-200 bg-neutral-50 pr-7 pl-3.5 text-[12px] text-neutral-700 outline-none focus:border-neutral-400"
+            class="field-focus h-9 cursor-pointer appearance-none rounded-lg border border-line bg-surface-panel pr-7 pl-3.5 text-body-sm text-neutral-700 outline-none"
           >
             <option v-for="d in WEEKDAY_OPTIONS" :key="d.value" :value="d.value">
               {{ d.label }}
             </option>
           </select>
           <span
-            class="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-[9px] text-neutral-400"
+            class="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-micro text-neutral-500"
           >
             ▾
           </span>
@@ -191,12 +191,12 @@ function apply() {
         <div v-if="frequency === 'month'" class="relative">
           <select
             v-model="monthDay"
-            class="h-9 cursor-pointer appearance-none rounded-full border border-neutral-200 bg-neutral-50 pr-7 pl-3.5 text-[12px] text-neutral-700 outline-none focus:border-neutral-400"
+            class="field-focus h-9 cursor-pointer appearance-none rounded-lg border border-line bg-surface-panel pr-7 pl-3.5 text-body-sm text-neutral-700 outline-none"
           >
             <option v-for="d in 28" :key="d" :value="d">{{ d }} 日</option>
           </select>
           <span
-            class="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-[9px] text-neutral-400"
+            class="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-micro text-neutral-500"
           >
             ▾
           </span>
@@ -205,32 +205,32 @@ function apply() {
 
       <!-- 时间 -->
       <template v-if="frequency !== 'custom'">
-        <p class="mt-4 text-[11px] text-neutral-500">时间</p>
+        <p class="mt-4 text-caption text-neutral-500">时间</p>
         <div class="mt-1.5 flex items-center gap-1.5">
           <input
             v-model.number="hour"
             type="number"
             min="0"
             max="23"
-            class="h-9 w-16 rounded-lg border border-neutral-200 bg-neutral-50 text-center text-[13px] tabular-nums text-neutral-800 outline-none focus:border-neutral-400"
+            class="h-9 w-16 rounded-lg border border-line bg-surface-panel text-center text-body tabular-nums text-neutral-800 outline-none focus:border-neutral-400"
           />
-          <span class="text-[13px] text-neutral-400">:</span>
+          <span class="text-body text-neutral-500">:</span>
           <input
             v-model.number="minute"
             type="number"
             min="0"
             max="59"
-            class="h-9 w-16 rounded-lg border border-neutral-200 bg-neutral-50 text-center text-[13px] tabular-nums text-neutral-800 outline-none focus:border-neutral-400"
+            class="h-9 w-16 rounded-lg border border-line bg-surface-panel text-center text-body tabular-nums text-neutral-800 outline-none focus:border-neutral-400"
           />
         </div>
       </template>
 
       <!-- 自定义表达式 -->
       <template v-else>
-        <p class="mt-4 text-[11px] text-neutral-500">cron 表达式（5 字段）</p>
+        <p class="mt-4 text-caption text-neutral-500">cron 表达式（5 字段）</p>
         <input
           v-model="custom"
-          class="mt-1.5 h-9 w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 font-mono text-[12px] text-neutral-800 outline-none focus:border-neutral-400"
+          class="mt-1.5 h-9 w-full rounded-lg border border-line bg-surface-panel px-3 font-mono text-body-sm text-neutral-800 outline-none focus:border-neutral-400"
           placeholder="*/5 * * * *"
           spellcheck="false"
           @input="onCustomInput"
@@ -238,13 +238,13 @@ function apply() {
       </template>
 
       <!-- 预览卡片 -->
-      <div class="mt-4 rounded-xl border border-neutral-200 px-3.5 py-3">
-        <p class="text-[10px] text-neutral-400">预览</p>
-        <p class="mt-1 flex flex-wrap items-baseline gap-x-2 text-[12px]">
+      <div class="mt-4 rounded-xl border border-line px-3.5 py-3">
+        <p class="text-micro text-neutral-500">预览</p>
+        <p class="mt-1 flex flex-wrap items-baseline gap-x-2 text-body-sm">
           <span class="text-neutral-800">{{ description }}</span>
-          <span class="font-mono text-[11px] text-neutral-400">{{ generated }}</span>
+          <span class="font-mono text-caption text-neutral-500">{{ generated }}</span>
         </p>
-        <p class="mt-1 text-[11px] text-neutral-500">
+        <p class="mt-1 text-caption text-neutral-500">
           <template v-if="nextRunText">下次运行：{{ nextRunText }}</template>
           <template v-else>该表达式不会再触发</template>
         </p>
@@ -253,13 +253,13 @@ function apply() {
       <!-- 操作 -->
       <div class="mt-5 flex items-center justify-end gap-2">
         <button
-          class="h-9 cursor-pointer px-3 text-[12px] text-neutral-500 hover:text-neutral-800"
+          class="h-9 cursor-pointer px-3 text-body-sm text-neutral-500 hover:text-neutral-800"
           @click="emit('close')"
         >
           取消
         </button>
         <button
-          class="h-9 cursor-pointer rounded-full bg-neutral-900 px-5 text-[12px] text-white hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-40"
+          class="h-9 cursor-pointer rounded-full bg-neutral-900 px-5 text-body-sm text-white hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-40"
           :disabled="!generated"
           @click="apply"
         >

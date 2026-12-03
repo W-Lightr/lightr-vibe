@@ -61,21 +61,21 @@ const features: FeatureEntry[] = [
       <div class="flex items-center gap-0.5" data-no-drag>
         <!-- 设置入口（PRD R1：Home 右上角齿轮） -->
         <button
-          class="mr-1 flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-neutral-500 hover:bg-neutral-100"
+          class="mr-1 flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-neutral-500 hover:bg-surface-hover"
           title="设置"
           @click="openSettings"
         >
           <Settings class="h-4 w-4" />
         </button>
         <button
-          class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-neutral-500 hover:bg-neutral-100"
+          class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-neutral-500 hover:bg-surface-hover"
           title="最小化"
           @click="appWindow?.minimize()"
         >
           <Minus class="h-4 w-4" />
         </button>
         <button
-          class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-neutral-500 hover:bg-neutral-100"
+          class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-neutral-500 hover:bg-surface-hover"
           title="最大化 / 还原"
           @click="appWindow?.toggleMaximize()"
         >
@@ -92,15 +92,15 @@ const features: FeatureEntry[] = [
     </div>
 
     <header class="text-center">
-      <h1 class="text-3xl font-semibold tracking-wide text-neutral-800">Lightr Vibe</h1>
-      <p class="mt-2 text-sm text-neutral-500">选择一个功能开始</p>
+      <h1 class="text-hero font-semibold tracking-tight text-neutral-900">Lightr Vibe</h1>
+      <p class="mt-3 text-body text-neutral-500">选择一个功能开始</p>
     </header>
 
-    <div class="grid w-full max-w-3xl grid-cols-1 gap-6 sm:grid-cols-2">
+    <div class="flex w-full max-w-3xl flex-wrap justify-center gap-6">
       <button
         v-for="feature in features"
         :key="feature.id"
-        class="group flex cursor-pointer flex-col items-start gap-3 rounded-xl border border-neutral-200 bg-white p-6 text-left shadow-sm transition-colors hover:border-blue-300 hover:shadow-md"
+        class="group flex w-[340px] max-w-full cursor-pointer flex-col items-start gap-3 rounded-card border border-line-subtle bg-surface-raised p-6 text-left shadow-elev-1 transition-all duration-200 hover:-translate-y-0.5 hover:border-line-strong hover:shadow-elev-2"
         @pointerenter="feature.prefetch?.()"
         @focus="feature.prefetch?.()"
         @click="router.push(feature.route)"
@@ -110,8 +110,8 @@ const features: FeatureEntry[] = [
         >
           <component :is="feature.icon" class="h-6 w-6" />
         </span>
-        <span class="text-lg font-medium text-neutral-800">{{ feature.name }}</span>
-        <span class="text-xs text-neutral-500">{{ feature.description }}</span>
+        <span class="text-title font-semibold text-neutral-900">{{ feature.name }}</span>
+        <span class="text-body-sm text-neutral-500">{{ feature.description }}</span>
       </button>
     </div>
   </div>

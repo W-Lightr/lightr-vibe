@@ -8,13 +8,13 @@ function badgeClass(state: 'ok' | 'missing' | 'conflict' | 'unsupported'): strin
   // 黑白基调：只用中性底色与明度区分；冲突用深底白字强调
   switch (state) {
     case 'ok':
-      return 'bg-neutral-100 text-neutral-600'
+      return 'bg-neutral-100 text-neutral-700'
     case 'missing':
       return 'bg-neutral-100 text-neutral-700'
     case 'conflict':
       return 'bg-neutral-900 text-white'
     case 'unsupported':
-      return 'bg-neutral-100 text-neutral-400'
+      return 'bg-neutral-100 text-neutral-500'
   }
 }
 
@@ -34,7 +34,7 @@ function badgeText(state: 'ok' | 'missing' | 'conflict' | 'unsupported'): string
 
 <template>
   <span
-    class="shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-medium"
+    class="shrink-0 rounded-md px-1.5 py-0.5 text-micro font-medium"
     :class="badgeClass(props.state)"
   >
     {{ badgeText(props.state) }}

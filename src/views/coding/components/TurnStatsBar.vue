@@ -89,8 +89,8 @@ function fork() {
 
 /** 按钮共用样式 */
 const btnClass =
-  'flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-600'
-const btnDisabledClass = 'cursor-not-allowed opacity-40 hover:bg-transparent hover:text-neutral-400'
+  'flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-surface-hover hover:text-neutral-700'
+const btnDisabledClass = 'cursor-not-allowed opacity-40 hover:bg-transparent hover:text-neutral-500'
 </script>
 
 <template>
@@ -100,7 +100,7 @@ const btnDisabledClass = 'cursor-not-allowed opacity-40 hover:bg-transparent hov
   -->
   <div
     v-if="!running"
-    class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-neutral-400"
+    class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-neutral-500"
   >
     <!-- 操作按钮组（贴左） -->
     <button

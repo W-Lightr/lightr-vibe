@@ -14,7 +14,7 @@ const props = defineProps<{
 const kind = computed(() => taskChipKind(props.task))
 const label = computed(() => taskChipLabel(props.task))
 const running = computed(() => kind.value === 'running')
-const sizeClass = computed(() => (props.size === 'md' ? 'px-2 py-0.5 text-[11px]' : 'px-1.5 py-px text-[10px]'))
+const sizeClass = computed(() => (props.size === 'md' ? 'px-2 py-0.5 text-caption' : 'px-1.5 py-px text-micro'))
 </script>
 
 <template>

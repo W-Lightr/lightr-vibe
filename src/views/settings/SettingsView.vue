@@ -48,18 +48,18 @@ function goBack() {
     -->
     <header
       data-drag-region
-      class="flex h-12 shrink-0 items-center gap-2 border-b border-neutral-200 pr-2 pl-4"
+      class="flex h-12 shrink-0 items-center gap-2 border-b border-line pr-2 pl-4"
     >
       <button
-        class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-700"
+        class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-surface-hover hover:text-neutral-700"
         :title="isStandalone ? '关闭设置窗口' : '返回编码工作区'"
         data-no-drag
         @click="goBack"
       >
         <ArrowLeft class="h-4 w-4" />
       </button>
-      <Settings class="h-4 w-4 shrink-0 text-neutral-400" />
-      <h1 class="shrink-0 text-[13px] font-medium text-neutral-800">设置</h1>
+      <Settings class="h-4 w-4 shrink-0 text-neutral-500" />
+      <h1 class="shrink-0 text-title font-semibold text-neutral-900">设置</h1>
       <span class="flex-1" />
       <WindowControls />
     </header>
@@ -69,7 +69,7 @@ function goBack() {
     <div class="flex min-h-0 flex-1">
       <SettingsMenu v-model:active-section="activeSection" />
       <!-- overflow-hidden + flex-col：滚动只发生在左右两列内部，外层不产生整页滚动条 -->
-      <main class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-neutral-50">
+      <main class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface-app">
         <AgentManageView v-if="activeSection === 'agent'" />
         <SkillsManageView v-else-if="activeSection === 'skills'" />
         <McpManageView v-else-if="activeSection === 'mcp'" />

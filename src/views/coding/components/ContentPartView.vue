@@ -164,7 +164,7 @@ const needsSettings = computed(
   <!-- 思考：`⟳ 思考 ›`（参考设计图，箭头在最右） -->
   <div v-else-if="part.type === 'reasoning'">
     <button
-      class="flex w-full cursor-pointer items-center gap-1.5 rounded-md py-0.5 text-xs text-neutral-500 transition-colors hover:text-neutral-700"
+      class="flex w-full cursor-pointer items-center gap-1.5 rounded-md py-0.5 text-body-sm text-neutral-500 transition-colors hover:text-neutral-700"
       @click="reasoningOpen = !reasoningOpen"
     >
       <Brain class="h-3.5 w-3.5 shrink-0 opacity-60" />
@@ -184,7 +184,7 @@ const needsSettings = computed(
     </button>
     <div
       v-if="reasoningExpanded"
-      class="mt-1.5 whitespace-pre-wrap break-words border-l-2 border-neutral-200 pl-3 text-xs leading-5 text-neutral-500"
+      class="mt-1.5 whitespace-pre-wrap break-words border-l-2 border-line pl-3 text-body-sm leading-5 text-neutral-500"
     >
       {{ part.text }}
     </div>
@@ -202,7 +202,7 @@ const needsSettings = computed(
   -->
   <div v-else-if="part.type === 'tool-group'" class="min-w-0 max-w-full">
     <button
-      class="flex max-w-full cursor-pointer items-center gap-1 text-xs font-medium text-neutral-700 transition-colors hover:text-neutral-900"
+      class="flex max-w-full cursor-pointer items-center gap-1 text-body-sm font-medium text-neutral-700 transition-colors hover:text-neutral-900"
       :title="groupOpen ? '收起' : '展开'"
       @click="groupOpen = !groupOpen"
     >
@@ -213,13 +213,13 @@ const needsSettings = computed(
         用 rotate-90 而不是换图标：过渡时形状连续，不会突然跳成另一个符号。
       -->
       <ChevronRight
-        class="h-3.5 w-3.5 shrink-0 text-neutral-400 transition-transform"
+        class="h-3.5 w-3.5 shrink-0 text-neutral-500 transition-transform"
         :class="groupOpen && 'rotate-90'"
       />
     </button>
 
     <!-- 条目：左侧竖线把同组工具串起来 -->
-    <div v-if="groupOpen" class="mt-2 flex flex-col gap-2 border-l border-neutral-200 pl-3">
+    <div v-if="groupOpen" class="mt-2 flex flex-col gap-2 border-l border-line pl-3">
       <ToolCallPart v-for="item in part.items" :key="item.id" :part="item" />
     </div>
   </div>
@@ -230,15 +230,15 @@ const needsSettings = computed(
   -->
   <div v-else-if="part.type === 'reply-artifacts'" class="flex flex-col gap-2">
     <!-- 新增文件：默认展开（刚写的文件通常是想直接打开的） -->
-    <div v-if="part.added.length > 0" class="overflow-hidden rounded-lg border border-neutral-200">
+    <div v-if="part.added.length > 0" class="overflow-hidden rounded-lg border border-line">
       <button
-        class="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-neutral-50"
+        class="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-surface-panel"
         @click="addedOpen = !addedOpen"
       >
-        <FilePlus class="h-3.5 w-3.5 shrink-0 text-neutral-400" />
-        <span class="shrink-0 text-xs font-medium text-neutral-700">新增文件</span>
+        <FilePlus class="h-3.5 w-3.5 shrink-0 text-neutral-500" />
+        <span class="shrink-0 text-body-sm font-medium text-neutral-700">新增文件</span>
         <span
-          class="shrink-0 rounded border border-neutral-200 bg-neutral-50 px-1.5 py-0.5 text-[10px] text-neutral-500"
+          class="shrink-0 rounded border border-line bg-surface-panel px-1.5 py-0.5 text-micro text-neutral-500"
         >
           {{ part.added.length }} 个文件
         </span>
@@ -258,12 +258,12 @@ const needsSettings = computed(
             :title="f.path"
             @click="openArtifact(f.path)"
           >
-            <FileText class="h-4 w-4 shrink-0 text-neutral-400" />
+            <FileText class="h-4 w-4 shrink-0 text-neutral-500" />
             <span class="flex min-w-0 flex-1 flex-col">
-              <span class="truncate text-xs font-medium text-neutral-800">
+              <span class="truncate text-body-sm font-medium text-neutral-800">
                 {{ baseName(f.path) }}
               </span>
-              <span v-if="dirOf(f.path)" class="truncate text-[10px] text-neutral-400">
+              <span v-if="dirOf(f.path)" class="truncate text-micro text-neutral-500">
                 {{ dirOf(f.path) }}
               </span>
             </span>
@@ -273,15 +273,15 @@ const needsSettings = computed(
     </div>
 
     <!-- 改动文件：默认折叠 -->
-    <div v-if="part.changed.length > 0" class="overflow-hidden rounded-lg border border-neutral-200">
+    <div v-if="part.changed.length > 0" class="overflow-hidden rounded-lg border border-line">
       <button
-        class="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-neutral-50"
+        class="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-surface-panel"
         @click="changedOpen = !changedOpen"
       >
-        <FileDiff class="h-3.5 w-3.5 shrink-0 text-neutral-400" />
-        <span class="shrink-0 text-xs font-medium text-neutral-700">改动文件</span>
+        <FileDiff class="h-3.5 w-3.5 shrink-0 text-neutral-500" />
+        <span class="shrink-0 text-body-sm font-medium text-neutral-700">改动文件</span>
         <span
-          class="shrink-0 rounded border border-neutral-200 bg-neutral-50 px-1.5 py-0.5 text-[10px] text-neutral-500"
+          class="shrink-0 rounded border border-line bg-surface-panel px-1.5 py-0.5 text-micro text-neutral-500"
         >
           {{ part.changed.length }} 个文件
         </span>
@@ -289,7 +289,7 @@ const needsSettings = computed(
         <!-- 增删行数：只有局部替换能算，任一个整文件写入时整段不显示合计 -->
         <span
           v-if="changedDelta"
-          class="shrink-0 rounded border border-neutral-200 bg-neutral-50 px-1.5 py-0.5 font-mono text-[10px] tabular-nums"
+          class="shrink-0 rounded border border-line bg-surface-panel px-1.5 py-0.5 font-mono text-micro tabular-nums"
         >
           <span class="text-emerald-600">+{{ changedDelta.added }}</span>
           <span class="ml-1 text-red-500">-{{ changedDelta.removed }}</span>
@@ -307,20 +307,20 @@ const needsSettings = computed(
           <button
             v-for="f in part.changed"
             :key="f.path"
-            class="flex min-w-0 cursor-pointer items-center gap-2 rounded-md border border-neutral-200 bg-white px-2.5 py-2 text-left transition-colors hover:border-neutral-300 hover:bg-neutral-50"
+            class="flex min-w-0 cursor-pointer items-center gap-2 rounded-md border border-line bg-white px-2.5 py-2 text-left transition-colors hover:border-line-strong hover:bg-surface-panel"
             :title="f.path"
             @click="openArtifact(f.path)"
           >
-            <FileText class="h-4 w-4 shrink-0 text-neutral-400" />
+            <FileText class="h-4 w-4 shrink-0 text-neutral-500" />
             <span class="flex min-w-0 flex-1 flex-col">
-              <span class="truncate text-xs font-medium text-neutral-800">
+              <span class="truncate text-body-sm font-medium text-neutral-800">
                 {{ baseName(f.path) }}
               </span>
-              <span v-if="dirOf(f.path)" class="truncate text-[10px] text-neutral-400">
+              <span v-if="dirOf(f.path)" class="truncate text-micro text-neutral-500">
                 {{ dirOf(f.path) }}
               </span>
             </span>
-            <span v-if="f.count > 1" class="shrink-0 font-mono text-[10px] text-neutral-400">
+            <span v-if="f.count > 1" class="shrink-0 font-mono text-micro text-neutral-500">
               ×{{ f.count }}
             </span>
           </button>
@@ -338,18 +338,18 @@ const needsSettings = computed(
   <div v-else-if="part.type === 'ask-result'" class="min-w-0 max-w-full">
     <!-- 胶囊 -->
     <button
-      class="inline-flex max-w-full cursor-pointer items-center gap-2 rounded-full border border-neutral-200 bg-white px-3 py-1.5 text-xs transition-colors hover:bg-neutral-50"
+      class="inline-flex max-w-full cursor-pointer items-center gap-2 rounded-full border border-line bg-white px-3 py-1.5 text-body-sm transition-colors hover:bg-surface-panel"
       :title="askOpen ? '收起' : '展开'"
       @click="askOpen = !askOpen"
     >
-      <MessageCircleQuestion class="h-3.5 w-3.5 shrink-0 text-neutral-400" />
-      <span class="shrink-0 text-neutral-400">提问回答：</span>
+      <MessageCircleQuestion class="h-3.5 w-3.5 shrink-0 text-neutral-500" />
+      <span class="shrink-0 text-neutral-500">提问回答：</span>
       <span class="min-w-0 truncate text-neutral-700">
         {{ part.answers.length > 0 ? part.answers.join('、') : '（已跳过）' }}
       </span>
       <ChevronDown
         v-if="part.options.length > 0"
-        class="h-3.5 w-3.5 shrink-0 text-neutral-400 transition-transform"
+        class="h-3.5 w-3.5 shrink-0 text-neutral-500 transition-transform"
         :class="askOpen && 'rotate-180'"
       />
     </button>
@@ -357,20 +357,20 @@ const needsSettings = computed(
     <!-- 展开：题干 + 全部选项 -->
     <div
       v-if="askOpen && part.options.length > 0"
-      class="mt-2 max-w-full rounded-xl border border-neutral-200 bg-white p-3"
+      class="mt-2 max-w-full rounded-xl border border-line bg-white p-3"
     >
       <div class="flex items-start gap-2">
-        <MessageCircleQuestion class="mt-0.5 h-3.5 w-3.5 shrink-0 text-neutral-400" />
-        <span class="text-xs font-medium text-neutral-800">提问</span>
+        <MessageCircleQuestion class="mt-0.5 h-3.5 w-3.5 shrink-0 text-neutral-500" />
+        <span class="text-body-sm font-medium text-neutral-800">提问</span>
       </div>
 
       <div class="mt-2 flex items-start gap-2">
         <span
-          class="shrink-0 rounded border border-neutral-200 bg-neutral-50 px-1.5 py-0.5 text-[10px] text-neutral-500"
+          class="shrink-0 rounded border border-line bg-surface-panel px-1.5 py-0.5 text-micro text-neutral-500"
         >
           {{ part.kind === 'multi' ? '多选' : part.kind === 'text' ? '填空' : '单选' }}
         </span>
-        <span class="min-w-0 flex-1 text-xs leading-5 text-neutral-700">{{ part.question }}</span>
+        <span class="min-w-0 flex-1 text-body-sm leading-5 text-neutral-700">{{ part.question }}</span>
       </div>
 
       <div class="mt-2.5 flex flex-col gap-1.5">
@@ -381,7 +381,7 @@ const needsSettings = computed(
           :class="
             part.selected.includes(opt.value)
               ? 'border-neutral-400 bg-neutral-100'
-              : 'border-neutral-200 bg-white'
+              : 'border-line bg-white'
           "
         >
           <!-- 选中标记：单选圆点 / 多选方块；未选中只有外框 -->
@@ -391,7 +391,7 @@ const needsSettings = computed(
               part.kind === 'multi' ? 'rounded-[3px]' : 'rounded-full',
               part.selected.includes(opt.value)
                 ? 'border-neutral-700'
-                : 'border-neutral-300',
+                : 'border-line-strong',
             ]"
           >
             <span
@@ -400,7 +400,7 @@ const needsSettings = computed(
               :class="part.kind === 'multi' ? 'h-2 w-2 rounded-[1px]' : 'h-2 w-2 rounded-full'"
             />
           </span>
-          <span class="min-w-0 flex-1 text-xs leading-5 text-neutral-700">{{ opt.label }}</span>
+          <span class="min-w-0 flex-1 text-body-sm leading-5 text-neutral-700">{{ opt.label }}</span>
         </div>
       </div>
     </div>
@@ -409,13 +409,13 @@ const needsSettings = computed(
 <!-- 错误卡 -->
   <div
     v-else-if="isError"
-    class="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-[13px] text-red-600"
+    class="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-body text-red-600"
   >
     <AlertCircle class="mt-0.5 h-4 w-4 shrink-0" />
     <span class="min-w-0 flex-1 break-words">{{ part.text || '生成失败' }}</span>
     <button
       v-if="allowRetry && !needsSettings"
-      class="flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-red-200 bg-white px-2 text-xs text-red-600 hover:bg-red-100"
+      class="flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-red-200 bg-white px-2 text-body-sm text-red-600 hover:bg-red-100"
       title="重新生成"
       @click="emit('retry')"
     >

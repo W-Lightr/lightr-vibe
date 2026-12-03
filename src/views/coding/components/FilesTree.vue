@@ -71,11 +71,11 @@ async function refresh() {
   <div class="flex h-full flex-col">
     <template v-if="project">
       <!-- 项目头：名称 + 刷新按钮 -->
-      <div class="flex shrink-0 items-center gap-1.5 px-2 py-1.5 text-[13px] text-neutral-700">
+      <div class="flex shrink-0 items-center gap-1.5 px-2 py-1.5 text-body-lg text-neutral-700">
         <FolderOpen class="h-4 w-4 shrink-0 text-neutral-500" />
         <span class="min-w-0 flex-1 truncate" :title="project.rootPath">{{ project.name }}</span>
         <button
-          class="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded text-neutral-400 hover:bg-neutral-200 hover:text-neutral-600"
+          class="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded text-neutral-500 hover:bg-neutral-200 hover:text-neutral-700"
           title="刷新文件树"
           @click="refresh"
         >
@@ -88,7 +88,7 @@ async function refresh() {
         <!-- 根目录 loading -->
         <div
           v-if="controller.isLoading(project.rootPath)"
-          class="flex items-center gap-1.5 px-2 py-1 text-[11px] text-neutral-400"
+          class="flex items-center gap-1.5 px-2 py-1 text-body-sm text-neutral-500"
         >
           <LoaderCircle class="h-3 w-3 animate-spin text-blue-500" />
           加载中…
@@ -97,11 +97,11 @@ async function refresh() {
         <!-- 根目录错误：行内红色提示 + 重试 -->
         <div
           v-else-if="rootError"
-          class="flex items-center gap-1.5 px-2 py-1 text-[11px] text-red-500"
+          class="flex items-center gap-1.5 px-2 py-1 text-body-sm text-red-500"
         >
           <span class="min-w-0 flex-1 truncate">{{ rootError }}</span>
           <button
-            class="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded text-neutral-400 hover:bg-neutral-200 hover:text-neutral-600"
+            class="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded text-neutral-500 hover:bg-neutral-200 hover:text-neutral-700"
             title="重试"
             @click="controller.retry(project.rootPath)"
           >
@@ -112,7 +112,7 @@ async function refresh() {
         <!-- 空项目 -->
         <p
           v-else-if="rootEntries && rootEntries.length === 0"
-          class="px-2 py-1.5 text-[11px] text-neutral-400"
+          class="px-2 py-1.5 text-body-sm text-neutral-500"
         >
           空文件夹
         </p>
@@ -130,6 +130,6 @@ async function refresh() {
       </div>
     </template>
 
-    <p v-else class="px-2 py-3 text-[11px] text-neutral-400">当前会话没有关联的工作区</p>
+    <p v-else class="px-2 py-3 text-body-sm text-neutral-500">当前会话没有关联的工作区</p>
   </div>
 </template>

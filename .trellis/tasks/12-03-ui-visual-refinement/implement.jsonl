@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/frontend/ui-style.md", "reason": "现有视觉语言基线；本次要在其基础上重写排版、表面、阴影与 naive-ui 边界"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "组件组织与 props/emit 约定，改造时不得改变组件契约"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "提交前的代码标准与验证命令（pnpm build）"}
+{"file": ".trellis/spec/frontend/directory-structure.md", "reason": "确认样式与组件的放置位置，token 统一放 assets/main.css"}

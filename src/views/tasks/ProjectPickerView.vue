@@ -188,7 +188,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="flex h-full flex-col bg-white">
+  <div class="flex h-full flex-col bg-surface-app">
     <!--
       单条 header：返回 / 标题 —— 搜索 —— 全部项目 · 新建 · 窗口三键。
 
@@ -197,31 +197,31 @@ onMounted(async () => {
     -->
     <header
       data-drag-region
-      class="flex h-12 shrink-0 items-center gap-2 border-b border-neutral-200 pr-2 pl-4"
+      class="flex h-12 shrink-0 items-center gap-2 border-b border-line pr-2 pl-4"
     >
       <button
-        class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-700"
+        class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-surface-hover hover:text-neutral-700"
         title="返回编码工作区"
         data-no-drag
         @click="goBack"
       >
         <ArrowLeft class="h-4 w-4" />
       </button>
-      <ListTodo class="h-4 w-4 shrink-0 text-neutral-400" />
-      <h1 class="shrink-0 text-[13px] font-medium text-neutral-800">待办任务</h1>
+      <ListTodo class="h-4 w-4 shrink-0 text-neutral-500" />
+      <h1 class="shrink-0 text-title font-semibold text-neutral-900">待办任务</h1>
       <div class="relative w-[240px]" data-no-drag>
         <Search
-          class="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-neutral-400"
+          class="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-neutral-500"
         />
         <input
           v-model="query"
           placeholder="搜索项目…"
-          class="h-8 w-full rounded-md border border-neutral-200 bg-white pr-2 pl-7 text-[12px] text-neutral-700 outline-none placeholder:text-neutral-400 focus:border-blue-400"
+          class="field-focus h-8 w-full rounded-lg border border-line bg-surface-raised pr-2 pl-7 text-body-sm text-neutral-700 outline-none placeholder:text-neutral-500"
         />
       </div>
       <span class="flex-1" />
       <button
-        class="flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-neutral-200 px-3 text-[12px] text-neutral-600 transition-colors hover:bg-neutral-100"
+        class="flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-line px-3 text-body-sm text-neutral-700 transition-colors hover:bg-surface-hover"
         type="button"
         data-no-drag
         @click="openAll"
@@ -230,7 +230,7 @@ onMounted(async () => {
         全部项目
       </button>
       <button
-        class="flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full bg-neutral-900 px-3 text-[12px] text-white transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-40"
+        class="flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-neutral-900 px-3 text-body-sm text-white transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-40"
         :disabled="noProjects"
         data-no-drag
         @click="openCreate"
@@ -241,14 +241,14 @@ onMounted(async () => {
       <WindowControls />
     </header>
 
-    <main class="min-h-0 flex-1 overflow-y-auto bg-white p-4">
+    <main class="min-h-0 flex-1 overflow-y-auto bg-surface-app p-5">
       <!-- 没有任何项目：引导打开文件夹 -->
       <div v-if="noProjects" class="flex h-full flex-col items-center justify-center gap-2 text-center">
-        <p class="text-xs text-neutral-400">
+        <p class="text-body-sm text-neutral-500">
           {{ pickAvailable ? '还没有打开任何文件夹' : '还没有打开任何文件夹（桌面端可打开）' }}
         </p>
         <button
-          class="flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-neutral-200 px-2.5 text-[12px] text-neutral-600 transition-colors hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-40"
+          class="flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-line px-2.5 text-body-sm text-neutral-700 transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-40"
           :disabled="!pickAvailable || picking"
           @click="openFolder"
         >
@@ -259,33 +259,33 @@ onMounted(async () => {
 
       <!-- 搜索无匹配 -->
       <div v-else-if="filteredProjects.length === 0" class="flex h-full items-center justify-center">
-        <p class="text-xs text-neutral-400">没有匹配的项目</p>
+        <p class="text-body-sm text-neutral-500">没有匹配的项目</p>
       </div>
 
       <div v-else class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
         <button
           v-for="project in filteredProjects"
           :key="project.id"
-          class="flex cursor-pointer flex-col rounded-xl border border-neutral-200 bg-white p-3 text-left transition-colors hover:border-blue-400"
+          class="card-surface flex cursor-pointer flex-col p-4 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-line-strong hover:shadow-elev-2"
           type="button"
           :title="project.rootPath"
           @click="openProject(project.id)"
         >
           <div class="flex min-w-0 items-center gap-1.5">
-            <FolderOpen class="h-4 w-4 shrink-0 text-neutral-400" />
-            <span class="min-w-0 flex-1 truncate text-[13px] font-medium text-neutral-800">
+            <FolderOpen class="h-4 w-4 shrink-0 text-neutral-500" />
+            <span class="min-w-0 flex-1 truncate text-body font-medium text-neutral-800">
               {{ project.name }}
             </span>
           </div>
-          <span class="mt-2 text-[11px] text-neutral-500">
+          <span class="mt-2 text-caption text-neutral-500">
             {{ totalOf(countsOf(project.id)) }} 个任务
           </span>
-          <div class="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10px]">
+          <div class="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-micro">
             <template v-for="(col, index) in countColumns" :key="col.id">
-              <span :class="countsOf(project.id)[col.id] > 0 ? 'text-neutral-600' : 'text-neutral-400'">
+              <span :class="countsOf(project.id)[col.id] > 0 ? 'text-neutral-700' : 'text-neutral-500'">
                 {{ col.label }} {{ countsOf(project.id)[col.id] }}
               </span>
-              <span v-if="index < countColumns.length - 1" class="text-neutral-300">·</span>
+              <span v-if="index < countColumns.length - 1" class="text-neutral-400">·</span>
             </template>
           </div>
         </button>

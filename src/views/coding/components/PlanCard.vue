@@ -30,9 +30,9 @@ function badgeClass(status: AcpPlanEntryStatus | undefined): string {
       return 'bg-emerald-50 text-emerald-600 border-emerald-200'
     case 'cancelled':
       // 中性徽章：已取消 ≠ 待办，也 ≠ 成功
-      return 'bg-neutral-50 text-neutral-400 border-neutral-200'
+      return 'bg-surface-panel text-neutral-500 border-line'
     default:
-      return 'bg-neutral-100 text-neutral-500 border-neutral-200'
+      return 'bg-neutral-100 text-neutral-500 border-line'
   }
 }
 
@@ -44,17 +44,17 @@ const completedCount = computed(
 <template>
   <div
     v-if="entries.length"
-    class="mb-4 overflow-hidden rounded-xl border border-neutral-200 bg-white"
+    class="mb-4 overflow-hidden rounded-xl border border-line bg-white"
   >
     <div class="flex items-center justify-between border-b border-neutral-100 px-3.5 py-2">
-      <span class="text-xs font-medium text-neutral-700">计划</span>
-      <span class="text-[11px] text-neutral-400">{{ completedCount }}/{{ entries.length }}</span>
+      <span class="text-body-sm font-medium text-neutral-700">计划</span>
+      <span class="text-caption text-neutral-500">{{ completedCount }}/{{ entries.length }}</span>
     </div>
     <ul class="divide-y divide-neutral-50">
       <li
         v-for="(entry, i) in entries"
         :key="i"
-        class="flex items-start gap-2.5 px-3.5 py-2 text-[13px]"
+        class="flex items-start gap-2.5 px-3.5 py-2 text-body"
       >
         <!-- 状态图标：进行中转圈 / 完成勾 / 待办空圈 -->
         <Loader2
@@ -69,13 +69,13 @@ const completedCount = computed(
 
         <span
           class="flex-1 leading-6"
-          :class="entry.status === 'completed' ? 'text-neutral-400 line-through' : 'text-neutral-700'"
+          :class="entry.status === 'completed' ? 'text-neutral-500 line-through' : 'text-neutral-700'"
         >
           {{ entry.content }}
         </span>
 
         <span
-          class="mt-0.5 shrink-0 rounded-md border px-1.5 py-0.5 text-[10px] font-medium"
+          class="mt-0.5 shrink-0 rounded-md border px-1.5 py-0.5 text-micro font-medium"
           :class="badgeClass(entry.status)"
         >
           {{ statusLabel(entry.status) }}

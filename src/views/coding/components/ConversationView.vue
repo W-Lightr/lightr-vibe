@@ -74,7 +74,13 @@ watch(showBackToLatest, (visible) => {
  * - 进度可折叠，尾部回答恒可见
  */
 type Block =
-  | { kind: 'user'; key: string; message: Session['messages'][number] }
+  | {
+      kind: 'user'
+      key: string
+      message: Session['messages'][number]
+      /** 该消息之后的对话条数：编辑发送会将这些对话一并删除 */
+      laterCount: number
+    }
   | {
       kind: 'turn'
       key: string
@@ -136,10 +142,16 @@ const blocks = computed<Block[]>(() => {
     turn = []
   }
 
-  for (const m of msgs) {
+  for (let i = 0; i < msgs.length; i += 1) {
+    const m = msgs[i]
     if (m.role === 'user') {
       flushTurn(false)
-      out.push({ kind: 'user', key: m.id, message: m })
+      out.push({
+        kind: 'user',
+        key: m.id,
+        message: m,
+        laterCount: msgs.length - i - 1,
+      })
       continue
     }
     turn.push(m)
@@ -231,10 +243,14 @@ const lastTurnStreaming = computed(() => {
   return false
 })
 
-const { regenerate, fork } = useConversation()
+const { regenerate, fork, editAndResend } = useConversation()
 
 function onRegenerate(block: Extract<Block, { kind: 'turn' }>) {
   regenerate(props.session.id, block.lastMessageId)
+}
+
+function onEditResend(block: Extract<Block, { kind: 'user' }>, content: string) {
+  editAndResend(props.session.id, block.message.id, content)
 }
 
 function onFork(block: Extract<Block, { kind: 'turn' }>) {
@@ -248,7 +264,13 @@ function onFork(block: Extract<Block, { kind: 'turn' }>) {
     <div ref="listRef" class="no-scrollbar h-full overflow-y-auto" @scroll="onScroll">
       <div class="mx-auto max-w-3xl px-6 py-6">
         <template v-for="block in blocks" :key="block.key">
-          <MessageItem v-if="block.kind === 'user'" :message="block.message" />
+          <MessageItem
+            v-if="block.kind === 'user'"
+            :message="block.message"
+            :editable="!generating"
+            :later-count="block.laterCount"
+            @edit-resend="onEditResend(block, $event)"
+          />
           <AssistantTurn
             v-else
             :parts="toContentParts(block.messages)"
@@ -266,10 +288,10 @@ function onFork(block: Extract<Block, { kind: 'turn' }>) {
         </template>
 
         <!-- 空会话引导 -->
-        <div v-if="session.messages.length === 0" class="flex flex-col items-center gap-3 pt-28 text-neutral-400">
-          <MessageSquarePlus class="h-8 w-8 text-neutral-300" />
-          <p class="text-sm">开始一段新的对话</p>
-          <p class="text-xs">
+        <div v-if="session.messages.length === 0" class="flex flex-col items-center gap-3 pt-28 text-neutral-500">
+          <MessageSquarePlus class="h-8 w-8 text-neutral-400" />
+          <p class="text-title-sm font-medium text-neutral-700">开始一段新的对话</p>
+          <p class="text-body-sm text-neutral-500">
             {{ isTauri() ? '由 OpenCode Agent 提供真实回复' : '当前为本地 Mock 服务，回复内容仅用于界面演示' }}
           </p>
         </div>
@@ -284,7 +306,7 @@ function onFork(block: Extract<Block, { kind: 'turn' }>) {
         -->
         <div
           v-if="generating && !lastTurnStreaming"
-          class="mb-4 flex items-center gap-1.5 text-xs text-neutral-400"
+          class="mb-4 flex items-center gap-1.5 text-body-sm text-neutral-500"
         >
           <span class="typing-dots" aria-hidden="true" title="正在生成">
             <span />
@@ -299,7 +321,7 @@ function onFork(block: Extract<Block, { kind: 'turn' }>) {
     <button
       v-if="showBackToLatest"
       type="button"
-      class="absolute bottom-4 left-1/2 flex h-8 w-8 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full border border-neutral-200 bg-white text-neutral-500 shadow-sm hover:bg-neutral-50"
+      class="absolute bottom-4 left-1/2 flex h-8 w-8 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full border border-line bg-white text-neutral-500 shadow-elev-1 hover:bg-surface-panel"
       :title="backToLatestLabel"
       :aria-label="backToLatestLabel"
       @mouseenter="hoverBackToLatest = true"

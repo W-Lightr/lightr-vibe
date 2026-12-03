@@ -250,7 +250,7 @@ onBeforeUnmount(() => {
             <WorkspaceHeader :session="activeSession" />
             <ConversationView :key="activeSession.id" :session="activeSession" />
             <!-- 终端抽屉：深色底避免 loading 占位与终端主题之间闪白 -->
-            <div v-if="terminalVisible" class="h-60 shrink-0 border-t border-neutral-200 bg-neutral-900">
+            <div v-if="terminalVisible" class="h-60 shrink-0 border-t border-line bg-neutral-900">
               <TerminalPanel />
             </div>
             <MessageComposer :session-id="activeSession.id" />
@@ -260,11 +260,13 @@ onBeforeUnmount(() => {
           <FileEditorView v-else-if="activeTab?.kind === 'file'" :key="activeTab.id" :tab="activeTab" />
 
           <!-- 无打开标签：空白引导 -->
-          <div v-else class="flex flex-1 flex-col items-center justify-center gap-3 text-neutral-400">
-            <MessageSquarePlus class="h-8 w-8 text-neutral-300" />
-            <p class="text-sm">没有打开的标签</p>
+          <div v-else class="flex flex-1 flex-col items-center justify-center gap-4 text-neutral-500">
+            <span class="flex h-12 w-12 items-center justify-center rounded-xl border border-line-subtle bg-surface-raised shadow-elev-1">
+              <MessageSquarePlus class="h-5 w-5 text-neutral-500" />
+            </span>
+            <p class="text-title-sm font-medium text-neutral-700">没有打开的标签</p>
             <button
-              class="cursor-pointer rounded-md border border-neutral-200 bg-white px-3 py-1.5 text-xs text-neutral-600 hover:bg-neutral-50"
+              class="cursor-pointer rounded-lg border border-line bg-surface-raised px-4 py-2 text-body-sm text-neutral-700 shadow-elev-1 transition-colors hover:bg-surface-hover"
               @click="createSession"
             >
               新建会话

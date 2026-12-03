@@ -34,15 +34,15 @@ function openChild() {
 <template>
   <button
     type="button"
-    class="w-full rounded-md border border-neutral-200 bg-white px-2.5 py-2 text-left transition-colors"
-    :class="childSession ? 'cursor-pointer hover:bg-neutral-50' : 'cursor-not-allowed opacity-40'"
+    class="w-full rounded-md border border-line bg-white px-2.5 py-2 text-left transition-colors"
+    :class="childSession ? 'cursor-pointer hover:bg-surface-panel' : 'cursor-not-allowed opacity-40'"
     :disabled="!childSession"
     :title="childSession ? '查看子任务详情' : '子会话已不可用'"
     @click="openChild"
   >
     <div class="flex min-w-0 items-center gap-1.5">
       <span
-        class="flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px]"
+        class="flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-micro"
         :class="delegationStatusClass(record.status)"
       >
         <LoaderCircle v-if="record.status === 'running'" class="h-3 w-3 animate-spin" />
@@ -51,14 +51,14 @@ function openChild() {
         <Square v-else class="h-2.5 w-2.5" />
         {{ delegationStatusText(record.status) }}
       </span>
-      <span class="flex min-w-0 flex-1 items-center gap-1 text-[11px] text-neutral-500">
-        <Cpu class="h-3 w-3 shrink-0 text-neutral-400" />
+      <span class="flex min-w-0 flex-1 items-center gap-1 text-caption text-neutral-500">
+        <Cpu class="h-3 w-3 shrink-0 text-neutral-500" />
         <span class="truncate">{{ engineName }}</span>
       </span>
-      <span class="shrink-0 font-mono text-[10px] text-neutral-400">#{{ record.taskId.slice(0, 8) }}</span>
+      <span class="shrink-0 font-mono text-micro text-neutral-500">#{{ record.taskId.slice(0, 8) }}</span>
     </div>
-    <p class="mt-1.5 truncate text-xs text-neutral-700" :title="record.task">{{ record.task }}</p>
-    <div class="mt-1 flex items-center justify-between gap-2 text-[10px] text-neutral-400">
+    <p class="mt-1.5 truncate text-body-sm text-neutral-700" :title="record.task">{{ record.task }}</p>
+    <div class="mt-1 flex items-center justify-between gap-2 text-micro text-neutral-500">
       <span>耗时 {{ duration }}</span>
       <span v-if="!childSession">子会话已不可用</span>
     </div>

@@ -13,8 +13,136 @@ import { getAppWindow } from './utils/window'
  * - 对话框与消息图标统一深灰，消息底色统一白色，避免彩色块。
  * 业务表单里的主色控件不受影响。
  */
+const FONT_SANS =
+  '"Inter Variable", "Noto Sans SC Variable", "Segoe UI Variable Text", ' +
+  '"Segoe UI", -apple-system, BlinkMacSystemFont, "PingFang SC", ' +
+  '"Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", ' +
+  '"Noto Sans SC", system-ui, sans-serif'
+
+const FONT_MONO =
+  '"JetBrains Mono Variable", "Cascadia Code", "Cascadia Mono", ui-monospace, ' +
+  'SFMono-Regular, Menlo, Consolas, monospace'
+
 const themeOverrides: GlobalThemeOverrides = {
+  common: {
+    fontFamily: FONT_SANS,
+    fontFamilyMono: FONT_MONO,
+    fontSize: '14px',
+    fontSizeSmall: '13px',
+    fontSizeMedium: '14px',
+    borderRadius: '8px',
+    borderRadiusSmall: '6px',
+    heightMedium: '34px',
+    heightSmall: '30px',
+    primaryColor: '#3b82f6',
+    primaryColorHover: '#2563eb',
+    primaryColorPressed: '#1d4ed8',
+    primaryColorSuppl: '#3b82f6',
+    textColorBase: '#262626',
+    textColor1: '#171717',
+    textColor2: '#404040',
+    textColor3: '#737373',
+    placeholderColor: '#8a8a8a',
+    borderColor: 'rgba(17, 24, 39, 0.12)',
+    dividerColor: 'rgba(17, 24, 39, 0.08)',
+    inputColor: '#ffffff',
+    popoverColor: '#ffffff',
+    cardColor: '#ffffff',
+    modalColor: '#ffffff',
+    bodyColor: '#ffffff',
+    boxShadow1:
+      '0 4px 12px -2px rgba(16, 24, 40, 0.08), 0 2px 4px -2px rgba(16, 24, 40, 0.04)',
+    boxShadow2:
+      '0 4px 12px -2px rgba(16, 24, 40, 0.08), 0 2px 4px -2px rgba(16, 24, 40, 0.04)',
+    boxShadow3:
+      '0 16px 40px -12px rgba(16, 24, 40, 0.18), 0 6px 16px -8px rgba(16, 24, 40, 0.10)',
+  },
+  Input: {
+    borderRadius: '8px',
+    border: '1px solid rgba(17, 24, 39, 0.10)',
+    borderHover: '1px solid rgba(17, 24, 39, 0.16)',
+    borderFocus: '1px solid #3b82f6',
+    boxShadowFocus: '0 0 0 3px rgba(59, 130, 246, 0.16)',
+    color: '#ffffff',
+    colorFocus: '#ffffff',
+    textColor: '#262626',
+    placeholderColor: '#8a8a8a',
+    heightMedium: '34px',
+    heightSmall: '30px',
+    fontSizeMedium: '14px',
+    fontSizeSmall: '13px',
+  },
+  InternalSelection: {
+    borderRadius: '8px',
+    border: '1px solid rgba(17, 24, 39, 0.10)',
+    borderHover: '1px solid rgba(17, 24, 39, 0.16)',
+    borderActive: '1px solid rgba(17, 24, 39, 0.16)',
+    borderFocus: '1px solid #3b82f6',
+    boxShadowFocus: '0 0 0 3px rgba(59, 130, 246, 0.16)',
+    boxShadowHover: 'none',
+    boxShadowActive: 'none',
+    color: '#ffffff',
+    colorActive: '#ffffff',
+    textColor: '#262626',
+    placeholderColor: '#8a8a8a',
+    arrowColor: '#737373',
+    heightMedium: '34px',
+    heightSmall: '30px',
+    fontSizeMedium: '14px',
+    fontSizeSmall: '13px',
+  },
+  Popover: {
+    borderRadius: '10px',
+    color: '#ffffff',
+    textColor: '#262626',
+    padding: '8px',
+    boxShadow:
+      '0 4px 12px -2px rgba(16, 24, 40, 0.08), 0 2px 4px -2px rgba(16, 24, 40, 0.04)',
+  },
+  Dropdown: {
+    borderRadius: '10px',
+    color: '#ffffff',
+    optionHeightMedium: '32px',
+    optionHeightSmall: '28px',
+    fontSizeMedium: '14px',
+    fontSizeSmall: '13px',
+    optionTextColor: '#404040',
+    optionTextColorHover: '#171717',
+    optionTextColorActive: '#171717',
+    optionColorHover: 'rgba(17, 24, 39, 0.045)',
+    optionColorActive: 'rgba(17, 24, 39, 0.075)',
+    dividerColor: 'rgba(17, 24, 39, 0.08)',
+    groupHeaderTextColor: '#737373',
+    padding: '4px',
+  },
+  Tooltip: {
+    borderRadius: '6px',
+    color: '#262626',
+    textColor: '#ffffff',
+    padding: '4px 8px',
+  },
+  Dialog: {
+    borderRadius: '12px',
+    color: '#ffffff',
+    textColor: '#404040',
+    titleTextColor: '#171717',
+    titleFontSize: '16px',
+    titleFontWeight: '600',
+    fontSize: '14px',
+    boxShadow:
+      '0 16px 40px -12px rgba(16, 24, 40, 0.18), 0 6px 16px -8px rgba(16, 24, 40, 0.10)',
+    iconColor: '#171717',
+    iconColorInfo: '#171717',
+    iconColorSuccess: '#171717',
+    iconColorWarning: '#171717',
+    iconColorError: '#171717',
+  },
   Button: {
+    borderRadiusTiny: '6px',
+    borderRadiusSmall: '6px',
+    borderRadiusMedium: '8px',
+    borderRadiusLarge: '10px',
+    fontWeight: '500',
     colorWarning: '#171717',
     colorHoverWarning: '#262626',
     colorPressedWarning: '#0a0a0a',
@@ -27,13 +155,6 @@ const themeOverrides: GlobalThemeOverrides = {
     textColorHoverWarning: '#ffffff',
     textColorPressedWarning: '#ffffff',
     textColorFocusWarning: '#ffffff',
-  },
-  Dialog: {
-    iconColor: '#171717',
-    iconColorInfo: '#171717',
-    iconColorSuccess: '#171717',
-    iconColorWarning: '#171717',
-    iconColorError: '#171717',
   },
   Message: {
     colorInfo: '#ffffff',
@@ -91,7 +212,7 @@ onBeforeUnmount(() => {
   <NConfigProvider class="h-full" :theme-overrides="themeOverrides">
     <NMessageProvider>
       <NDialogProvider>
-        <div class="h-screen overflow-hidden bg-white text-neutral-800">
+        <div class="h-screen overflow-hidden bg-surface-app text-neutral-700">
           <RouterView />
         </div>
       </NDialogProvider>

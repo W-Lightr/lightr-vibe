@@ -94,20 +94,20 @@ const onOption = (opt: AcpPermissionOption) => run(() => respondOption(props.eve
         class="h-4 w-4 shrink-0"
         :class="defaultToNo ? 'text-amber-500' : 'text-blue-500'"
       />
-      <span class="shrink-0 text-[13px] font-medium text-neutral-800">{{ title }}</span>
-      <span v-if="target" class="min-w-0 flex-1 truncate text-[12px] text-neutral-400" :title="target">
+      <span class="shrink-0 text-body font-medium text-neutral-800">{{ title }}</span>
+      <span v-if="target" class="min-w-0 flex-1 truncate text-body-sm text-neutral-500" :title="target">
         {{ target }}
       </span>
       <span v-else class="flex-1" />
       <span
         v-if="queuedCount && queuedCount > 0"
-        class="shrink-0 rounded-md bg-neutral-100 px-1.5 py-0.5 text-[10px] tabular-nums text-neutral-500"
+        class="shrink-0 rounded-md bg-neutral-100 px-1.5 py-0.5 text-micro tabular-nums text-neutral-500"
       >
         还有 {{ queuedCount }} 个
       </span>
       <button
         v-if="hasDetail"
-        class="flex shrink-0 cursor-pointer items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11px] text-neutral-400 hover:bg-neutral-100 hover:text-neutral-600"
+        class="flex shrink-0 cursor-pointer items-center gap-0.5 rounded-md px-1.5 py-0.5 text-caption text-neutral-500 hover:bg-surface-hover hover:text-neutral-700"
         @click="detailOpen = !detailOpen"
       >
         <ChevronRight class="h-3 w-3 transition-transform" :class="detailOpen && 'rotate-90'" />
@@ -118,7 +118,7 @@ const onOption = (opt: AcpPermissionOption) => run(() => respondOption(props.eve
     <!-- 理由（_meta.permission.description，一行，若有） -->
     <p
       v-if="description && !detailOpen"
-      class="mt-0.5 truncate pl-6 text-[11px] text-neutral-400"
+      class="mt-0.5 truncate pl-6 text-caption text-neutral-500"
       :title="description"
     >
       {{ description }}
@@ -126,31 +126,31 @@ const onOption = (opt: AcpPermissionOption) => run(() => respondOption(props.eve
 
     <!-- 详情（默认收起）：命令 / diff / 授予内容 / 原始参数 -->
     <div v-if="detailOpen" class="mt-1.5 space-y-1.5 pl-6">
-      <div v-if="command" class="rounded-md border border-neutral-200 bg-neutral-50 p-2">
-        <pre class="max-h-32 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-5 text-neutral-700">{{ command }}</pre>
+      <div v-if="command" class="rounded-md border border-line bg-surface-panel p-2">
+        <pre class="max-h-32 overflow-auto whitespace-pre-wrap break-all font-mono text-caption leading-5 text-neutral-700">{{ command }}</pre>
       </div>
       <DiffPreview v-if="diff" :diff="diff" />
-      <div v-if="hasAnyChanges" class="rounded-md border border-neutral-200 bg-neutral-50 p-2">
-        <div class="mb-1 text-[11px] text-neutral-400">选中后会授予</div>
+      <div v-if="hasAnyChanges" class="rounded-md border border-line bg-surface-panel p-2">
+        <div class="mb-1 text-caption text-neutral-500">选中后会授予</div>
         <div v-for="opt in event.options" :key="opt.optionId">
           <template v-if="optionChanges[opt.optionId]?.length">
-            <div class="text-[11px] font-medium text-neutral-700">{{ optionLabel(opt) }}</div>
+            <div class="text-caption font-medium text-neutral-700">{{ optionLabel(opt) }}</div>
             <div
               v-for="(change, i) in optionChanges[opt.optionId]"
               :key="i"
-              class="flex items-start gap-2 text-[11px]"
+              class="flex items-start gap-2 text-caption"
             >
-              <span v-if="change.scope" class="shrink-0 rounded border border-neutral-300 px-1 text-[10px] text-neutral-500">
+              <span v-if="change.scope" class="shrink-0 rounded border border-line-strong px-1 text-micro text-neutral-500">
                 {{ CHANGE_SCOPE_LABEL[change.scope] }}
               </span>
-              <span class="min-w-0 break-words text-neutral-600">{{ change.description }}</span>
+              <span class="min-w-0 break-words text-neutral-700">{{ change.description }}</span>
             </div>
           </template>
         </div>
       </div>
       <pre
         v-else-if="rawJson && !command && !diff"
-        class="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-md border border-neutral-200 bg-neutral-50 p-2 font-mono text-[11px] leading-5 text-neutral-600"
+        class="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-md border border-line bg-surface-panel p-2 font-mono text-caption leading-5 text-neutral-700"
       >{{ rawJson }}</pre>
     </div>
 
@@ -160,13 +160,13 @@ const onOption = (opt: AcpPermissionOption) => run(() => respondOption(props.eve
         <button
           v-for="(opt, i) in event.options"
           :key="opt.optionId"
-          class="flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2.5 text-xs disabled:cursor-not-allowed disabled:opacity-50"
+          class="flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2.5 text-body-sm disabled:cursor-not-allowed disabled:opacity-50"
           :class="
             isEmphasized(opt, i)
               ? 'bg-neutral-900 text-white hover:bg-neutral-700'
               : isRejectOption(opt)
                 ? 'border border-red-200 bg-white text-red-600 hover:bg-red-50'
-                : 'border border-neutral-300 bg-white text-neutral-600 hover:bg-neutral-100'
+                : 'border border-line-strong bg-white text-neutral-700 hover:bg-surface-hover'
           "
           :disabled="busy"
           @click="onOption(opt)"
@@ -178,21 +178,21 @@ const onOption = (opt: AcpPermissionOption) => run(() => respondOption(props.eve
       </template>
       <template v-else>
         <button
-          class="flex h-7 cursor-pointer items-center gap-1 rounded-lg bg-neutral-900 px-2.5 text-xs text-white hover:bg-neutral-700 disabled:cursor-not-allowed disabled:opacity-50"
+          class="flex h-7 cursor-pointer items-center gap-1 rounded-lg bg-neutral-900 px-2.5 text-body-sm text-white hover:bg-neutral-700 disabled:cursor-not-allowed disabled:opacity-50"
           :disabled="busy"
           @click="onAllow"
         >
           允许一次
         </button>
         <button
-          class="flex h-7 cursor-pointer items-center gap-1 rounded-lg border border-neutral-300 bg-white px-2.5 text-xs text-neutral-600 hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-50"
+          class="flex h-7 cursor-pointer items-center gap-1 rounded-lg border border-line-strong bg-white px-2.5 text-body-sm text-neutral-700 hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-50"
           :disabled="busy"
           @click="onAllowAlways"
         >
           本会话总是允许
         </button>
         <button
-          class="flex h-7 cursor-pointer items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 text-xs text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+          class="flex h-7 cursor-pointer items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 text-body-sm text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
           :disabled="busy"
           @click="onDeny"
         >

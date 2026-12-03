@@ -74,11 +74,11 @@ watch(
 
 <template>
   <div
-    class="group flex items-start gap-2 px-3 py-2 text-xs transition-colors hover:bg-neutral-50"
-    :class="index === 0 && 'bg-neutral-50/60'"
+    class="group flex items-start gap-2 px-3 py-2 text-body-sm transition-colors hover:bg-surface-panel"
+    :class="index === 0 && 'bg-surface-panel/60'"
   >
     <span
-      class="mt-0.5 w-4 shrink-0 text-right tabular-nums text-neutral-400"
+      class="mt-0.5 w-4 shrink-0 text-right tabular-nums text-neutral-500"
       :title="index === 0 ? '下一个发送' : `队列第 ${index + 1} 条`"
     >{{ index + 1 }}</span>
 
@@ -86,7 +86,7 @@ watch(
       <span class="min-w-0 flex-1 break-words leading-5 text-neutral-700">{{ summary }}</span>
       <span
         v-if="index === 0"
-        class="mt-0.5 shrink-0 rounded bg-neutral-900 px-1.5 py-0.5 text-[10px] leading-none text-white"
+        class="mt-0.5 shrink-0 rounded bg-neutral-900 px-1.5 py-0.5 text-micro leading-none text-white"
       >下一个发送</span>
     </template>
     <textarea
@@ -94,7 +94,7 @@ watch(
       ref="editEl"
       v-model="editText"
       rows="2"
-      class="min-w-0 flex-1 resize-none rounded-md border border-neutral-300 bg-white px-2 py-1 text-xs leading-5 text-neutral-800 outline-none focus:border-neutral-500"
+      class="min-w-0 flex-1 resize-none rounded-md border border-line-strong bg-white px-2 py-1 text-body-sm leading-5 text-neutral-800 outline-none focus:border-neutral-500"
       @keydown="onEditKeydown"
       @blur="commitEdit"
     />
@@ -121,7 +121,7 @@ watch(
       <template v-else>
         <button
           v-if="index > 0"
-          class="rounded p-1 text-neutral-400 transition-colors hover:bg-neutral-200 hover:text-neutral-700"
+          class="rounded p-1 text-neutral-500 transition-colors hover:bg-neutral-200 hover:text-neutral-700"
           title="上移一位"
           @click="emit('moveUp', item.id)"
         >
@@ -129,7 +129,7 @@ watch(
         </button>
         <button
           v-if="index > 0"
-          class="rounded p-1 text-neutral-400 transition-colors hover:bg-neutral-200 hover:text-neutral-700"
+          class="rounded p-1 text-neutral-500 transition-colors hover:bg-neutral-200 hover:text-neutral-700"
           title="移到队首，本轮结束后优先发送"
           @click="emit('moveToFront', item.id)"
         >
@@ -137,14 +137,14 @@ watch(
         </button>
         <button
           v-if="editable"
-          class="rounded p-1 text-neutral-400 transition-colors hover:bg-neutral-200 hover:text-neutral-700"
+          class="rounded p-1 text-neutral-500 transition-colors hover:bg-neutral-200 hover:text-neutral-700"
           title="编辑"
           @click="startEdit"
         >
           <Pencil class="h-3.5 w-3.5" />
         </button>
         <button
-          class="rounded p-1 text-neutral-400 transition-colors hover:bg-red-50 hover:text-red-600"
+          class="rounded p-1 text-neutral-500 transition-colors hover:bg-red-50 hover:text-red-600"
           title="从队列移除"
           @click="emit('remove', item.id)"
         >

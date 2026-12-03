@@ -455,29 +455,29 @@ onBeforeUnmount(() => {
   <div
     v-if="props.open && task"
     data-no-drag
-    class="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-neutral-900/20 py-10"
+    class="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-neutral-900/25 py-10"
     @mousedown.self="emit('close')"
   >
-    <div class="w-[640px] rounded-md border border-neutral-200 bg-white">
+    <div class="w-[640px] rounded-md border border-line bg-white">
       <!-- 头部 -->
-      <div class="flex items-start gap-2 border-b border-neutral-200 px-4 py-3">
+      <div class="flex items-start gap-2 border-b border-line px-4 py-3">
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-2">
             <TaskStatusChip :task="task" size="md" />
-            <span class="truncate text-[11px] text-neutral-500">
+            <span class="truncate text-caption text-neutral-500">
               {{ project?.name ?? '项目已移除' }}
             </span>
             <span
               v-if="task.archivedAt !== null"
-              class="rounded bg-neutral-100 px-1 py-px text-[10px] text-neutral-400"
+              class="rounded bg-neutral-100 px-1 py-px text-micro text-neutral-500"
             >
               已归档
             </span>
           </div>
-          <h2 class="mt-1.5 text-[15px] font-medium leading-5 text-neutral-800">{{ task.title }}</h2>
+          <h2 class="mt-1.5 text-title-sm font-medium leading-5 text-neutral-800">{{ task.title }}</h2>
         </div>
         <button
-          class="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded text-neutral-400 hover:bg-neutral-100 hover:text-neutral-600"
+          class="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded text-neutral-500 hover:bg-surface-hover hover:text-neutral-700"
           title="关闭"
           @click="emit('close')"
         >
@@ -487,7 +487,7 @@ onBeforeUnmount(() => {
 
       <div class="max-h-[calc(100vh-240px)] overflow-y-auto px-4 py-3">
         <!-- 时间戳 -->
-        <dl class="grid grid-cols-2 gap-x-4 gap-y-1 text-[11px]">
+        <dl class="grid grid-cols-2 gap-x-4 gap-y-1 text-caption">
           <div class="flex gap-1">
             <dt class="shrink-0 text-neutral-500">创建</dt>
             <dd class="text-neutral-700">{{ formatDateTime(task.createdAt) }}</dd>
@@ -514,9 +514,9 @@ onBeforeUnmount(() => {
 
         <!-- 失败原因（启动准备失败已由工作树区 / chip 表达，这里不重复） -->
         <section v-if="showLastError" class="mt-3">
-          <h3 class="mb-1 text-[11px] font-medium text-neutral-500">失败原因</h3>
+          <h3 class="mb-1 text-caption font-medium text-neutral-500">失败原因</h3>
           <p
-            class="whitespace-pre-wrap break-words rounded-md border border-red-200 bg-red-50 px-2.5 py-2 text-[12px] leading-5 text-red-700"
+            class="whitespace-pre-wrap break-words rounded-md border border-red-200 bg-red-50 px-2.5 py-2 text-body-sm leading-5 text-red-700"
           >
             {{ task.lastError }}
           </p>
@@ -524,9 +524,9 @@ onBeforeUnmount(() => {
 
         <!-- 结果摘要 -->
         <section v-if="task.resultSummary" class="mt-3">
-          <h3 class="mb-1 text-[11px] font-medium text-neutral-500">结果摘要</h3>
+          <h3 class="mb-1 text-caption font-medium text-neutral-500">结果摘要</h3>
           <p
-            class="whitespace-pre-wrap break-words rounded-md border border-neutral-200 bg-neutral-50 px-2.5 py-2 text-[12px] leading-5 text-neutral-700"
+            class="whitespace-pre-wrap break-words rounded-md border border-line bg-surface-panel px-2.5 py-2 text-body-sm leading-5 text-neutral-700"
           >
             {{ task.resultSummary }}
           </p>
@@ -534,16 +534,16 @@ onBeforeUnmount(() => {
 
         <!-- 提示词 -->
         <section class="mt-3">
-          <h3 class="mb-1 text-[11px] font-medium text-neutral-500">提示词</h3>
+          <h3 class="mb-1 text-caption font-medium text-neutral-500">提示词</h3>
           <pre
-            class="max-h-56 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-neutral-200 bg-neutral-50 px-2.5 py-2 font-sans text-[12px] leading-5 text-neutral-700"
+            class="max-h-56 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-line bg-surface-panel px-2.5 py-2 font-sans text-body-sm leading-5 text-neutral-700"
           >{{ task.prompt || '（空）' }}</pre>
         </section>
 
         <!-- 会话 -->
-        <section class="mt-3 flex items-center gap-2 rounded-md border border-neutral-200 px-2.5 py-2">
-          <span class="shrink-0 text-[11px] text-neutral-500">会话</span>
-          <span class="min-w-0 flex-1 truncate text-[12px] text-neutral-700">
+        <section class="mt-3 flex items-center gap-2 rounded-md border border-line px-2.5 py-2">
+          <span class="shrink-0 text-caption text-neutral-500">会话</span>
+          <span class="min-w-0 flex-1 truncate text-body-sm text-neutral-700">
             {{
               task.sessionId
                 ? sessionExists
@@ -554,7 +554,7 @@ onBeforeUnmount(() => {
           </span>
           <button
             v-if="task.sessionId && sessionExists"
-            class="flex h-6 cursor-pointer items-center gap-1 rounded-md border border-neutral-200 bg-white px-2 text-[11px] text-neutral-600 hover:bg-neutral-50"
+            class="flex h-6 cursor-pointer items-center gap-1 rounded-md border border-line bg-white px-2 text-caption text-neutral-700 hover:bg-surface-panel"
             @click="openSession"
           >
             <ExternalLink class="h-3 w-3" />
@@ -562,7 +562,7 @@ onBeforeUnmount(() => {
           </button>
           <button
             v-if="canDetach"
-            class="flex h-6 cursor-pointer items-center gap-1 rounded-md border border-neutral-200 bg-white px-2 text-[11px] text-neutral-600 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-40"
+            class="flex h-6 cursor-pointer items-center gap-1 rounded-md border border-line bg-white px-2 text-caption text-neutral-700 hover:bg-surface-panel disabled:cursor-not-allowed disabled:opacity-40"
             :disabled="busy"
             title="解除任务与会话的绑定，下次启动会新建会话"
             @click="onDetach"
@@ -575,13 +575,13 @@ onBeforeUnmount(() => {
         <!-- 工作树：登记着工作树 / 有清理失败记录 / 有已保留的分支 才显示 -->
         <section
           v-if="worktreePath || worktreeCleanupFailed || canDeleteBranch"
-          class="mt-3 space-y-1 rounded-md border border-neutral-200 px-2.5 py-2"
+          class="mt-3 space-y-1 rounded-md border border-line px-2.5 py-2"
         >
-          <h3 class="text-[11px] font-medium text-neutral-500">工作树</h3>
+          <h3 class="text-caption font-medium text-neutral-500">工作树</h3>
           <div v-if="worktreePath" class="flex items-center gap-1.5">
-            <span class="shrink-0 text-[11px] text-neutral-500">路径</span>
+            <span class="shrink-0 text-caption text-neutral-500">路径</span>
             <span
-              class="min-w-0 flex-1 select-text truncate font-mono text-[11px] text-neutral-700"
+              class="min-w-0 flex-1 select-text truncate font-mono text-caption text-neutral-700"
               :title="worktreePath"
             >
               {{ worktreePath }}
@@ -596,9 +596,9 @@ onBeforeUnmount(() => {
             </button>
           </div>
           <div v-if="task.workBranch || baseSummary" class="flex items-center gap-1.5">
-            <span class="shrink-0 text-[11px] text-neutral-500">分支</span>
+            <span class="shrink-0 text-caption text-neutral-500">分支</span>
             <span
-              class="min-w-0 flex-1 select-text truncate font-mono text-[11px] text-neutral-700"
+              class="min-w-0 flex-1 select-text truncate font-mono text-caption text-neutral-700"
               :title="task.workBranch ?? undefined"
             >
               {{ task.workBranch ?? '—' }}
@@ -612,7 +612,7 @@ onBeforeUnmount(() => {
               <Check v-if="copiedKey === 'branch'" class="h-3 w-3 text-green-600" />
               <Copy v-else class="h-3 w-3" />
             </button>
-            <span v-if="baseSummary" class="shrink-0 text-[10px] text-neutral-400">
+            <span v-if="baseSummary" class="shrink-0 text-micro text-neutral-500">
               基线 {{ baseSummary }}
             </span>
             <!-- 清理失败时路径还在：删除分支属于「重试清理」，走下方 amber 区，这里不重复 -->
@@ -623,7 +623,7 @@ onBeforeUnmount(() => {
             class="flex items-start gap-1.5 rounded border border-amber-200 bg-amber-50 px-2 py-1.5"
           >
             <AlertTriangle class="mt-0.5 h-3 w-3 shrink-0 text-amber-600" />
-            <p class="min-w-0 flex-1 select-text break-words text-[11px] leading-4 text-amber-700">
+            <p class="min-w-0 flex-1 select-text break-words text-caption leading-4 text-amber-700">
               自动提交失败：<span class="font-mono">{{
                 worktreeAutocommitReason || '未知原因'
               }}</span>
@@ -635,7 +635,7 @@ onBeforeUnmount(() => {
           <!-- 自动提交成功（静默路径，只有「终态 + 分支保留」才显示）：成果在分支上 -->
           <p
             v-else-if="worktreeAutocommit === 'ok'"
-            class="text-[10px] leading-4 text-neutral-400"
+            class="text-micro leading-4 text-neutral-500"
           >
             已自动提交未保存改动到 <span class="select-text font-mono">{{ retainedBranch }}</span>
           </p>
@@ -646,7 +646,7 @@ onBeforeUnmount(() => {
           >
             <GitBranch class="mt-0.5 h-3 w-3 shrink-0 text-blue-600" />
             <div class="min-w-0 flex-1">
-              <p class="text-[11px] leading-4 text-blue-800">
+              <p class="text-caption leading-4 text-blue-800">
                 分支
                 <span class="select-text font-mono">{{ retainedBranch }}</span>
                 已保留，可用 <span class="font-mono">git log</span> /
@@ -655,7 +655,7 @@ onBeforeUnmount(() => {
               </p>
               <!-- 未提交改动是否还在取决于自动提交结果（task 10-26-worktree-autocommit）：
                    failed 已在上面 amber 区说过「已丢失」，这里只讲目录与分支的命运 -->
-              <p class="text-[10px] leading-4 text-blue-700/80">
+              <p class="text-micro leading-4 text-blue-700/80">
                 工作树目录已删除，{{ worktreeAutocommit === 'failed' ? '未提交的改动已丢失，' : '' }}仅提交进分支的内容还在。
                 删除分支后这些提交只能靠 <span class="font-mono">git fsck</span> 找回。
               </p>
@@ -663,7 +663,7 @@ onBeforeUnmount(() => {
             <NPopconfirm @positive-click="onDeleteBranch">
               <template #trigger>
                 <button
-                  class="flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-blue-300 bg-white px-2 text-[11px] text-blue-700 hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-40"
+                  class="flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-blue-300 bg-white px-2 text-caption text-blue-700 hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-40"
                   :disabled="busy"
                   title="永久删除这条已保留的分支（不可恢复）"
                 >
@@ -671,7 +671,7 @@ onBeforeUnmount(() => {
                   删除分支
                 </button>
               </template>
-              <div class="max-w-64 text-[12px] leading-5">
+              <div class="max-w-64 text-body-sm leading-5">
                 删除分支
                 <span class="font-mono">{{ retainedBranch }}</span>
                 ？<br />
@@ -688,19 +688,19 @@ onBeforeUnmount(() => {
           >
             <AlertTriangle class="h-3 w-3 shrink-0 text-amber-600" />
             <div class="min-w-0 flex-1">
-              <p class="text-[11px] leading-4 text-amber-700">工作树清理失败</p>
+              <p class="text-caption leading-4 text-amber-700">工作树清理失败</p>
               <p
                 v-if="worktreePath"
-                class="select-text break-all font-mono text-[10px] leading-4 text-amber-600/80"
+                class="select-text break-all font-mono text-micro leading-4 text-amber-600/80"
               >
                 {{ worktreePath }}
               </p>
-              <p v-else class="text-[10px] leading-4 text-amber-600/80">
+              <p v-else class="text-micro leading-4 text-amber-600/80">
                 目录已删除，清理记录未写回；重试可清掉这条记录
               </p>
             </div>
             <button
-              class="flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-amber-300 bg-white px-2 text-[11px] text-amber-700 hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-40"
+              class="flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-amber-300 bg-white px-2 text-caption text-amber-700 hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-40"
               :disabled="busy"
               title="重新尝试删除工作树目录"
               @click="onRetryWorktreeCleanup"
@@ -713,15 +713,15 @@ onBeforeUnmount(() => {
 
         <!-- 时间线（升序） -->
         <section class="mt-4">
-          <h3 class="mb-1.5 flex items-center gap-1 text-[11px] font-medium text-neutral-500">
+          <h3 class="mb-1.5 flex items-center gap-1 text-caption font-medium text-neutral-500">
             <History class="h-3 w-3" />
             时间线
           </h3>
-          <p v-if="loadingEvents" class="text-[11px] text-neutral-400">读取中…</p>
-          <p v-else-if="events.length === 0" class="text-[11px] text-neutral-400">暂无记录</p>
+          <p v-if="loadingEvents" class="text-caption text-neutral-500">读取中…</p>
+          <p v-else-if="events.length === 0" class="text-caption text-neutral-500">暂无记录</p>
           <ol v-else class="space-y-1">
-            <li v-for="event in events" :key="event.id" class="flex items-baseline gap-2 text-[11px]">
-              <span class="w-[104px] shrink-0 font-mono text-[10px] text-neutral-400">
+            <li v-for="event in events" :key="event.id" class="flex items-baseline gap-2 text-caption">
+              <span class="w-[104px] shrink-0 font-mono text-micro text-neutral-500">
                 {{ formatDateTime(event.createdAt) }}
               </span>
               <span v-if="statusParts(event)" class="min-w-0 flex-1 text-neutral-700">
@@ -730,17 +730,17 @@ onBeforeUnmount(() => {
                 {{ statusParts(event)?.to }}
               </span>
               <span v-else class="min-w-0 flex-1 text-neutral-700">{{ eventLabel(event) }}</span>
-              <span class="shrink-0 text-[10px] text-neutral-400">{{ actorLabel(event) }}</span>
+              <span class="shrink-0 text-micro text-neutral-500">{{ actorLabel(event) }}</span>
             </li>
           </ol>
         </section>
       </div>
 
       <!-- 动作区：按状态给全量动作 -->
-      <div class="flex flex-wrap items-center gap-1.5 border-t border-neutral-200 px-4 py-2.5">
+      <div class="flex flex-wrap items-center gap-1.5 border-t border-line px-4 py-2.5">
         <button
           v-if="editable"
-          class="flex h-7 cursor-pointer items-center gap-1 rounded-md border border-neutral-200 bg-white px-2.5 text-[12px] text-neutral-600 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-40"
+          class="flex h-7 cursor-pointer items-center gap-1 rounded-md border border-line bg-white px-2.5 text-body-sm text-neutral-700 hover:bg-surface-panel disabled:cursor-not-allowed disabled:opacity-40"
           :disabled="busy"
           @click="onEdit"
         >
@@ -750,7 +750,7 @@ onBeforeUnmount(() => {
 
         <button
           v-if="task.status === 'todo'"
-          class="flex h-7 cursor-pointer items-center gap-1 rounded-md border border-neutral-200 bg-white px-2.5 text-[12px] text-neutral-600 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-40"
+          class="flex h-7 cursor-pointer items-center gap-1 rounded-md border border-line bg-white px-2.5 text-body-sm text-neutral-700 hover:bg-surface-panel disabled:cursor-not-allowed disabled:opacity-40"
           :disabled="busy"
           @click="onStart"
         >
@@ -760,7 +760,7 @@ onBeforeUnmount(() => {
 
         <button
           v-if="task.status === 'failed'"
-          class="flex h-7 cursor-pointer items-center gap-1 rounded-md border border-neutral-200 bg-white px-2.5 text-[12px] text-neutral-600 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-40"
+          class="flex h-7 cursor-pointer items-center gap-1 rounded-md border border-line bg-white px-2.5 text-body-sm text-neutral-700 hover:bg-surface-panel disabled:cursor-not-allowed disabled:opacity-40"
           :disabled="busy"
           @click="onRetry"
         >
@@ -770,7 +770,7 @@ onBeforeUnmount(() => {
 
         <button
           v-if="running"
-          class="flex h-7 cursor-pointer items-center gap-1 rounded-md border border-neutral-200 bg-white px-2.5 text-[12px] text-neutral-600 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-40"
+          class="flex h-7 cursor-pointer items-center gap-1 rounded-md border border-line bg-white px-2.5 text-body-sm text-neutral-700 hover:bg-surface-panel disabled:cursor-not-allowed disabled:opacity-40"
           :disabled="busy"
           @click="onStop"
         >
@@ -780,7 +780,7 @@ onBeforeUnmount(() => {
 
         <button
           v-if="task.status === 'review'"
-          class="flex h-7 cursor-pointer items-center gap-1 rounded-md bg-blue-500 px-2.5 text-[12px] text-white hover:bg-blue-600 disabled:cursor-not-allowed disabled:opacity-40"
+          class="flex h-7 cursor-pointer items-center gap-1 rounded-md bg-blue-500 px-2.5 text-body-sm text-white hover:bg-blue-600 disabled:cursor-not-allowed disabled:opacity-40"
           :disabled="busy"
           @click="onApprove"
         >
@@ -789,7 +789,7 @@ onBeforeUnmount(() => {
         </button>
         <button
           v-if="task.status === 'review'"
-          class="flex h-7 cursor-pointer items-center gap-1 rounded-md border border-neutral-200 bg-white px-2.5 text-[12px] text-neutral-600 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-40"
+          class="flex h-7 cursor-pointer items-center gap-1 rounded-md border border-line bg-white px-2.5 text-body-sm text-neutral-700 hover:bg-surface-panel disabled:cursor-not-allowed disabled:opacity-40"
           :disabled="busy"
           @click="onReject"
         >
@@ -802,21 +802,21 @@ onBeforeUnmount(() => {
         <!-- 浏览器 dev：手动模拟 turn 结论（Tauri 不显示） -->
         <template v-if="devMode && canSimulate">
           <button
-            class="flex h-7 cursor-pointer items-center gap-1 rounded-md border border-dashed border-neutral-300 px-2 text-[11px] text-neutral-500 hover:bg-neutral-50"
+            class="flex h-7 cursor-pointer items-center gap-1 rounded-md border border-dashed border-line-strong px-2 text-caption text-neutral-500 hover:bg-surface-panel"
             title="仅浏览器调试：模拟 Agent 正常结束"
             @click="simulate('ok')"
           >
             模拟完成
           </button>
           <button
-            class="flex h-7 cursor-pointer items-center gap-1 rounded-md border border-dashed border-neutral-300 px-2 text-[11px] text-neutral-500 hover:bg-neutral-50"
+            class="flex h-7 cursor-pointer items-center gap-1 rounded-md border border-dashed border-line-strong px-2 text-caption text-neutral-500 hover:bg-surface-panel"
             title="仅浏览器调试：模拟用户停止（任务保持进行中）"
             @click="simulate('stop')"
           >
             模拟停止
           </button>
           <button
-            class="flex h-7 cursor-pointer items-center gap-1 rounded-md border border-dashed border-neutral-300 px-2 text-[11px] text-neutral-500 hover:bg-neutral-50"
+            class="flex h-7 cursor-pointer items-center gap-1 rounded-md border border-dashed border-line-strong px-2 text-caption text-neutral-500 hover:bg-surface-panel"
             title="仅浏览器调试：模拟 Agent 空回复"
             @click="simulate('empty')"
           >
@@ -825,7 +825,7 @@ onBeforeUnmount(() => {
         </template>
 
         <button
-          class="flex h-7 cursor-pointer items-center gap-1 rounded-md border border-neutral-200 bg-white px-2.5 text-[12px] text-neutral-600 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-40"
+          class="flex h-7 cursor-pointer items-center gap-1 rounded-md border border-line bg-white px-2.5 text-body-sm text-neutral-700 hover:bg-surface-panel disabled:cursor-not-allowed disabled:opacity-40"
           :disabled="busy || !task.prompt.trim()"
           title="用同样的项目 / 提示词 / 引擎再建一个任务"
           @click="onDuplicate"
@@ -835,7 +835,7 @@ onBeforeUnmount(() => {
         </button>
         <button
           v-if="archivable"
-          class="flex h-7 cursor-pointer items-center gap-1 rounded-md border border-neutral-200 bg-white px-2.5 text-[12px] text-neutral-600 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-40"
+          class="flex h-7 cursor-pointer items-center gap-1 rounded-md border border-line bg-white px-2.5 text-body-sm text-neutral-700 hover:bg-surface-panel disabled:cursor-not-allowed disabled:opacity-40"
           :disabled="busy"
           @click="onArchive"
         >
@@ -843,7 +843,7 @@ onBeforeUnmount(() => {
           {{ task.archivedAt === null ? '归档' : '取消归档' }}
         </button>
         <button
-          class="flex h-7 cursor-pointer items-center gap-1 rounded-md border border-neutral-200 bg-white px-2.5 text-[12px] text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40"
+          class="flex h-7 cursor-pointer items-center gap-1 rounded-md border border-line bg-white px-2.5 text-body-sm text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40"
           :disabled="busy"
           @click="onDelete"
         >

@@ -253,7 +253,7 @@ async function refresh() {
 </script>
 
 <template>
-  <div class="flex min-h-0 flex-1 flex-col bg-white">
+  <div class="flex min-h-0 flex-1 flex-col bg-surface-app">
     <!-- 顶部工具条：与设计图一致，只留刷新（新建在内容区的虚线卡里） -->
     <!--
       单条 header：返回 / 标题 —— 失败徽标 · 刷新 · 窗口三键。
@@ -263,30 +263,30 @@ async function refresh() {
     -->
     <header
       data-drag-region
-      class="flex h-12 shrink-0 items-center gap-2 border-b border-neutral-200 pr-2 pl-4"
+      class="flex h-12 shrink-0 items-center gap-2 border-b border-line pr-2 pl-4"
     >
       <button
-        class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-700"
+        class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-surface-hover hover:text-neutral-700"
         title="返回编码工作区"
         data-no-drag
         @click="goCoding"
       >
         <ArrowLeft class="h-4 w-4" />
       </button>
-      <Zap class="h-4 w-4 shrink-0 text-neutral-400" />
-      <h1 class="shrink-0 text-[13px] font-medium text-neutral-800">自动化</h1>
+      <Zap class="h-4 w-4 shrink-0 text-neutral-500" />
+      <h1 class="shrink-0 text-title font-semibold text-neutral-900">自动化</h1>
 
       <span class="flex-1" />
 
       <span
         v-if="store.unseenFailures > 0"
-        class="shrink-0 rounded-full bg-rose-50 px-1.5 py-px text-[10px] font-medium text-rose-600"
+        class="shrink-0 rounded-full bg-rose-50 px-1.5 py-px text-micro font-medium text-rose-600"
       >
         {{ store.unseenFailures }} 次失败
       </span>
       <button
         data-no-drag
-        class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-700"
+        class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-surface-hover hover:text-neutral-700"
         title="刷新"
         @click="refresh"
       >
@@ -304,13 +304,13 @@ async function refresh() {
           >
             <Zap class="h-5 w-5" />
           </div>
-          <h1 class="mt-4 text-[17px] font-semibold text-neutral-900">自动化日常智能体任务</h1>
-          <p class="mt-1.5 text-[12px] text-neutral-500">
+          <h1 class="mt-4 text-display font-semibold text-neutral-900">自动化日常智能体任务</h1>
+          <p class="mt-1.5 text-body-sm text-neutral-500">
             安排智能体定时或按需审查代码、更新依赖或处理问题。
           </p>
         </div>
 
-        <p v-if="store.loading" class="py-16 text-center text-[12px] text-neutral-400">
+        <p v-if="store.loading" class="py-16 text-center text-body-sm text-neutral-500">
           加载中…
         </p>
 
@@ -318,24 +318,24 @@ async function refresh() {
         <div v-else class="mt-8 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <!-- 空白自动化：虚线卡，固定第一格 -->
           <button
-            class="flex min-h-[136px] cursor-pointer flex-col items-start rounded-xl border border-dashed border-neutral-300 px-4 py-4 text-left transition-colors hover:border-neutral-400 hover:bg-neutral-50/60"
+            class="flex min-h-[136px] cursor-pointer flex-col items-start rounded-card border border-dashed border-line-strong px-4 py-4 text-left transition-colors hover:border-neutral-400 hover:bg-surface-panel/60"
             @click="openCreate"
           >
             <span
-              class="flex h-8 w-8 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-400"
+              class="flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-white text-neutral-500"
             >
               <Plus class="h-4 w-4" />
             </span>
-            <span class="mt-3 text-[13px] font-medium text-neutral-800">空白自动化</span>
-            <span class="mt-1 text-[11px] leading-4 text-neutral-500">从零配置一个智能体任务。</span>
+            <span class="mt-3 text-body font-medium text-neutral-800">空白自动化</span>
+            <span class="mt-1 text-caption leading-4 text-neutral-500">从零配置一个智能体任务。</span>
           </button>
 
           <!-- 已保存的自动化 -->
           <div
             v-for="item in store.items"
             :key="item.id"
-            class="group relative flex min-h-[136px] cursor-pointer flex-col items-start rounded-xl border border-neutral-200 px-4 py-4 text-left transition-colors hover:border-neutral-300 hover:shadow-[0_1px_3px_rgba(0,0,0,0.04)]"
-            :class="item.enabled ? 'bg-white' : 'bg-neutral-50/50'"
+            class="group relative flex min-h-[136px] cursor-pointer flex-col items-start rounded-card border border-line-subtle px-4 py-4 text-left shadow-elev-1 transition-all hover:-translate-y-0.5 hover:border-line-strong hover:shadow-elev-2-line-strong hover:shadow-elev-1"
+            :class="item.enabled ? 'bg-white' : 'bg-surface-panel/50'"
             @click="openEdit(item)"
           >
             <!-- 图标块 -->
@@ -348,12 +348,12 @@ async function refresh() {
 
             <!-- 名称 + 失败徽标 -->
             <div class="mt-3 flex w-full min-w-0 items-center gap-1.5">
-              <span class="min-w-0 flex-1 truncate text-[13px] font-medium text-neutral-800">
+              <span class="min-w-0 flex-1 truncate text-body font-medium text-neutral-800">
                 {{ item.name }}
               </span>
               <span
                 v-if="item.unseenFailures > 0"
-                class="shrink-0 rounded-full bg-rose-50 px-1.5 py-px text-[10px] font-medium text-rose-600"
+                class="shrink-0 rounded-full bg-rose-50 px-1.5 py-px text-micro font-medium text-rose-600"
                 :title="`${item.unseenFailures} 次未查看的失败`"
               >
                 {{ item.unseenFailures }}
@@ -361,18 +361,18 @@ async function refresh() {
             </div>
 
             <!-- 说明 -->
-            <p class="mt-1.5 line-clamp-2 w-full min-h-8 text-[11px] leading-4 text-neutral-500">
+            <p class="mt-1.5 line-clamp-2 w-full min-h-8 text-caption leading-4 text-neutral-500">
               {{ descriptionOf(item) }}
             </p>
 
             <!-- 触发方式胶囊 -->
             <div class="mt-auto flex w-full shrink-0 items-center gap-1.5 pt-2.5">
               <span
-                class="max-w-full truncate rounded-md px-1.5 py-0.5 text-[10px]"
+                class="max-w-full truncate rounded-md px-1.5 py-0.5 text-micro"
                 :class="
                   item.enabled
-                    ? 'bg-neutral-100 text-neutral-600'
-                    : 'bg-neutral-100 text-neutral-400'
+                    ? 'bg-neutral-100 text-neutral-700'
+                    : 'bg-neutral-100 text-neutral-500'
                 "
               >
                 {{ scheduleOf(item) }}
@@ -380,14 +380,14 @@ async function refresh() {
               <span class="flex-1" />
               <span
                 v-if="runningIds.has(item.id)"
-                class="flex shrink-0 items-center gap-1 text-[10px] text-blue-600"
+                class="flex shrink-0 items-center gap-1 text-micro text-blue-600"
               >
                 <LoaderCircle class="h-2.5 w-2.5 animate-spin" />
                 {{ RUN_STATUS_LABELS.running }}
               </span>
               <span
                 v-else-if="item.lastRunAt"
-                class="shrink-0 text-[10px] text-neutral-400"
+                class="shrink-0 text-micro text-neutral-500"
                 :title="`最近一次运行：${RUN_STATUS_LABELS[item.lastRunStatus ?? 'succeeded']}`"
               >
                 {{ formatRelativeTime(item.lastRunAt) }}
@@ -396,11 +396,11 @@ async function refresh() {
 
             <!-- hover 操作条：浮在卡片右上，不挤压布局 -->
             <div
-              class="absolute top-2.5 right-2.5 flex items-center gap-0.5 rounded-md bg-white/95 opacity-0 shadow-sm ring-1 ring-neutral-200 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
+              class="absolute top-2.5 right-2.5 flex items-center gap-0.5 rounded-lg bg-surface-raised/95 opacity-0 shadow-elev-2 ring-1 ring-line-subtle transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
               @click.stop
             >
               <button
-                class="flex h-6 w-6 cursor-pointer items-center justify-center rounded text-neutral-500 hover:bg-neutral-100 disabled:opacity-40"
+                class="flex h-6 w-6 cursor-pointer items-center justify-center rounded text-neutral-500 hover:bg-surface-hover disabled:opacity-40"
                 :title="runningIds.has(item.id) ? '取消运行' : '立即运行'"
                 :disabled="busyId === item.id"
                 @click="runningIds.has(item.id) ? cancel(item) : runNow(item)"
@@ -410,14 +410,14 @@ async function refresh() {
                 <Play v-else class="h-3 w-3" />
               </button>
               <button
-                class="flex h-6 w-6 cursor-pointer items-center justify-center rounded text-neutral-500 hover:bg-neutral-100"
+                class="flex h-6 w-6 cursor-pointer items-center justify-center rounded text-neutral-500 hover:bg-surface-hover"
                 title="运行历史"
                 @click="openHistory(item)"
               >
                 <History class="h-3 w-3" />
               </button>
               <button
-                class="flex h-6 w-6 cursor-pointer items-center justify-center rounded text-neutral-500 hover:bg-neutral-100"
+                class="flex h-6 w-6 cursor-pointer items-center justify-center rounded text-neutral-500 hover:bg-surface-hover"
                 title="启用 / 停用"
                 :disabled="busyId === item.id"
                 @click="toggle(item, !item.enabled)"
@@ -438,7 +438,7 @@ async function refresh() {
         <!-- 项目提示：没有项目时无法新建 -->
         <p
           v-if="!store.loading && projectStore.projects.length === 0"
-          class="mt-6 text-center text-[11px] text-neutral-400"
+          class="mt-6 text-center text-caption text-neutral-500"
         >
           还没有打开过任何项目，新建自动化前请先在左侧「打开文件夹」。
         </p>

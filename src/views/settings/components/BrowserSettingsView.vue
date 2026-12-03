@@ -67,29 +67,29 @@ function onToggleEvalApproval(value: boolean): Promise<void> {
 
 <template>
   <div class="flex h-full min-h-0 flex-col">
-    <header class="shrink-0 border-b border-neutral-200 bg-white px-5 py-4">
+    <header class="shrink-0 border-b border-line bg-white px-5 py-4">
       <div class="flex items-center gap-2">
-        <h2 class="text-[15px] font-semibold text-neutral-900">浏览器操作</h2>
+        <h2 class="text-title-sm font-semibold text-neutral-900">浏览器操作</h2>
         <span
-          class="rounded-full px-1.5 py-0.5 text-[11px]"
+          class="rounded-full px-1.5 py-0.5 text-caption"
           :class="store.enabled ? 'bg-blue-50 text-blue-600' : 'bg-neutral-100 text-neutral-500'"
         >
           {{ store.enabled ? '已开启' : '已关闭' }}
         </span>
       </div>
-      <p class="mt-1 text-[12px] text-neutral-500">
+      <p class="mt-1 text-body-sm text-neutral-500">
         在工作区右栏内嵌浏览器，用于查看文档、预览本地页面。
       </p>
     </header>
 
     <div class="min-h-0 flex-1 overflow-y-auto px-5 py-4">
       <!-- 总开关 -->
-      <section class="rounded-lg border border-neutral-200 bg-white">
+      <section class="rounded-lg border border-line bg-white">
         <div class="flex items-center gap-3 px-4 py-3.5">
           <Globe class="h-4 w-4 shrink-0 text-neutral-500" />
           <div class="min-w-0 flex-1">
-            <p class="text-[13px] font-medium text-neutral-800">启用内置浏览器</p>
-            <p class="mt-0.5 text-[11px] text-neutral-500">
+            <p class="text-body font-medium text-neutral-800">启用内置浏览器</p>
+            <p class="mt-0.5 text-caption text-neutral-500">
               开启后右栏出现「浏览器」页签；关闭时隐藏页签与全部页面，已打开的标签会保留。
             </p>
           </div>
@@ -103,12 +103,12 @@ function onToggleEvalApproval(value: boolean): Promise<void> {
       </section>
 
       <!-- Agent 工具组 -->
-      <section class="mt-3 rounded-lg border border-neutral-200 bg-white">
+      <section class="mt-3 rounded-lg border border-line bg-white">
         <div class="flex items-center gap-3 px-4 py-3.5">
           <Bot class="h-4 w-4 shrink-0 text-neutral-500" />
           <div class="min-w-0 flex-1">
-            <p class="text-[13px] font-medium text-neutral-800">工具组</p>
-            <p class="mt-0.5 text-[11px] text-neutral-500">
+            <p class="text-body font-medium text-neutral-800">工具组</p>
+            <p class="mt-0.5 text-caption text-neutral-500">
               允许 Agent 通过 MCP 读取共享标签；需同时开启内置浏览器，默认关闭。
             </p>
           </div>
@@ -122,12 +122,12 @@ function onToggleEvalApproval(value: boolean): Promise<void> {
       </section>
 
       <!-- 默认授权 -->
-      <section class="mt-3 rounded-lg border border-neutral-200 bg-white">
+      <section class="mt-3 rounded-lg border border-line bg-white">
         <div class="flex items-center gap-3 px-4 py-3.5">
           <Route class="h-4 w-4 shrink-0 text-neutral-500" />
           <div class="min-w-0 flex-1">
-            <p class="text-[13px] font-medium text-neutral-800">默认授权</p>
-            <p class="mt-0.5 text-[11px] text-neutral-500">
+            <p class="text-body font-medium text-neutral-800">默认授权</p>
+            <p class="mt-0.5 text-caption text-neutral-500">
               作用于你或 Agent 新开标签首次加载的网站；Agent 打开的标签会立即共享，弹窗不自动授权。
             </p>
           </div>
@@ -144,12 +144,12 @@ function onToggleEvalApproval(value: boolean): Promise<void> {
       </section>
 
       <!-- 脚本执行：主世界运行 Agent 代码；默认关闭，可要求逐次确认 -->
-      <section class="mt-3 rounded-lg border border-neutral-200 bg-white">
+      <section class="mt-3 rounded-lg border border-line bg-white">
         <div class="flex items-center gap-3 px-4 py-3.5">
           <SquareTerminal class="h-4 w-4 shrink-0 text-neutral-500" />
           <div class="min-w-0 flex-1">
-            <p class="text-[13px] font-medium text-neutral-800">脚本执行</p>
-            <p class="mt-0.5 text-[11px] text-neutral-500">
+            <p class="text-body font-medium text-neutral-800">脚本执行</p>
+            <p class="mt-0.5 text-caption text-neutral-500">
               允许 Agent 在共享为「允许操作」的标签主世界运行代码；默认关闭。
             </p>
           </div>
@@ -162,8 +162,8 @@ function onToggleEvalApproval(value: boolean): Promise<void> {
         </div>
         <div class="flex items-center gap-3 border-t border-neutral-100 px-4 py-3.5">
           <div class="min-w-0 flex-1 pl-7">
-            <p class="text-[13px] font-medium text-neutral-800">每次运行前确认</p>
-            <p class="mt-0.5 text-[11px] text-neutral-500">
+            <p class="text-body font-medium text-neutral-800">每次运行前确认</p>
+            <p class="mt-0.5 text-caption text-neutral-500">
               先展示完整代码再执行；120 秒无回答视为拒绝，拒绝后 15 秒内不再询问。
             </p>
           </div>
@@ -182,7 +182,7 @@ function onToggleEvalApproval(value: boolean): Promise<void> {
       >
         <div class="flex items-start gap-2.5">
           <ShieldAlert class="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-          <div class="min-w-0 text-[11px] leading-relaxed text-amber-800">
+          <div class="min-w-0 text-caption leading-relaxed text-amber-800">
             <p class="font-medium">脚本能读写该站点在本机保存的数据</p>
             <p class="mt-1">
               代码在页面自己的运行环境里执行，可以读取页面 DOM、Cookie 与 localStorage，
@@ -199,7 +199,7 @@ function onToggleEvalApproval(value: boolean): Promise<void> {
       <section class="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3">
         <div class="flex items-start gap-2.5">
           <ShieldAlert class="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-          <div class="min-w-0 text-[11px] leading-relaxed text-amber-800">
+          <div class="min-w-0 text-caption leading-relaxed text-amber-800">
             <p class="font-medium">Agent 操作页面需要按站点逐个授权</p>
             <p class="mt-1">
               共享为「可读」后可读取快照、控制台日志与截图；「允许操作」还可点击、输入、
@@ -209,7 +209,7 @@ function onToggleEvalApproval(value: boolean): Promise<void> {
         </div>
       </section>
 
-      <p v-if="browserMode" class="mt-3 text-[11px] text-neutral-400">
+      <p v-if="browserMode" class="mt-3 text-caption text-neutral-500">
         当前是浏览器开发模式：没有原生页面，开关只控制演示用的模拟标签。
       </p>
     </div>

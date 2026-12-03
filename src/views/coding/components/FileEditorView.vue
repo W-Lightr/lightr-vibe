@@ -158,13 +158,13 @@ watch(
 <template>
   <div class="flex h-full flex-col bg-white">
     <!-- 工具行：路径 + dirty 状态 + 保存按钮 -->
-    <div class="flex h-9 shrink-0 items-center gap-2 border-b border-neutral-200 px-3">
-      <span class="min-w-0 flex-1 truncate font-mono text-[11px] text-neutral-400" :title="path">
+    <div class="flex h-9 shrink-0 items-center gap-2 border-b border-line px-3">
+      <span class="min-w-0 flex-1 truncate font-mono text-caption text-neutral-500" :title="path">
         {{ path }}
       </span>
-      <span v-if="dirty" class="shrink-0 text-[11px] text-amber-500">未保存</span>
+      <span v-if="dirty" class="shrink-0 text-caption text-amber-500">未保存</span>
       <button
-        class="flex h-6.5 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-neutral-200 bg-white px-2.5 text-xs text-neutral-600 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-40"
+        class="flex h-6.5 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-line bg-white px-2.5 text-body-sm text-neutral-700 hover:bg-surface-panel disabled:cursor-not-allowed disabled:opacity-40"
         :disabled="!dirty || saving || loading || !!loadError"
         title="保存（Ctrl+S）"
         @click="save"
@@ -176,7 +176,7 @@ watch(
     </div>
 
     <!-- 读取中 -->
-    <div v-if="loading" class="flex flex-1 items-center justify-center gap-2 text-xs text-neutral-400">
+    <div v-if="loading" class="flex flex-1 items-center justify-center gap-2 text-body-sm text-neutral-500">
       <LoaderCircle class="h-4 w-4 animate-spin text-blue-500" />
       加载中…
     </div>
@@ -184,9 +184,9 @@ watch(
     <!-- 读取失败（too-large / binary / not-found 等）：提示面板，Monaco 不挂载 -->
     <div v-else-if="loadError" class="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center">
       <TriangleAlert class="h-6 w-6 text-amber-400" />
-      <p class="text-xs text-neutral-500">{{ loadError }}</p>
+      <p class="text-body-sm text-neutral-500">{{ loadError }}</p>
       <button
-        class="cursor-pointer rounded-md border border-neutral-200 bg-white px-3 py-1 text-xs text-neutral-600 hover:bg-neutral-50"
+        class="cursor-pointer rounded-md border border-line bg-white px-3 py-1 text-body-sm text-neutral-700 hover:bg-surface-panel"
         @click="load"
       >
         重试

@@ -182,11 +182,11 @@ async function save() {
               v-for="option in TRANSPORT_OPTIONS"
               :key="option.value"
               type="button"
-              class="h-8 cursor-pointer rounded-md border px-3 text-[12px] transition-colors disabled:cursor-not-allowed disabled:opacity-40"
+              class="h-8 cursor-pointer rounded-md border px-3 text-body-sm transition-colors disabled:cursor-not-allowed disabled:opacity-40"
               :class="
                 type === option.value
                   ? 'border-neutral-900 bg-neutral-100 text-neutral-900'
-                  : 'border-neutral-200 text-neutral-600 hover:bg-neutral-50'
+                  : 'border-line text-neutral-700 hover:bg-surface-panel'
               "
               :disabled="saving"
               :title="option.hint"
@@ -240,7 +240,7 @@ async function save() {
                   :disabled="saving"
                 />
                 <button
-                  class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-red-500 disabled:cursor-not-allowed disabled:opacity-40"
+                  class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-surface-hover hover:text-red-500 disabled:cursor-not-allowed disabled:opacity-40"
                   type="button"
                   title="移除这一行"
                   :disabled="saving"
@@ -250,7 +250,7 @@ async function save() {
                 </button>
               </div>
               <button
-                class="flex h-7 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11px] text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-700 disabled:cursor-not-allowed disabled:opacity-40"
+                class="flex h-7 cursor-pointer items-center gap-1 rounded-md px-1.5 text-caption text-neutral-500 transition-colors hover:bg-surface-hover hover:text-neutral-700 disabled:cursor-not-allowed disabled:opacity-40"
                 type="button"
                 :disabled="saving"
                 @click="addEnvRow"
@@ -294,7 +294,7 @@ async function save() {
                   :disabled="saving"
                 />
                 <button
-                  class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-red-500 disabled:cursor-not-allowed disabled:opacity-40"
+                  class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-surface-hover hover:text-red-500 disabled:cursor-not-allowed disabled:opacity-40"
                   type="button"
                   title="移除这一行"
                   :disabled="saving"
@@ -304,7 +304,7 @@ async function save() {
                 </button>
               </div>
               <button
-                class="flex h-7 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11px] text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-700 disabled:cursor-not-allowed disabled:opacity-40"
+                class="flex h-7 cursor-pointer items-center gap-1 rounded-md px-1.5 text-caption text-neutral-500 transition-colors hover:bg-surface-hover hover:text-neutral-700 disabled:cursor-not-allowed disabled:opacity-40"
                 type="button"
                 :disabled="saving"
                 @click="addHeaderRow"
@@ -317,28 +317,28 @@ async function save() {
         </template>
       </NForm>
 
-      <p class="text-[10px] leading-4 text-neutral-400">
+      <p class="text-micro leading-4 text-neutral-500">
         凭据仅保存在本机 MCP 注册表，界面不会在卡片上展示明文。
       </p>
 
-      <p v-if="errorText" class="mt-2 rounded-md bg-red-50 px-2.5 py-1.5 text-[11px] text-red-600">
+      <p v-if="errorText" class="mt-2 rounded-md bg-red-50 px-2.5 py-1.5 text-caption text-red-600">
         {{ errorText }}
       </p>
     </div>
 
     <template #footer>
       <div class="flex items-center justify-between gap-2">
-        <span class="text-[10px] text-neutral-400">保存后需新建或重连会话才生效</span>
+        <span class="text-micro text-neutral-500">保存后需新建或重连会话才生效</span>
         <div class="flex gap-2">
           <button
-            class="cursor-pointer rounded-md border border-neutral-200 px-3 py-1.5 text-[12px] text-neutral-600 transition-colors hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-40"
+            class="cursor-pointer rounded-md border border-line px-3 py-1.5 text-body-sm text-neutral-700 transition-colors hover:bg-surface-panel disabled:cursor-not-allowed disabled:opacity-40"
             :disabled="saving"
             @click="close"
           >
             取消
           </button>
           <button
-            class="flex cursor-pointer items-center gap-1.5 rounded-md bg-neutral-900 px-3 py-1.5 text-[12px] text-white transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-40"
+            class="flex cursor-pointer items-center gap-1.5 rounded-md bg-neutral-900 px-3 py-1.5 text-body-sm text-white transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-40"
             :disabled="saving || !name.trim()"
             @click="save"
           >

@@ -85,21 +85,21 @@ watch(
 </script>
 
 <template>
-  <aside class="flex h-full w-full flex-col border-l border-neutral-200 bg-white">
+  <aside class="flex h-full w-full flex-col border-l border-line bg-white">
     <!-- 页签：文件 / 变更 / 详情 / 子任务（子任务按需出现） -->
-    <div class="flex h-9 shrink-0 items-center gap-1 border-b border-neutral-200 px-2">
+    <div class="flex h-9 shrink-0 items-center gap-1 border-b border-line px-2">
       <button
         v-for="t in tabs"
         :key="t.key"
-        class="flex h-6.5 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-xs font-medium"
-        :class="workspace.rightTab === t.key ? 'bg-blue-50 text-blue-600' : 'text-neutral-500 hover:bg-neutral-100'"
+        class="flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-body font-medium"
+        :class="workspace.rightTab === t.key ? 'bg-blue-50 text-blue-600' : 'text-neutral-500 hover:bg-surface-hover'"
         @click="workspace.rightTab = t.key"
       >
         <component :is="t.icon" class="h-3.5 w-3.5" />
         {{ t.label }}
         <span
           v-if="t.count"
-          class="rounded-full px-1 text-[10px] tabular-nums"
+          class="rounded-full px-1 text-micro tabular-nums"
           :class="workspace.rightTab === t.key ? 'bg-blue-100 text-blue-600' : 'bg-neutral-100 text-neutral-500'"
         >
           {{ t.count }}
@@ -111,13 +111,13 @@ watch(
       <template v-if="workspace.rightTab === 'subtasks'">
         <DelegatedChildView v-if="childSession" :session="childSession" />
         <DelegationTaskList v-else-if="session" :parent-session-id="session.id" />
-        <p v-else class="p-4 text-[11px] text-neutral-400">当前没有活动会话</p>
+        <p v-else class="p-4 text-body-sm text-neutral-500">当前没有活动会话</p>
       </template>
       <BrowserPanel v-else-if="workspace.rightTab === 'browser' && browser.enabled" />
       <FilesTree v-else-if="workspace.rightTab === 'files'" />
       <DiffViewer v-else-if="workspace.rightTab === 'changes'" />
       <SessionInspector v-else-if="session" :session="session" />
-      <p v-else class="p-4 text-[11px] text-neutral-400">当前没有活动会话</p>
+      <p v-else class="p-4 text-body-sm text-neutral-500">当前没有活动会话</p>
     </div>
   </aside>
 </template>

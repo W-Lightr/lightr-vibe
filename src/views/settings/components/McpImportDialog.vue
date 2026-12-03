@@ -134,17 +134,17 @@ async function runImport() {
     :close-on-esc="!importing"
     @update:show="onUpdateShow"
   >
-    <p class="text-[12px] leading-5 text-neutral-500">
+    <p class="text-body-sm leading-5 text-neutral-500">
       支持 Claude Desktop / Cursor 的
-      <code class="rounded bg-neutral-100 px-1 font-mono text-[11px]">mcpServers</code>
+      <code class="rounded bg-neutral-100 px-1 font-mono text-caption">mcpServers</code>
       映射、本应用导出的
-      <code class="rounded bg-neutral-100 px-1 font-mono text-[11px]">servers</code>
+      <code class="rounded bg-neutral-100 px-1 font-mono text-caption">servers</code>
       数组，以及单个 server 对象或顶层数组。名称重复的条目会导入失败，不会覆盖已有 MCP。
     </p>
 
     <div v-if="!browserMode" class="mt-2">
       <button
-        class="flex cursor-pointer items-center gap-1.5 rounded-md border border-neutral-200 px-2.5 py-1.5 text-[12px] text-neutral-600 transition-colors hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-40"
+        class="flex cursor-pointer items-center gap-1.5 rounded-md border border-line px-2.5 py-1.5 text-body-sm text-neutral-700 transition-colors hover:bg-surface-panel disabled:cursor-not-allowed disabled:opacity-40"
         type="button"
         :disabled="importing"
         @click="pickFile"
@@ -156,7 +156,7 @@ async function runImport() {
 
     <NInput
       v-model:value="text"
-      class="mt-3 font-mono text-[12px]"
+      class="mt-3 font-mono text-body-sm"
       type="textarea"
       :placeholder="PLACEHOLDER"
       :autosize="{ minRows: 10, maxRows: 18 }"
@@ -166,20 +166,20 @@ async function runImport() {
 
     <!-- 解析错误：格式不正确 / 结构不支持 / 条目被跳过 -->
     <div v-if="errors.length > 0" class="mt-3 rounded-md bg-red-50 px-2.5 py-2">
-      <p class="text-[11px] font-medium text-red-600">
+      <p class="text-caption font-medium text-red-600">
         <template v-if="importedCount > 0">已导入 {{ importedCount }} 个；</template>以下内容未被导入
       </p>
-      <ul class="mt-1 list-disc space-y-0.5 pl-4 text-[11px] leading-4 text-red-600">
+      <ul class="mt-1 list-disc space-y-0.5 pl-4 text-caption leading-4 text-red-600">
         <li v-for="(item, index) in errors" :key="`err-${index}`">{{ item }}</li>
       </ul>
     </div>
 
     <!-- 创建失败：部分或全部失败，保留输入供用户修正后重试 -->
     <div v-if="failures.length > 0" class="mt-2 rounded-md bg-red-50 px-2.5 py-2">
-      <p class="text-[11px] font-medium text-red-600">
+      <p class="text-caption font-medium text-red-600">
         已导入 {{ importedCount }} 个，{{ failures.length }} 个创建失败
       </p>
-      <ul class="mt-1 list-disc space-y-0.5 pl-4 text-[11px] leading-4 text-red-600">
+      <ul class="mt-1 list-disc space-y-0.5 pl-4 text-caption leading-4 text-red-600">
         <li v-for="(item, index) in failures" :key="`fail-${index}`">
           「{{ item.name }}」：{{ item.message }}
         </li>
@@ -188,13 +188,13 @@ async function runImport() {
 
     <template #footer>
       <div class="flex items-center justify-between gap-2">
-        <span class="flex items-center gap-1 text-[10px] text-neutral-400">
+        <span class="flex items-center gap-1 text-micro text-neutral-500">
           <FileJson class="h-3.5 w-3.5" />
           导入后需新建或重连会话才生效
         </span>
         <div class="flex gap-2">
           <button
-            class="cursor-pointer rounded-md border border-neutral-200 px-3 py-1.5 text-[12px] text-neutral-600 transition-colors hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-40"
+            class="cursor-pointer rounded-md border border-line px-3 py-1.5 text-body-sm text-neutral-700 transition-colors hover:bg-surface-panel disabled:cursor-not-allowed disabled:opacity-40"
             type="button"
             :disabled="importing"
             @click="close"
@@ -202,7 +202,7 @@ async function runImport() {
             取消
           </button>
           <button
-            class="flex cursor-pointer items-center gap-1.5 rounded-md bg-neutral-900 px-3 py-1.5 text-[12px] text-white transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-40"
+            class="flex cursor-pointer items-center gap-1.5 rounded-md bg-neutral-900 px-3 py-1.5 text-body-sm text-white transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-40"
             type="button"
             :disabled="importing || !text.trim()"
             @click="runImport"

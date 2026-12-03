@@ -80,17 +80,17 @@ async function save() {
 </script>
 
 <template>
-  <section class="rounded-md border border-neutral-200 bg-white">
-    <div class="flex items-center justify-between border-b border-neutral-200 px-3 py-2">
+  <section class="card-surface">
+    <div class="flex items-center justify-between border-b border-line px-4 py-3">
       <div>
-        <span class="text-xs font-medium text-neutral-600">环境变量</span>
-        <p class="mt-0.5 text-[11px] text-neutral-400">
+        <span class="text-title-sm font-semibold text-neutral-900">环境变量</span>
+        <p class="mt-0.5 text-caption text-neutral-500">
           保存至应用级 ~/.lightr-vibe/agent-env.json，由 Lightr-vibe 在启动 Agent
           进程时注入；opencode 自身配置不会被修改。
         </p>
       </div>
       <button
-        class="shrink-0 cursor-pointer rounded-md border border-neutral-300 px-2 py-1 text-xs text-neutral-600 transition-colors hover:bg-neutral-100"
+        class="shrink-0 cursor-pointer rounded-lg border border-line px-2 py-1 text-body-sm text-neutral-700 transition-colors hover:bg-surface-hover"
         :title="rawMode ? '切换为行编辑' : '切换为多行文本编辑'"
         @click="toggleRawMode"
       >
@@ -101,25 +101,25 @@ async function save() {
     <div class="flex flex-col gap-2 p-3">
       <!-- 行编辑模式 -->
       <template v-if="!rawMode">
-        <div v-if="rows.length === 0" class="text-xs text-neutral-400">
+        <div v-if="rows.length === 0" class="text-body-sm text-neutral-500">
           暂无环境变量，点击下方「添加变量」新增。
         </div>
         <div v-for="(row, index) in rows" :key="index" class="flex items-center gap-1.5">
           <input
             v-model="row.key"
-            class="h-7 w-40 shrink-0 rounded-md border border-neutral-300 px-2 font-mono text-xs outline-none focus:border-blue-400"
+            class="h-7 w-40 shrink-0 rounded-lg border border-line px-2 font-mono text-body-sm outline-none focus:border-blue-400"
             placeholder="KEY"
             data-no-drag
           />
-          <span class="shrink-0 text-xs text-neutral-400">=</span>
+          <span class="shrink-0 text-body-sm text-neutral-500">=</span>
           <input
             v-model="row.value"
-            class="h-7 min-w-0 flex-1 rounded-md border border-neutral-300 px-2 font-mono text-xs outline-none focus:border-blue-400"
+            class="h-7 min-w-0 flex-1 rounded-lg border border-line px-2 font-mono text-body-sm outline-none focus:border-blue-400"
             placeholder="VALUE"
             data-no-drag
           />
           <button
-            class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-neutral-400 hover:bg-red-50 hover:text-red-500"
+            class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-neutral-500 hover:bg-red-50 hover:text-red-500"
             title="删除该行"
             @click="removeRow(index)"
           >
@@ -127,7 +127,7 @@ async function save() {
           </button>
         </div>
         <button
-          class="flex w-fit cursor-pointer items-center gap-1 rounded-md border border-neutral-300 px-2 py-1 text-xs text-neutral-600 transition-colors hover:bg-neutral-100"
+          class="flex w-fit cursor-pointer items-center gap-1 rounded-lg border border-line px-2 py-1 text-body-sm text-neutral-700 transition-colors hover:bg-surface-hover"
           @click="addRow"
         >
           <Plus class="h-3.5 w-3.5" />
@@ -139,7 +139,7 @@ async function save() {
       <textarea
         v-else
         v-model="rawText"
-        class="h-40 w-full resize-y rounded-md border border-neutral-300 p-2 font-mono text-xs outline-none focus:border-blue-400"
+        class="h-40 w-full resize-y rounded-lg border border-line p-2 font-mono text-body-sm outline-none focus:border-blue-400"
         placeholder="每行一个 KEY=VALUE，# 开头为注释"
         spellcheck="false"
         data-no-drag
@@ -148,7 +148,7 @@ async function save() {
       <!-- 保存按钮：设计图样式黑底（implement C16） -->
       <div class="flex items-center gap-2">
         <button
-          class="flex cursor-pointer items-center gap-1.5 rounded-md bg-neutral-900 px-3 py-1.5 text-xs text-white transition-colors hover:bg-neutral-700 disabled:cursor-not-allowed disabled:opacity-40"
+          class="flex cursor-pointer items-center gap-1.5 rounded-md bg-neutral-900 px-3 py-1.5 text-body-sm text-white transition-colors hover:bg-neutral-700 disabled:cursor-not-allowed disabled:opacity-40"
           :disabled="agentStore.writing"
           @click="save"
         >
@@ -156,7 +156,7 @@ async function save() {
           <Save v-else class="h-3.5 w-3.5" />
           保存环境变量
         </button>
-        <span class="text-[11px] text-neutral-400">
+        <span class="text-caption text-neutral-500">
           生效变量 {{ effectiveRows.length }} 个
         </span>
       </div>

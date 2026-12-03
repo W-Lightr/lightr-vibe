@@ -48,11 +48,11 @@ function openChild(): void { if (record.value?.childSessionId) workspace.openDel
 </script>
 
 <template>
-  <div class="rounded-lg border border-neutral-200 bg-white px-3 py-2.5 text-xs shadow-sm">
+  <div class="rounded-lg border border-line bg-white px-3 py-2.5 text-body-sm shadow-elev-1">
     <div class="flex min-w-0 items-center gap-2">
       <Bot class="h-4 w-4 shrink-0 text-blue-600" />
       <span class="min-w-0 flex-1 truncate font-medium text-neutral-700">{{ nativeCollab ? 'Codex 协作代理' : '委派给' }} {{ agent }}</span>
-      <span class="rounded px-1.5 py-0.5 text-[10px]" :class="delegationStatusClass(status)">
+      <span class="rounded px-1.5 py-0.5 text-micro" :class="delegationStatusClass(status)">
         <LoaderCircle v-if="status === 'running'" class="mr-1 inline h-3 w-3 animate-spin" />
         <ShieldQuestion v-else-if="isWaiting" class="mr-1 inline h-3 w-3" />
         <CircleAlert v-else-if="status === 'failed'" class="mr-1 inline h-3 w-3" />
@@ -61,14 +61,14 @@ function openChild(): void { if (record.value?.childSessionId) workspace.openDel
     </div>
     <p class="mt-1 truncate text-neutral-500" :title="task">{{ task }}</p>
     <div class="mt-2 flex items-center justify-between gap-2">
-      <span v-if="taskId" class="font-mono text-[10px] text-neutral-400">#{{ taskId.slice(0, 8) }}</span>
-      <span v-else class="text-[10px] text-neutral-400">等待任务确认</span>
-      <button v-if="canOpen" class="flex items-center gap-1 text-[11px] text-blue-600 hover:text-blue-700" @click="openChild">
+      <span v-if="taskId" class="font-mono text-micro text-neutral-500">#{{ taskId.slice(0, 8) }}</span>
+      <span v-else class="text-micro text-neutral-500">等待任务确认</span>
+      <button v-if="canOpen" class="flex items-center gap-1 text-caption text-blue-600 hover:text-blue-700" @click="openChild">
         查看会话 <ExternalLink class="h-3 w-3" />
       </button>
     </div>
-    <p v-if="nativeMessage" class="mt-1 line-clamp-2 text-[10px] text-neutral-400">{{ nativeMessage }}</p>
-    <p v-else-if="nativeCollab" class="mt-1 text-[10px] text-neutral-400">Codex 原生协作状态（只读）</p>
-    <p v-else-if="record?.message" class="mt-1 text-[10px] text-neutral-400">{{ record.message }}</p>
+    <p v-if="nativeMessage" class="mt-1 line-clamp-2 text-micro text-neutral-500">{{ nativeMessage }}</p>
+    <p v-else-if="nativeCollab" class="mt-1 text-micro text-neutral-500">Codex 原生协作状态（只读）</p>
+    <p v-else-if="record?.message" class="mt-1 text-micro text-neutral-500">{{ record.message }}</p>
   </div>
 </template>

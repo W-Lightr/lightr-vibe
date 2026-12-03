@@ -85,20 +85,20 @@ async function importSkill() {
     :close-on-esc="!importing"
     @update:show="onUpdateShow"
   >
-    <p class="text-[12px] leading-5 text-neutral-500">
-      选择一个包含 <code class="rounded bg-neutral-100 px-1 font-mono text-[11px]">SKILL.md</code>
+    <p class="text-body-sm leading-5 text-neutral-500">
+      选择一个包含 <code class="rounded bg-neutral-100 px-1 font-mono text-caption">SKILL.md</code>
       的本地目录，内容会复制到技能源目录
-      <code class="rounded bg-neutral-100 px-1 font-mono text-[11px]">~/.lightr-vibe/lightr-vibe/skills</code>。
+      <code class="rounded bg-neutral-100 px-1 font-mono text-caption">~/.lightr-vibe/lightr-vibe/skills</code>。
     </p>
 
     <!-- 已选路径 -->
-    <div class="mt-3 flex items-center gap-2 rounded-md border border-neutral-200 px-2.5 py-2">
-      <FolderClosed class="h-4 w-4 shrink-0 text-neutral-400" />
-      <span class="min-w-0 flex-1 truncate font-mono text-[11px]" :class="selected ? 'text-neutral-700' : 'text-neutral-400'">
+    <div class="mt-3 flex items-center gap-2 rounded-md border border-line px-2.5 py-2">
+      <FolderClosed class="h-4 w-4 shrink-0 text-neutral-500" />
+      <span class="min-w-0 flex-1 truncate font-mono text-caption" :class="selected ? 'text-neutral-700' : 'text-neutral-500'">
         {{ selected || '尚未选择目录' }}
       </span>
       <button
-        class="shrink-0 cursor-pointer rounded-md border border-neutral-200 px-2 py-1 text-[11px] text-neutral-600 transition-colors hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-40"
+        class="shrink-0 cursor-pointer rounded-md border border-line px-2 py-1 text-caption text-neutral-700 transition-colors hover:bg-surface-panel disabled:cursor-not-allowed disabled:opacity-40"
         :disabled="importing"
         @click="pickDir"
       >
@@ -106,28 +106,28 @@ async function importSkill() {
       </button>
     </div>
 
-    <p v-if="browserMode" class="mt-1.5 text-[10px] leading-4 text-neutral-400">
+    <p v-if="browserMode" class="mt-1.5 text-micro leading-4 text-neutral-500">
       浏览器模式不会访问磁盘，导入会添加一条示例技能用于预览。
     </p>
-    <p v-else class="mt-1.5 text-[10px] leading-4 text-neutral-400">
+    <p v-else class="mt-1.5 text-micro leading-4 text-neutral-500">
       导入不会修改原目录；目标位置已存在同名技能时会提示冲突。
     </p>
 
-    <p v-if="errorText" class="mt-2 rounded-md bg-red-50 px-2.5 py-1.5 text-[11px] text-red-600">
+    <p v-if="errorText" class="mt-2 rounded-md bg-red-50 px-2.5 py-1.5 text-caption text-red-600">
       {{ errorText }}
     </p>
 
     <template #footer>
       <div class="flex justify-end gap-2">
         <button
-          class="cursor-pointer rounded-md border border-neutral-200 px-3 py-1.5 text-[12px] text-neutral-600 transition-colors hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-40"
+          class="cursor-pointer rounded-md border border-line px-3 py-1.5 text-body-sm text-neutral-700 transition-colors hover:bg-surface-panel disabled:cursor-not-allowed disabled:opacity-40"
           :disabled="importing"
           @click="close"
         >
           取消
         </button>
         <button
-          class="flex cursor-pointer items-center gap-1.5 rounded-md bg-neutral-900 px-3 py-1.5 text-[12px] text-white transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-40"
+          class="flex cursor-pointer items-center gap-1.5 rounded-md bg-neutral-900 px-3 py-1.5 text-body-sm text-white transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-40"
           :disabled="importing || !selected"
           @click="importSkill"
         >

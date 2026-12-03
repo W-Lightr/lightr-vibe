@@ -29,6 +29,58 @@ fn open_folder(path: String) -> Result<(), String> {
     tauri_plugin_opener::open_path(path, None::<&str>).map_err(|err| err.to_string())
 }
 
+/// 无边框窗口的 Windows 11 视觉：系统圆角 + DWM 阴影轮廓 + 细边线。
+///
+/// `decorations: false` 时 Windows 不会自动给窗口圆角，必须显式设置 DWM 属性；
+/// `shadow: true`（tauri.conf.json / WebviewWindow 选项）负责窗口外阴影。
+#[cfg(target_os = "windows")]
+fn apply_rounded_window(window: &tauri::WebviewWindow) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+    };
+
+    let Ok(raw) = window.hwnd() else {
+        return;
+    };
+    let hwnd = HWND(raw.0 as _);
+
+    unsafe {
+        let corner = DWMWCP_ROUND;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &corner as *const _ as *const core::ffi::c_void,
+            std::mem::size_of_val(&corner) as u32,
+        );
+
+        // COLORREF = 0x00BBGGRR；#D4D4D8 的细边线，给浅色窗口一点轮廓。
+        let border: u32 = 0x00D8_D4D4;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_BORDER_COLOR,
+            &border as *const _ as *const core::ffi::c_void,
+            std::mem::size_of_val(&border) as u32,
+        );
+    }
+}
+
+/// 设置窗口由前端 `new WebviewWindow` 创建，创建完成后回传 label 应用圆角。
+#[tauri::command]
+fn window_apply_rounded(app: tauri::AppHandle, label: String) {
+    #[cfg(target_os = "windows")]
+    {
+        use tauri::Manager;
+        if let Some(window) = app.get_webview_window(&label) {
+            apply_rounded_window(&window);
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (app, label);
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -40,6 +92,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             greet,
             open_folder,
+            window_apply_rounded,
             agent::agent_detect,
             agent::agent_read_config,
             agent::agent_write_config,
@@ -178,6 +231,10 @@ pub fn run() {
             #[cfg(target_os = "windows")]
             {
                 use tauri::Manager;
+                // 主窗口在 tauri.conf.json 中创建：启动时补上 DWM 圆角与轮廓。
+                if let Some(window) = app.get_webview_window("main") {
+                    apply_rounded_window(&window);
+                }
                 browser::init_main_thread();
                 app.manage(browser::registry::BrowserRegistry::default());
                 app.manage(browser::confirm::EvalGate::new());

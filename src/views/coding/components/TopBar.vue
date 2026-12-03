@@ -72,7 +72,7 @@ function notImplemented(label: string) {
   <!-- 底部 1px 分隔线用 ::before 绘制，激活标签的白底可将其"切断"（Chrome 效果） -->
   <div
     data-drag-region
-    class="relative flex h-10 shrink-0 items-stretch bg-neutral-100 before:absolute before:inset-x-0 before:bottom-0 before:h-px before:bg-neutral-200 before:content-['']"
+    class="relative flex h-10 shrink-0 items-stretch bg-surface-panel before:absolute before:inset-x-0 before:bottom-0 before:h-px before:bg-line-subtle before:content-['']"
   >
     <!-- 侧栏隐藏时：左缘显示展开侧栏与搜索入口 -->
     <div v-if="!workspace.sidebarVisible" class="flex shrink-0 items-center gap-0.5 pl-1.5" data-no-drag>
@@ -102,7 +102,7 @@ function notImplemented(label: string) {
 
     <!-- 新建会话（编辑图标）；不再用竖线与标签区分隔 -->
     <button
-      class="ml-2 flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center self-center rounded-md text-neutral-500 hover:bg-neutral-200/70 hover:text-neutral-700"
+      class="ml-2 flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center self-center rounded-lg text-neutral-500 transition-colors hover:bg-surface-hover hover:text-neutral-700"
       title="新建会话"
       data-no-drag
       @click="newSession"
@@ -139,7 +139,7 @@ function notImplemented(label: string) {
       </button>
       <button
         class="tb"
-        :class="workspace.inspectorVisible && 'bg-neutral-200/80 text-neutral-700'"
+        :class="workspace.inspectorVisible && 'bg-surface-active text-neutral-800'"
         :title="workspace.inspectorVisible ? '隐藏详情面板' : '显示详情面板'"
         @click="workspace.inspectorVisible = !workspace.inspectorVisible"
       >
@@ -150,7 +150,7 @@ function notImplemented(label: string) {
         <ListTodo class="h-4 w-4" />
       </button>
 
-      <div class="mx-1 h-4 w-px bg-neutral-300" />
+      <div class="mx-1 h-4 w-px bg-line" />
 
       <!-- 窗口控制（无边框自绘）；浏览器 dev 环境隐藏 -->
       <template v-if="appWindow">
@@ -195,11 +195,12 @@ function notImplemented(label: string) {
   cursor: pointer;
   align-items: center;
   justify-content: center;
-  border-radius: 0.375rem;
+  border-radius: 0.5rem;
   color: #525252;
+  transition: background-color 0.15s ease, color 0.15s ease;
 }
 .tb:hover {
-  background-color: #e5e5e5;
+  background-color: rgba(17, 24, 39, 0.045);
   color: #262626;
 }
 </style>

@@ -76,15 +76,15 @@ onBeforeUnmount(() => window.removeEventListener('mousedown', onWindowMousedown)
 
 <template>
   <div
-    class="group relative flex h-9 cursor-pointer items-center gap-2 rounded-md px-2.5 text-[13px]"
-    :class="active ? 'bg-neutral-200/70 text-neutral-800' : 'text-neutral-600 hover:bg-neutral-200/50'"
+    class="group relative flex h-[34px] cursor-pointer items-center gap-2 rounded-lg px-2.5 text-body-lg transition-colors"
+    :class="active ? 'bg-surface-active font-medium text-neutral-900' : 'text-neutral-700 hover:bg-surface-hover'"
     @click="emit('select')"
   >
     <!-- 重命名输入 -->
     <input
       v-if="renaming"
       :value="renameDraft"
-      class="h-6 min-w-0 flex-1 rounded border border-neutral-300 bg-white px-1.5 text-xs outline-none focus:border-blue-400"
+      class="field-focus h-7 min-w-0 flex-1 rounded-lg border border-line bg-surface-raised px-2 text-body-sm outline-none"
       autofocus
       @click.stop
       @input="emit('update:renameDraft', ($event.target as HTMLInputElement).value)"
@@ -103,9 +103,9 @@ onBeforeUnmount(() => window.removeEventListener('mousedown', onWindowMousedown)
         class="h-3.5 w-3.5 shrink-0 text-neutral-500 [&>svg]:h-3.5 [&>svg]:w-3.5"
         v-html="engineIconSvg"
       />
-      <MessageSquare v-else class="h-3.5 w-3.5 shrink-0 text-neutral-400" />
+      <MessageSquare v-else class="h-3.5 w-3.5 shrink-0 text-neutral-500" />
       <span class="min-w-0 flex-1 truncate" :title="session.title">{{ session.title }}</span>
-      <span class="shrink-0 text-[10px] text-neutral-400 group-hover:hidden">
+      <span class="shrink-0 text-caption tnum text-neutral-500 group-hover:hidden">
         {{ formatRelativeTime(session.updatedAt) }}
       </span>
       <!-- 悬浮操作（确认弹层打开时保持可见，避免鼠标移入弹层后消失） -->
@@ -115,7 +115,7 @@ onBeforeUnmount(() => window.removeEventListener('mousedown', onWindowMousedown)
         @click.stop
       >
         <button
-          class="flex h-5 w-5 cursor-pointer items-center justify-center rounded text-neutral-400 hover:bg-neutral-300/60 hover:text-neutral-600"
+          class="flex h-5 w-5 cursor-pointer items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-surface-active hover:text-neutral-700"
           title="重命名"
           @click="emit('rename')"
         >
@@ -125,7 +125,7 @@ onBeforeUnmount(() => window.removeEventListener('mousedown', onWindowMousedown)
           <button
             ref="deleteBtnRef"
             data-session-delete-btn
-            class="flex h-5 w-5 cursor-pointer items-center justify-center rounded text-neutral-400 hover:bg-neutral-300/60 hover:text-red-500"
+            class="flex h-5 w-5 cursor-pointer items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-surface-active hover:text-red-500"
             title="删除会话"
             @click="toggleConfirm"
           >
@@ -136,22 +136,22 @@ onBeforeUnmount(() => window.removeEventListener('mousedown', onWindowMousedown)
             <div
               v-if="confirmOpen"
               data-session-confirm
-              class="fixed z-[100] w-72 -translate-y-full rounded-xl border border-neutral-200 bg-white p-4 shadow-lg"
+              class="fixed z-[100] w-72 -translate-y-full rounded-xl border border-line-subtle bg-surface-raised p-4 shadow-elev-3"
               :style="{ left: `${confirmPos.left}px`, top: `${confirmPos.top}px` }"
             >
-              <div class="text-[15px] font-semibold text-neutral-900">删除会话?</div>
-              <p class="mt-1.5 text-[13px] leading-5 text-neutral-500">
+              <div class="text-title-sm font-semibold text-neutral-900">删除会话?</div>
+              <p class="mt-1.5 text-body-sm text-neutral-500">
                 会删除「{{ session.title }}」，此操作不可撤销。
               </p>
               <div class="mt-4 flex justify-end gap-2">
                 <button
-                  class="cursor-pointer rounded-full bg-neutral-100 px-3.5 py-1.5 text-[13px] text-neutral-700 transition-colors hover:bg-neutral-200"
+                  class="cursor-pointer rounded-lg bg-neutral-100 px-3.5 py-1.5 text-body-sm text-neutral-700 transition-colors hover:bg-neutral-200"
                   @click="closeConfirm"
                 >
                   取消
                 </button>
                 <button
-                  class="cursor-pointer rounded-full bg-neutral-900 px-3.5 py-1.5 text-[13px] text-white transition-colors hover:bg-neutral-700"
+                  class="cursor-pointer rounded-lg bg-neutral-900 px-3.5 py-1.5 text-body-sm text-white transition-colors hover:bg-neutral-700"
                   @click="confirmRemove"
                 >
                   删除

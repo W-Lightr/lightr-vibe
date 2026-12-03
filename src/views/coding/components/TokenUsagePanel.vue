@@ -23,25 +23,25 @@ const barColor = computed(() => {
 <template>
   <div>
     <div class="grid grid-cols-3 gap-2">
-      <div class="rounded-md border border-neutral-200 bg-neutral-50/60 px-2.5 py-2">
+      <div class="rounded-md border border-line bg-surface-panel/60 px-2.5 py-2">
         <!-- total 的语义是当前上下文占用（usage_update.used），不是四项 token 之和 -->
-        <div class="text-[11px] text-neutral-400">上下文占用</div>
-        <div class="mt-0.5 text-sm font-medium text-neutral-800">{{ formatTokens(usage.total) }}</div>
+        <div class="text-body-sm text-neutral-500">上下文占用</div>
+        <div class="mt-0.5 text-title-sm font-semibold text-neutral-900">{{ formatTokens(usage.total) }}</div>
       </div>
-      <div class="rounded-md border border-neutral-200 bg-neutral-50/60 px-2.5 py-2">
-        <div class="text-[11px] text-neutral-400">输入</div>
-        <div class="mt-0.5 text-sm font-medium text-neutral-800">{{ formatTokens(usage.input) }}</div>
+      <div class="rounded-md border border-line bg-surface-panel/60 px-2.5 py-2">
+        <div class="text-body-sm text-neutral-500">输入</div>
+        <div class="mt-0.5 text-title-sm font-semibold text-neutral-900">{{ formatTokens(usage.input) }}</div>
       </div>
-      <div class="rounded-md border border-neutral-200 bg-neutral-50/60 px-2.5 py-2">
-        <div class="text-[11px] text-neutral-400">输出</div>
-        <div class="mt-0.5 text-sm font-medium text-neutral-800">{{ formatTokens(usage.output) }}</div>
+      <div class="rounded-md border border-line bg-surface-panel/60 px-2.5 py-2">
+        <div class="text-body-sm text-neutral-500">输出</div>
+        <div class="mt-0.5 text-title-sm font-semibold text-neutral-900">{{ formatTokens(usage.output) }}</div>
       </div>
     </div>
 
     <div class="mt-3">
-      <div class="flex items-center justify-between text-[11px]">
-        <span class="text-neutral-400">上下文窗口</span>
-        <span class="text-neutral-600">
+      <div class="flex items-center justify-between text-body-sm">
+        <span class="text-neutral-500">上下文窗口</span>
+        <span class="text-neutral-700">
           {{ formatTokens(usage.total) }} / {{ formatTokens(usage.contextWindow) }}
           <span class="ml-1 font-medium" :class="percent > 85 ? 'text-red-500' : 'text-neutral-700'">
             {{ percent.toFixed(1) }}%
@@ -55,12 +55,12 @@ const barColor = computed(() => {
           :style="{ width: `${hasData ? Math.max(percent, 1) : 0}%` }"
         />
       </div>
-      <p v-if="!hasData" class="mt-1.5 text-[11px] text-neutral-400">暂无用量数据</p>
+      <p v-if="!hasData" class="mt-1.5 text-body-sm text-neutral-500">暂无用量数据</p>
     </div>
 
-    <div class="mt-3 flex items-center justify-between text-[11px]">
-      <span class="text-neutral-400">本次会话耗时</span>
-      <span class="text-neutral-600">{{ formatDuration(durationMs) }}</span>
+    <div class="mt-3 flex items-center justify-between text-body-sm">
+      <span class="text-neutral-500">本次会话耗时</span>
+      <span class="text-neutral-700">{{ formatDuration(durationMs) }}</span>
     </div>
   </div>
 </template>

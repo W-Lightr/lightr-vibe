@@ -106,16 +106,16 @@ function openTask() {
   <div
     v-if="props.open"
     data-no-drag
-    class="absolute inset-0 z-50 flex items-center justify-center bg-neutral-900/20"
+    class="absolute inset-0 z-50 flex items-center justify-center bg-neutral-900/25"
     @mousedown.self="emit('close')"
   >
-    <div class="flex max-h-[80vh] w-[720px] flex-col rounded-lg border border-neutral-200 bg-white">
+    <div class="flex max-h-[80vh] w-[720px] flex-col rounded-lg border border-line bg-white">
       <div class="flex shrink-0 items-center justify-between px-5 pt-4 pb-3">
-        <span class="min-w-0 truncate text-[14px] font-medium text-neutral-800">
+        <span class="min-w-0 truncate text-body font-medium text-neutral-800">
           运行历史 · {{ title }}
         </span>
         <button
-          class="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded text-neutral-400 hover:bg-neutral-100 hover:text-neutral-600"
+          class="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded text-neutral-500 hover:bg-surface-hover hover:text-neutral-700"
           title="关闭"
           @click="emit('close')"
         >
@@ -124,14 +124,14 @@ function openTask() {
       </div>
 
       <div class="min-h-0 flex-1 overflow-y-auto px-5 pb-4">
-        <p v-if="errorText" class="mb-2 rounded-md bg-red-50 px-2.5 py-2 text-[11px] text-red-700">
+        <p v-if="errorText" class="mb-2 rounded-md bg-red-50 px-2.5 py-2 text-caption text-red-700">
           {{ errorText }}
         </p>
 
-        <p v-if="loading" class="py-6 text-center text-[12px] text-neutral-400">加载中…</p>
+        <p v-if="loading" class="py-6 text-center text-body-sm text-neutral-500">加载中…</p>
         <p
           v-else-if="rows.length === 0"
-          class="py-8 text-center text-[12px] text-neutral-400"
+          class="py-8 text-center text-body-sm text-neutral-500"
         >
           还没有运行记录
         </p>
@@ -140,11 +140,11 @@ function openTask() {
           <div
             v-for="run in rows"
             :key="run.id"
-            class="rounded-md border border-neutral-200 px-2.5 py-2"
+            class="rounded-md border border-line px-2.5 py-2"
           >
             <div class="flex min-w-0 items-center gap-1.5">
               <span
-                class="shrink-0 rounded px-1 py-px text-[10px]"
+                class="shrink-0 rounded px-1 py-px text-micro"
                 :class="{
                   'bg-neutral-100 text-neutral-500': RUN_STATUS_TYPES[run.status] === 'default',
                   'bg-emerald-50 text-emerald-600': RUN_STATUS_TYPES[run.status] === 'success',
@@ -155,17 +155,17 @@ function openTask() {
               >
                 {{ RUN_STATUS_LABELS[run.status] }}
               </span>
-              <span class="shrink-0 text-[10px] text-neutral-500">{{ triggerText(run) }}</span>
-              <span class="shrink-0 text-[10px] tabular-nums text-neutral-400">
+              <span class="shrink-0 text-micro text-neutral-500">{{ triggerText(run) }}</span>
+              <span class="shrink-0 text-micro tabular-nums text-neutral-500">
                 {{ formatDateTime(run.createdAt) }}
               </span>
-              <span class="shrink-0 text-[10px] tabular-nums text-neutral-400">
+              <span class="shrink-0 text-micro tabular-nums text-neutral-500">
                 · {{ duration(run) }}
               </span>
               <span class="flex-1" />
               <button
                 v-if="run.status === 'running'"
-                class="flex h-5 cursor-pointer items-center gap-1 rounded border border-neutral-200 px-1.5 text-[10px] text-neutral-600 hover:bg-neutral-50 disabled:opacity-40"
+                class="flex h-5 cursor-pointer items-center gap-1 rounded border border-line px-1.5 text-micro text-neutral-700 hover:bg-surface-panel disabled:opacity-40"
                 :disabled="canceling === run.id"
                 @click="cancel(run)"
               >
@@ -175,7 +175,7 @@ function openTask() {
               </button>
               <button
                 v-if="run.taskId"
-                class="flex h-5 cursor-pointer items-center gap-1 rounded border border-neutral-200 px-1.5 text-[10px] text-neutral-600 hover:bg-neutral-50"
+                class="flex h-5 cursor-pointer items-center gap-1 rounded border border-line px-1.5 text-micro text-neutral-700 hover:bg-surface-panel"
                 @click="openTask()"
               >
                 <ExternalLink class="h-2.5 w-2.5" />
@@ -183,22 +183,22 @@ function openTask() {
               </button>
             </div>
 
-            <p v-if="run.summary" class="mt-1 line-clamp-2 text-[11px] leading-4 text-neutral-600">
+            <p v-if="run.summary" class="mt-1 line-clamp-2 text-caption leading-4 text-neutral-700">
               {{ run.summary }}
             </p>
-            <p v-if="run.error" class="mt-1 line-clamp-2 text-[11px] leading-4 text-red-600">
+            <p v-if="run.error" class="mt-1 line-clamp-2 text-caption leading-4 text-red-600">
               {{ run.error }}
             </p>
             <p
               v-if="run.sessionId"
-              class="mt-1 truncate font-mono text-[10px] text-neutral-400"
+              class="mt-1 truncate font-mono text-micro text-neutral-500"
               :title="run.sessionId"
             >
               会话 {{ run.sessionId }}
             </p>
             <p
               v-if="run.scheduledFor"
-              class="mt-0.5 text-[10px] text-neutral-400"
+              class="mt-0.5 text-micro text-neutral-500"
             >
               计划于 {{ formatDateTime(run.scheduledFor) }} · 实际
               {{ run.startedAt ? formatRelativeTime(run.startedAt) : '—' }}
@@ -209,7 +209,7 @@ function openTask() {
 
       <div class="flex shrink-0 justify-end border-t border-neutral-100 px-5 py-3">
         <button
-          class="h-7 cursor-pointer rounded-md border border-neutral-200 px-3 text-[12px] text-neutral-600 hover:bg-neutral-50"
+          class="h-7 cursor-pointer rounded-md border border-line px-3 text-body-sm text-neutral-700 hover:bg-surface-panel"
           @click="emit('close')"
         >
           关闭

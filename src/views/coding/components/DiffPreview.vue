@@ -29,16 +29,16 @@ function lineClass(kind: DiffLine['kind']): string {
     case 'del':
       return 'bg-red-50 text-red-800'
     case 'meta':
-      return 'bg-neutral-100 text-neutral-400'
+      return 'bg-neutral-100 text-neutral-500'
     case 'ctx':
-      return 'text-neutral-600'
+      return 'text-neutral-700'
   }
 }
 </script>
 
 <template>
   <pre
-    class="max-h-48 overflow-auto rounded-md border border-neutral-200 bg-white py-1 font-mono text-[11px] leading-5"
+    class="max-h-48 overflow-auto rounded-md border border-line bg-white py-1 font-mono text-body-sm leading-5"
   ><code
       v-for="(l, i) in lines"
       :key="i"

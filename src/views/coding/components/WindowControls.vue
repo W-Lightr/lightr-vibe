@@ -15,14 +15,14 @@ const appWindow = getAppWindow()
 <template>
   <div v-if="appWindow" class="flex shrink-0 items-center gap-0.5" data-no-drag>
     <button
-      class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-neutral-500 hover:bg-neutral-100"
+      class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-neutral-500 hover:bg-surface-hover"
       title="最小化"
       @click="appWindow.minimize()"
     >
       <Minus class="h-4 w-4" />
     </button>
     <button
-      class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-neutral-500 hover:bg-neutral-100"
+      class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-neutral-500 hover:bg-surface-hover"
       title="最大化 / 还原"
       @click="appWindow.toggleMaximize()"
     >

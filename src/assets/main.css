@@ -1,17 +1,142 @@
 @import "tailwindcss";
 
-html,
-body,
-#app {
-  height: 100%;
-  margin: 0;
-  padding: 0;
+/* ------------------------------------------------------------------
+ * 设计 token（精工中性）
+ * - 字体：中文系统栈优先（零体积），Latin 走 Segoe UI Variable
+ * - 字号：语义阶，正文 14px 起（中文可读性红线）
+ * - 表面：app / panel / raised 三层
+ * - 深度：elev-1 卡片 / elev-2 浮层 / elev-3 对话框
+ * ------------------------------------------------------------------ */
+@theme {
+  --font-sans:
+    "Inter Variable", "Noto Sans SC Variable", "Segoe UI Variable Text",
+    "Segoe UI", -apple-system, BlinkMacSystemFont, "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei",
+    "Noto Sans SC", system-ui, sans-serif;
+  --font-mono:
+    "JetBrains Mono Variable", "Cascadia Code", "Cascadia Mono", ui-monospace,
+    SFMono-Regular, Menlo, Consolas, monospace;
+
+  --text-micro: 11px;
+  --text-micro--line-height: 15px;
+  --text-micro--letter-spacing: 0.01em;
+  --text-caption: 12px;
+  --text-caption--line-height: 17px;
+  --text-caption--letter-spacing: 0.01em;
+  --text-body-sm: 13px;
+  --text-body-sm--line-height: 20px;
+  --text-body: 14px;
+  --text-body--line-height: 22px;
+  --text-body-lg: 15px;
+  --text-body-lg--line-height: 24px;
+  --text-title-sm: 15px;
+  --text-title-sm--line-height: 22px;
+  --text-title: 16px;
+  --text-title--line-height: 24px;
+  --text-display: 20px;
+  --text-display--line-height: 28px;
+  --text-hero: 28px;
+  --text-hero--line-height: 36px;
+
+  --color-surface-app: #f7f7f9;
+  --color-surface-panel: #f1f1f4;
+  --color-surface-raised: #ffffff;
+  --color-surface-hover: rgba(17, 24, 39, 0.05);
+  --color-surface-active: rgba(17, 24, 39, 0.085);
+
+  --color-line-subtle: rgba(17, 24, 39, 0.06);
+  --color-line: rgba(17, 24, 39, 0.1);
+  --color-line-strong: rgba(17, 24, 39, 0.16);
+  --color-focus-ring: rgba(59, 130, 246, 0.16);
+
+  --shadow-elev-1:
+    0 1px 2px rgba(16, 24, 40, 0.04), 0 1px 1px rgba(16, 24, 40, 0.03);
+  --shadow-elev-2:
+    0 4px 12px -2px rgba(16, 24, 40, 0.08),
+    0 2px 4px -2px rgba(16, 24, 40, 0.04);
+  --shadow-elev-3:
+    0 16px 40px -12px rgba(16, 24, 40, 0.18),
+    0 6px 16px -8px rgba(16, 24, 40, 0.1);
+
+  --radius-card: 10px;
+}
+
+@layer base {
+  html,
+  body,
+  #app {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  /* html body 双选择器压过 naive-ui 注入的 body 字体声明 */
+  html body {
+    font-family: var(--font-sans);
+    background-color: var(--color-surface-app);
+    color: var(--color-neutral-700);
+    font-synthesis: none;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  ::selection {
+    background-color: rgba(59, 130, 246, 0.16);
+    color: inherit;
+  }
+
+  /* 键盘焦点统一外环；鼠标点击不显示 */
+  :focus-visible {
+    outline: 2px solid rgba(59, 130, 246, 0.55);
+    outline-offset: 2px;
+  }
+
+  code,
+  kbd,
+  pre,
+  samp {
+    font-family: var(--font-mono);
+    font-size: 0.92em;
+  }
+}
+
+/* naive-ui 注入的 body 字体规则不在 cascade layer 内，
+ * layered 的 @layer base 压不过它，这里用无层级规则 + 高特异性覆盖。 */
+html body {
+  font-family: var(--font-sans) !important;
+}
+
+/* 数字对齐：时间、计数、用量 */
+.tnum {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+/* 手写输入框统一焦点态：蓝色描边 + 3px 低透明度外环 */
+.field-focus:focus {
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 3px var(--color-focus-ring);
+}
+
+/* 卡片表面：白底 + 极轻边线 + elev-1（设置页 / 首页通用） */
+.card-surface {
+  border-radius: var(--radius-card);
+  border: 1px solid var(--color-line-subtle);
+  background-color: var(--color-surface-raised);
+  box-shadow: var(--shadow-elev-1);
 }
 
 /* 全局迷你灰色滚动条：窄、半透明、低干扰（Chrome/Safari/Edge + Firefox） */
 * {
   scrollbar-width: thin;
-  scrollbar-color: rgba(0, 0, 0, 0.18) transparent;
+  scrollbar-color: rgba(17, 24, 39, 0.14) transparent;
 }
 *::-webkit-scrollbar {
   width: 8px;
@@ -21,13 +146,13 @@ body,
   background: transparent;
 }
 *::-webkit-scrollbar-thumb {
-  background-color: rgba(0, 0, 0, 0.18);
+  background-color: rgba(17, 24, 39, 0.14);
   border-radius: 9999px;
   border: 2px solid transparent;
   background-clip: content-box;
 }
 *::-webkit-scrollbar-thumb:hover {
-  background-color: rgba(0, 0, 0, 0.32);
+  background-color: rgba(17, 24, 39, 0.26);
 }
 *::-webkit-scrollbar-corner {
   background: transparent;
@@ -44,12 +169,12 @@ body,
   height: 0;
 }
 
-/* splitpanes 浅色主题适配（仿参考图细分隔线） */
+/* splitpanes 浅色主题适配 */
 .splitpanes__splitter {
   background-color: transparent;
 }
 .splitpanes__splitter:before {
-  background-color: #e5e5e5;
+  background-color: var(--color-line);
 }
 .splitpanes__splitter:hover:before {
   background-color: #3b82f6;

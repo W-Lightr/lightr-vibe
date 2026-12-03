@@ -166,7 +166,7 @@ const capsuleTitle = computed(() => {
   <DelegationCard v-if="isDelegation || nativeCodexCollab" :part="part" :native-collab="nativeCodexCollab" />
   <div v-else class="max-w-full overflow-hidden rounded-md">
     <button
-      class="flex w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs transition-colors hover:bg-neutral-100/70"
+      class="flex w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left text-body-sm transition-colors hover:bg-surface-hover/70"
       :class="hasDetail ? 'cursor-pointer' : 'cursor-default'"
       :disabled="!hasDetail"
       @click="expanded = !expanded"
@@ -183,7 +183,7 @@ const capsuleTitle = computed(() => {
 
       <!-- 类别胶囊：图标 + 动词 / 工具名（MCP 等未知类别显示具体工具） -->
       <span
-        class="flex shrink-0 items-center gap-1 rounded-md bg-neutral-100 px-1.5 py-0.5 text-[11px] text-neutral-500"
+        class="flex shrink-0 items-center gap-1 rounded-md bg-neutral-100 px-1.5 py-0.5 text-caption text-neutral-500"
         :title="capsuleTitle"
       >
         <component :is="icon" class="h-3 w-3 shrink-0" />
@@ -193,16 +193,16 @@ const capsuleTitle = computed(() => {
       <!-- 标题 + 摘要。命令类只显示 `$ xxx`，标题已在胶囊里聚合过，不必重复 -->
       <span
         v-if="summary"
-        class="min-w-0 flex-1 truncate font-mono text-[11px] tabular-nums text-neutral-600"
+        class="min-w-0 flex-1 truncate font-mono text-caption tabular-nums text-neutral-700"
         :title="summary"
       >
-        <span v-if="part.kind === 'execute'" class="text-neutral-400">$ </span>{{ summary }}
+        <span v-if="part.kind === 'execute'" class="text-neutral-500">$ </span>{{ summary }}
       </span>
-      <span v-else class="min-w-0 flex-1 truncate text-neutral-600">{{ title }}</span>
+      <span v-else class="min-w-0 flex-1 truncate text-neutral-700">{{ title }}</span>
 
       <!-- 状态胶囊 -->
       <span
-        class="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-[11px]"
+        class="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-caption"
         :class="{
           'bg-neutral-100 text-neutral-500': part.status === 'done',
           'bg-red-50 text-red-600': part.status === 'error',
@@ -221,16 +221,16 @@ const capsuleTitle = computed(() => {
 
     <div v-if="expanded && hasDetail" class="mt-1 px-1.5 pb-1">
       <template v-if="part.input">
-        <p class="text-[10px] font-medium text-neutral-400">参数</p>
+        <p class="text-micro font-medium text-neutral-500">参数</p>
         <pre
-          class="mt-0.5 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded bg-neutral-50 px-2 py-1.5 font-mono text-[11px] leading-5 text-neutral-600"
+          class="mt-0.5 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded bg-surface-panel px-2 py-1.5 font-mono text-caption leading-5 text-neutral-700"
         >{{ part.input }}</pre>
       </template>
 
       <template v-if="part.result">
-        <p class="mt-2 text-[10px] font-medium text-neutral-400">输出</p>
+        <p class="mt-2 text-micro font-medium text-neutral-500">输出</p>
         <pre
-          class="mt-0.5 max-h-64 overflow-auto whitespace-pre-wrap break-all rounded bg-neutral-50 px-2 py-1.5 font-mono text-[11px] leading-5 text-neutral-600"
+          class="mt-0.5 max-h-64 overflow-auto whitespace-pre-wrap break-all rounded bg-surface-panel px-2 py-1.5 font-mono text-caption leading-5 text-neutral-700"
         >{{ part.result }}</pre>
       </template>
     </div>

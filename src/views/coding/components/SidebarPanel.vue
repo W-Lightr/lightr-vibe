@@ -448,11 +448,11 @@ function activateProject(projectId: string) {
 </script>
 
 <template>
-  <aside class="flex h-full w-full flex-col border-r border-neutral-200 bg-neutral-50">
+  <aside class="flex h-full w-full flex-col border-r border-line-subtle bg-surface-panel">
     <!-- 顶部工具栏（与标签条等高，顶到窗口顶部） -->
     <div data-drag-region class="flex h-10 shrink-0 items-center gap-0.5 px-2">
       <button
-        class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-neutral-500 hover:bg-neutral-200/70"
+        class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-surface-hover hover:text-neutral-700"
         title="收起侧栏"
         data-no-drag
         @click="workspace.sidebarVisible = false"
@@ -460,7 +460,7 @@ function activateProject(projectId: string) {
         <PanelLeftClose class="h-4 w-4" />
       </button>
       <button
-        class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md hover:bg-neutral-200/70"
+        class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-surface-hover"
         :class="searchOpen ? 'text-neutral-800' : 'text-neutral-500'"
         title="搜索会话"
         data-no-drag
@@ -469,7 +469,7 @@ function activateProject(projectId: string) {
         <Search class="h-4 w-4" />
       </button>
       <button
-        class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-neutral-500 hover:bg-neutral-200/70"
+        class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-surface-hover hover:text-neutral-700"
         title="新建会话"
         data-no-drag
         @click="createSession"
@@ -478,7 +478,7 @@ function activateProject(projectId: string) {
       </button>
       <div class="flex-1" />
       <button
-        class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-neutral-500 hover:bg-neutral-200/70"
+        class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-surface-hover hover:text-neutral-700"
         title="更多全局功能"
         data-no-drag
       >
@@ -491,14 +491,14 @@ function activateProject(projectId: string) {
       <input
         v-model="query"
         placeholder="搜索会话…"
-        class="h-7 w-full rounded-md border border-neutral-200 bg-white px-2 text-xs text-neutral-700 outline-none focus:border-neutral-400"
+        class="field-focus h-8 w-full rounded-lg border border-line bg-surface-raised px-2.5 text-body text-neutral-700 shadow-elev-1 outline-none"
       />
     </div>
 
     <!-- 功能导航 -->
     <nav class="shrink-0 space-y-0.5 px-2 pb-2">
       <button
-        class="flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-[13px] text-neutral-700 hover:bg-neutral-200/60"
+        class="flex h-[34px] w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 text-body-lg text-neutral-700 transition-colors hover:bg-surface-hover"
         @click="createSession"
       >
         <SquarePen class="h-4 w-4 text-neutral-500" />
@@ -507,13 +507,13 @@ function activateProject(projectId: string) {
       <button
         v-for="item in navItems"
         :key="item.key"
-        class="flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-[13px]"
-        :class="activeNav === item.key ? 'bg-neutral-200/70 text-neutral-800' : 'text-neutral-700 hover:bg-neutral-200/60'"
+        class="flex h-[34px] w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 text-body-lg transition-colors"
+        :class="activeNav === item.key ? 'bg-surface-active font-medium text-neutral-900' : 'text-neutral-700 hover:bg-surface-hover'"
         @click="onNavClick(item)"
       >
         <component :is="item.icon" class="h-4 w-4 text-neutral-500" />
         {{ item.label }}
-        <span v-if="!item.to" class="ml-auto rounded bg-neutral-200 px-1 text-[10px] text-neutral-400">
+        <span v-if="!item.to" class="ml-auto rounded-md bg-surface-active px-1.5 py-px text-body-sm text-neutral-500">
           待接入
         </span>
       </button>
@@ -524,8 +524,8 @@ function activateProject(projectId: string) {
       v-if="activeNav !== 'chat' && !navItems.find((n) => n.key === activeNav)?.to"
       class="flex flex-1 flex-col items-center justify-center gap-1 px-6 text-center"
     >
-      <p class="text-xs text-neutral-500">「{{ navItems.find((n) => n.key === activeNav)?.label }}」尚未接入</p>
-      <button class="mt-1 cursor-pointer text-xs text-blue-500 hover:underline" @click="activeNav = 'chat'">
+      <p class="text-body text-neutral-500">「{{ navItems.find((n) => n.key === activeNav)?.label }}」尚未接入</p>
+      <button class="mt-1 cursor-pointer text-body-sm text-blue-600 hover:underline" @click="activeNav = 'chat'">
         返回会话列表
       </button>
     </div>
@@ -534,10 +534,10 @@ function activateProject(projectId: string) {
     <div v-else class="min-h-0 flex-1 overflow-y-auto px-2 pb-2" @scroll="closeFolderMenu">
       <!-- 文件夹 -->
       <div class="mb-1 flex items-center justify-between px-2.5 pt-1 pb-1">
-        <span class="text-[11px] text-neutral-400">文件夹</span>
+        <span class="text-body-sm font-medium text-neutral-500">文件夹</span>
         <!-- 打开文件夹：桌面端弹原生目录对话框；浏览器 dev 禁用态（R1） -->
         <button
-          class="cursor-pointer rounded p-0.5 text-neutral-400 hover:bg-neutral-200 hover:text-neutral-600 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+          class="cursor-pointer rounded p-0.5 text-neutral-500 hover:bg-surface-hover hover:text-neutral-700 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
           :title="pickAvailable ? '打开文件夹' : '打开文件夹（桌面端可用）'"
           :disabled="!pickAvailable || picking"
           data-no-drag
@@ -548,14 +548,14 @@ function activateProject(projectId: string) {
       </div>
       <div v-for="group in folderGroups" :key="group.project.id" class="group/proj mb-2">
         <div
-          class="flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-xs text-neutral-600 hover:bg-neutral-200/50"
+          class="flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-body text-neutral-700 transition-colors hover:bg-surface-hover"
           :title="group.project.rootPath"
           @contextmenu.prevent.stop="openFolderMenu($event, group.project.id)"
           @click="onFolderRowClick(group.project.id)"
         >
           <!-- 折叠箭头：仅此区域切换折叠，整行点击仍是「打开该项目」 -->
           <button
-            class="-ml-1 flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded text-neutral-400 hover:bg-neutral-300/60 hover:text-neutral-700"
+            class="-ml-1 flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded text-neutral-500 hover:bg-surface-active hover:text-neutral-700"
             :title="group.collapsed ? '展开文件夹' : '收起文件夹'"
             @click.stop="toggleCollapse(group.project.id)"
           >
@@ -569,11 +569,11 @@ function activateProject(projectId: string) {
           <!-- 搜索时显示匹配数（R4）；其余时候显示总数 -->
           <span
             v-if="searching"
-            class="shrink-0 text-[10px] text-neutral-400"
+            class="shrink-0 text-caption tnum text-neutral-500"
           >{{ group.sessions.length }} 个匹配</span>
           <span
             v-else
-            class="flex shrink-0 items-center gap-1 text-[10px] text-neutral-400"
+            class="flex shrink-0 items-center gap-1 text-caption tnum text-neutral-500"
             :class="group.generating && group.collapsed ? '' : 'group-hover/proj:hidden'"
           >
             {{ group.total }}
@@ -585,7 +585,7 @@ function activateProject(projectId: string) {
           </span>
           <!-- 悬浮操作：在该文件夹下新建会话（不弹窗，直接绑定本项目建草稿，PRD R1） -->
           <button
-            class="hidden h-4.5 w-4.5 shrink-0 cursor-pointer items-center justify-center rounded text-neutral-400 hover:bg-neutral-300/60 hover:text-neutral-700 group-hover/proj:flex"
+            class="hidden h-4.5 w-4.5 shrink-0 cursor-pointer items-center justify-center rounded text-neutral-500 hover:bg-surface-active hover:text-neutral-700 group-hover/proj:flex"
             title="在此文件夹新建会话"
             @click.stop="createSessionInProject(group.project.id)"
           >
@@ -595,7 +595,7 @@ function activateProject(projectId: string) {
           <NPopconfirm @positive-click="removeProject(group.project.id)">
             <template #trigger>
               <button
-                class="hidden h-4.5 w-4.5 shrink-0 cursor-pointer items-center justify-center rounded text-neutral-400 hover:bg-neutral-300/60 hover:text-red-500 group-hover/proj:flex"
+                class="hidden h-4.5 w-4.5 shrink-0 cursor-pointer items-center justify-center rounded text-neutral-500 hover:bg-surface-active hover:text-red-500 group-hover/proj:flex"
                 title="移除项目（不删除磁盘文件）"
                 @click.stop
               >
@@ -606,7 +606,7 @@ function activateProject(projectId: string) {
           </NPopconfirm>
         </div>
         <!-- 收起时不渲染会话列表；仍然保留空项目提示只在展开态出现 -->
-        <div v-if="!group.collapsed" class="ml-4 border-l border-neutral-300/80 pl-1.5">
+        <div v-if="!group.collapsed" class="ml-4 border-l border-line-subtle pl-1.5">
           <SessionItem
             v-for="s in group.visibleSessions"
             :key="s.id"
@@ -620,12 +620,12 @@ function activateProject(projectId: string) {
             @cancel-rename="renamingId = null"
             @remove="removeSession(s.id)"
           />
-          <p v-if="group.sessions.length === 0" class="px-2.5 py-1.5 text-[11px] text-neutral-400">
+          <p v-if="group.sessions.length === 0" class="px-2.5 py-1.5 text-body-sm text-neutral-500">
             暂无会话
           </p>
           <button
             v-else-if="group.hasMore"
-            class="flex w-full cursor-pointer items-center gap-1 rounded-md px-2.5 py-1.5 text-[11px] text-neutral-400 hover:bg-neutral-200/50 hover:text-neutral-600"
+            class="flex w-full cursor-pointer items-center gap-1 rounded-md px-2.5 py-1.5 text-body-sm text-neutral-500 hover:bg-surface-hover hover:text-neutral-700"
             title="每次再显示 5 个会话"
             @click="showMoreSessions(group.project.id)"
           >
@@ -634,19 +634,19 @@ function activateProject(projectId: string) {
           </button>
         </div>
       </div>
-      <p v-if="folderGroups.length === 0" class="px-2.5 py-1 text-[11px] text-neutral-400">
+      <p v-if="folderGroups.length === 0" class="px-2.5 py-1 text-body-sm text-neutral-500">
         {{ pickAvailable ? '暂无项目，点击右上按钮打开文件夹' : '暂无项目（浏览器模式为 mock 数据）' }}
       </p>
       <!-- 浏览器 dev mock 提示条（AC7，样式沿用设置页 mock 提示模式） -->
-      <p v-if="!pickAvailable" class="px-2.5 pb-1 text-[10px] text-neutral-400">
+      <p v-if="!pickAvailable" class="px-2.5 pb-1 text-caption tnum text-neutral-500">
         浏览器模式：项目与文件为 mock 数据，「打开文件夹」桌面端可用
       </p>
 
       <!-- 聊天（临时会话） -->
       <div class="mb-1 flex items-center justify-between px-2.5 pt-1 pb-1">
-        <span class="text-[11px] text-neutral-400">聊天</span>
+        <span class="text-body-sm font-medium text-neutral-500">聊天</span>
         <button
-          class="cursor-pointer rounded p-0.5 text-neutral-400 hover:bg-neutral-200 hover:text-neutral-600"
+          class="cursor-pointer rounded p-0.5 text-neutral-500 hover:bg-surface-hover hover:text-neutral-700"
           title="新建临时会话"
           @click="createTmpSession"
         >
@@ -666,12 +666,12 @@ function activateProject(projectId: string) {
         @cancel-rename="renamingId = null"
         @remove="removeSession(s.id)"
       />
-      <p v-if="tmpSessions.length === 0" class="px-2.5 py-1.5 text-[11px] text-neutral-400">
+      <p v-if="tmpSessions.length === 0" class="px-2.5 py-1.5 text-body-sm text-neutral-500">
         暂无临时会话
       </p>
       <button
         v-else-if="tmpHasMore"
-        class="flex w-full cursor-pointer items-center gap-1 rounded-md px-2.5 py-1.5 text-[11px] text-neutral-400 hover:bg-neutral-200/50 hover:text-neutral-600"
+        class="flex w-full cursor-pointer items-center gap-1 rounded-md px-2.5 py-1.5 text-body-sm text-neutral-500 hover:bg-surface-hover hover:text-neutral-700"
         title="每次再显示 5 个会话"
         @click="showMoreSessions(TMP_GROUP_KEY)"
       >
@@ -681,51 +681,51 @@ function activateProject(projectId: string) {
 
       <!-- 最近：lastOpenedAt 倒序前 5 个项目（父任务 Q3） -->
       <button
-        class="mt-1 flex w-full cursor-pointer items-center gap-1 px-2.5 py-1.5 text-[11px] text-neutral-400 hover:text-neutral-600"
+        class="mt-1 flex w-full cursor-pointer items-center gap-1 px-2.5 py-1.5 text-body-sm font-medium text-neutral-500 transition-colors hover:text-neutral-700"
         @click="recentOpen = !recentOpen"
       >
         最近
         <ChevronRight class="h-3 w-3 transition-transform" :class="recentOpen && 'rotate-90'" />
       </button>
-      <div v-if="recentOpen" class="ml-2 border-l border-neutral-300/80 pl-1.5">
+      <div v-if="recentOpen" class="ml-2 border-l border-line-subtle pl-1.5">
         <div
           v-for="p in recentProjects"
           :key="`recent-${p.id}`"
-          class="group/recent flex h-9 cursor-pointer items-center gap-2 rounded-md px-2.5 text-[13px] text-neutral-600 hover:bg-neutral-200/50"
+          class="group/recent flex h-9 cursor-pointer items-center gap-2 rounded-md px-2.5 text-body text-neutral-700 hover:bg-surface-hover"
           :title="p.rootPath"
           @click="activateProject(p.id)"
         >
-          <FolderOpen class="h-3.5 w-3.5 shrink-0 text-neutral-400" />
+          <FolderOpen class="h-3.5 w-3.5 shrink-0 text-neutral-500" />
           <span class="min-w-0 flex-1 truncate">{{ p.name }}</span>
-          <span class="shrink-0 text-[10px] text-neutral-400 group-hover/recent:hidden">
+          <span class="shrink-0 text-caption tnum text-neutral-500 group-hover/recent:hidden">
             {{ formatRelativeTime(p.lastOpenedAt) }}
           </span>
         </div>
-        <p v-if="recentProjects.length === 0" class="px-2.5 py-1.5 text-[11px] text-neutral-400">
+        <p v-if="recentProjects.length === 0" class="px-2.5 py-1.5 text-body-sm text-neutral-500">
           暂无最近项目
         </p>
       </div>
 
       <p
         v-if="query && folderGroups.every((g) => g.sessions.length === 0) && tmpSessions.length === 0"
-        class="px-2.5 py-3 text-[11px] text-neutral-400"
+        class="px-2.5 py-3 text-body-sm text-neutral-500"
       >
         没有匹配的会话
       </p>
     </div>
 
-    <div class="flex h-9 shrink-0 items-center justify-between border-t border-neutral-200 px-2">
+    <div class="flex h-9 shrink-0 items-center justify-between border-t border-line-subtle px-2">
       <!-- 设置入口放在侧栏底部：侧栏在所有页面常驻，所以「设置」处处可达 -->
       <button
-        class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-neutral-200/70 hover:text-neutral-700"
-        :class="isSettingsRoute ? 'bg-neutral-200/70 text-neutral-800' : ''"
+        class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-surface-hover hover:text-neutral-700"
+        :class="isSettingsRoute ? 'bg-surface-active font-medium text-neutral-900' : ''"
         title="设置"
         data-no-drag
         @click="openSettings"
       >
         <Settings class="h-4 w-4" />
       </button>
-      <span class="pr-1 text-[11px] text-neutral-400">{{ sessionStore.sessions.filter((s) => s.origin !== 'delegation').length }} 个会话</span>
+      <span class="pr-1 text-body-sm text-neutral-500">{{ sessionStore.sessions.filter((s) => s.origin !== 'delegation').length }} 个会话</span>
     </div>
 
     <!-- 文件夹右键菜单（manual 定位到鼠标坐标） -->

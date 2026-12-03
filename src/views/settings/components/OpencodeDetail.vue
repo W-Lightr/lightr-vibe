@@ -31,28 +31,28 @@ function onToggleEnabled() {
 </script>
 
 <template>
-  <div class="flex flex-col gap-3 p-4">
+  <div class="flex flex-col gap-4 p-5">
     <!-- 浏览器 dev 模式提示条（PRD R3 / AC7） -->
     <div
       v-if="agentStore.browserMode"
-      class="flex items-center gap-1.5 rounded-md border border-amber-400/40 bg-amber-400/10 px-3 py-1.5 text-xs text-neutral-600"
+      class="flex items-center gap-1.5 rounded-md border border-amber-400/40 bg-amber-400/10 px-3 py-1.5 text-body-sm text-neutral-700"
     >
       <Info class="h-3.5 w-3.5 shrink-0 text-amber-400" />
       浏览器模式：数据为 mock，仅用于界面开发；真实检测与配置读写需在桌面端运行。
     </div>
 
     <!-- 详情头 -->
-    <div class="flex items-center gap-3 rounded-md border border-neutral-200 bg-white p-3">
+    <div class="flex items-center gap-3 card-surface p-4">
       <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-neutral-100 text-neutral-800 [&>svg]:h-6 [&>svg]:w-6" v-html="opencodeIcon" />
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-2">
-          <span class="text-[13px] font-medium text-neutral-800">OpenCode</span>
-          <span class="rounded-md bg-neutral-100 px-1.5 py-0.5 text-[10px] text-neutral-500">binary</span>
-          <span v-if="detect?.version" class="rounded-md bg-neutral-100 px-1.5 py-0.5 font-mono text-[10px] text-neutral-500">
+          <span class="text-title font-semibold text-neutral-900">OpenCode</span>
+          <span class="rounded-md bg-neutral-100 px-1.5 py-0.5 text-micro text-neutral-500">binary</span>
+          <span v-if="detect?.version" class="rounded-md bg-neutral-100 px-1.5 py-0.5 font-mono text-micro text-neutral-500">
             v{{ detect.version }}
           </span>
         </div>
-        <p class="mt-0.5 truncate text-xs text-neutral-500">
+        <p class="mt-0.5 truncate text-body-sm text-neutral-500">
           支持 ACP（Agent Client Protocol）的开源编码 Agent；配置读取自 opencode.jsonc。
         </p>
       </div>
@@ -75,20 +75,20 @@ function onToggleEnabled() {
     <!-- 未检测：占位空态 -->
     <div
       v-if="!detect && !agentStore.detecting"
-      class="rounded-md border border-dashed border-neutral-200 bg-white px-3 py-6 text-center text-xs text-neutral-400"
+      class="rounded-md border border-dashed border-line bg-white px-3 py-6 text-center text-body-sm text-neutral-500"
     >
       尚未检测，点击预检面板的「诊断」开始。
     </div>
 
     <!-- 未安装引导（PRD R3：不显示配置编辑区） -->
-    <div v-else-if="notInstalled" class="rounded-md border border-neutral-200 bg-white p-4">
-      <div class="flex items-center gap-2 text-[13px] font-medium text-neutral-800">
+    <div v-else-if="notInstalled" class="card-surface p-4">
+      <div class="flex items-center gap-2 text-body font-medium text-neutral-800">
         <Terminal class="h-4 w-4 text-neutral-500" />
         未检测到 OpenCode
       </div>
-      <p class="mt-2 text-xs text-neutral-600">请先安装 OpenCode 并确保其在 PATH 中，再回到本页重新检测：</p>
-      <pre class="mt-2 rounded-md bg-neutral-100 p-2 font-mono text-[11px] text-neutral-600">npm install -g opencode-ai</pre>
-      <p v-if="detect?.detail" class="mt-2 text-[11px] text-neutral-400">检测明细：{{ detect.detail }}</p>
+      <p class="mt-2 text-body-sm text-neutral-700">请先安装 OpenCode 并确保其在 PATH 中，再回到本页重新检测：</p>
+      <pre class="mt-2 rounded-md bg-neutral-100 p-2 font-mono text-caption text-neutral-700">npm install -g opencode-ai</pre>
+      <p v-if="detect?.detail" class="mt-2 text-caption text-neutral-500">检测明细：{{ detect.detail }}</p>
     </div>
 
     <template v-else>
@@ -98,15 +98,15 @@ function onToggleEnabled() {
       <!-- 配置文件缺失/解析失败：引导分支（检测进行中不渲染，避免空盒闪现） -->
       <div
         v-if="!configReady && !agentStore.detecting"
-        class="rounded-md border border-neutral-200 bg-white p-4 text-xs text-neutral-600"
+        class="card-surface p-4 text-body-sm text-neutral-700"
       >
         <template v-if="agentStore.configError">
           配置文件解析失败：{{ agentStore.configError }}
-          <span class="mt-1 block font-mono text-[11px] text-neutral-400">{{ agentStore.configPath }}</span>
+          <span class="mt-1 block font-mono text-caption text-neutral-500">{{ agentStore.configPath }}</span>
         </template>
         <template v-else-if="detect && !detect.configExists">
           配置文件不存在，可手动创建后刷新：
-          <span class="mt-1 block font-mono text-[11px] text-neutral-400">{{ detect.configPath }}</span>
+          <span class="mt-1 block font-mono text-caption text-neutral-500">{{ detect.configPath }}</span>
         </template>
       </div>
 

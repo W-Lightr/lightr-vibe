@@ -50,17 +50,17 @@ function actionLabel(action: PermissionAction): string {
 </script>
 
 <template>
-  <section class="rounded-md border border-neutral-200 bg-white">
-    <div class="border-b border-neutral-200 px-3 py-2">
-      <span class="text-xs font-medium text-neutral-600">权限设置</span>
-      <p class="mt-0.5 text-[11px] text-neutral-400">
+  <section class="card-surface">
+    <div class="border-b border-line px-4 py-3">
+      <span class="text-title-sm font-semibold text-neutral-900">权限设置</span>
+      <p class="mt-0.5 text-caption text-neutral-500">
         写入 opencode.jsonc 的 permission 对象；「默认（继承）」表示不显式设置该键。
       </p>
     </div>
 
     <div class="grid grid-cols-2 gap-x-3 gap-y-1.5 p-3 xl:grid-cols-3">
       <label v-for="entry in PERMISSION_KEYS" :key="entry.key" class="flex items-center gap-2">
-        <span class="w-24 shrink-0 truncate text-xs text-neutral-600" :title="`${entry.label}（${entry.key}）`">
+        <span class="w-24 shrink-0 truncate text-body-sm text-neutral-700" :title="`${entry.label}（${entry.key}）`">
           {{ entry.label }}
         </span>
         <NSelect

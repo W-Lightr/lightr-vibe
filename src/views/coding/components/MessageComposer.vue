@@ -533,7 +533,7 @@ function pickFiles(e: Event) {
       <!-- 重试横幅：可重试错误（非失败卡），生成期间显示在输入框上方（AC5） -->
       <div
         v-if="retryState"
-        class="mx-3 mb-1.5 flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-700 sm:mx-6"
+        class="mx-3 mb-1.5 flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-body-sm text-amber-700 sm:mx-6"
       >
         <RefreshCw class="h-3.5 w-3.5 shrink-0 animate-spin" />
         <span class="truncate">{{ retryText }}</span>
@@ -543,7 +543,7 @@ function pickFiles(e: Event) {
            不并入输入框边框。 -->
       <div
         v-if="permissionQueue.length > 0"
-        class="mx-3 mb-1.5 overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-sm sm:mx-6"
+        class="mx-3 mb-1.5 overflow-hidden rounded-xl border border-line bg-surface-raised shadow-elev-2 sm:mx-6"
       >
         <PermissionCard
           v-for="(req, i) in permissionQueue"
@@ -557,7 +557,7 @@ function pickFiles(e: Event) {
       <!-- elicitation 提问卡：与权限卡同区域/层级，独立边框浮在输入框上方 -->
       <div
         v-if="questionQueue.length > 0"
-        class="mx-3 mb-1.5 overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-sm sm:mx-6"
+        class="mx-3 mb-1.5 overflow-hidden rounded-xl border border-line bg-surface-raised shadow-elev-2 sm:mx-6"
       >
         <AskQuestionCard
           v-for="(req, i) in questionQueue"
@@ -570,19 +570,19 @@ function pickFiles(e: Event) {
       <template v-if="!passive">
       <!-- 输入容器：Codex 风格单卡片布局 -->
       <div
-        class="rounded-2xl border border-neutral-200 bg-white shadow-sm transition-colors focus-within:border-neutral-300"
+        class="rounded-xl border border-line bg-surface-raised shadow-elev-2 transition-colors focus-within:border-blue-400 focus-within:shadow-[0_0_0_3px_rgba(59,130,246,0.12)]"
       >
         <!-- 附件 chips -->
         <div v-if="attachments.length" class="flex flex-wrap gap-1.5 px-4 pt-3">
           <span
             v-for="(name, i) in attachments"
             :key="`${name}-${i}`"
-            class="flex items-center gap-1 rounded-md border border-neutral-200 bg-neutral-50 px-2 py-0.5 text-xs text-neutral-600"
+            class="flex items-center gap-1 rounded-md border border-line bg-surface-panel px-2 py-0.5 text-body-sm text-neutral-700"
           >
-            <Paperclip class="h-3 w-3 text-neutral-400" />
+            <Paperclip class="h-3 w-3 text-neutral-500" />
             <span class="max-w-40 truncate">{{ name }}</span>
             <button
-              class="cursor-pointer text-neutral-400 hover:text-neutral-600"
+              class="cursor-pointer text-neutral-500 hover:text-neutral-700"
               @click="attachments.splice(i, 1)"
             >
               <X class="h-3 w-3" />
@@ -596,7 +596,7 @@ function pickFiles(e: Event) {
           v-model="draft"
           rows="1"
           placeholder="与 Agent 协作"
-          class="block max-h-[200px] min-h-[52px] w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-[13.5px] leading-6 text-neutral-800 outline-none placeholder:text-neutral-400"
+          class="block max-h-[200px] min-h-[52px] w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-body-lg leading-relaxed text-neutral-800 outline-none placeholder:text-neutral-500"
           @keydown="onKeydown"
         />
 
@@ -605,7 +605,7 @@ function pickFiles(e: Event) {
           <input ref="fileInputEl" type="file" multiple class="hidden" @change="pickFiles" />
           <!-- 添加附件 -->
           <button
-            class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-neutral-500 hover:bg-neutral-100"
+            class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-neutral-500 hover:bg-surface-hover"
             title="添加附件"
             @click="fileInputEl?.click()"
           >
@@ -624,7 +624,7 @@ function pickFiles(e: Event) {
               class="mode-select !w-auto"
             >
               <template #arrow>
-                <ChevronDown class="h-3.5 w-3.5 text-neutral-400" />
+                <ChevronDown class="h-3.5 w-3.5 text-neutral-500" />
               </template>
             </NSelect>
           </div>
@@ -642,11 +642,11 @@ function pickFiles(e: Event) {
           >
             <template #trigger>
               <button
-                class="flex shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 py-1 text-[11px] tabular-nums text-neutral-400 transition-colors hover:bg-neutral-100"
+                class="flex shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 py-1 text-caption tabular-nums text-neutral-500 transition-colors hover:bg-surface-hover"
                 title="上下文用量"
               >
                 <span
-                  class="inline-block h-2.5 w-2.5 rounded-full border border-neutral-300"
+                  class="inline-block h-2.5 w-2.5 rounded-full border border-line-strong"
                   :style="{
                     background: `conic-gradient(#60a5fa ${contextPct}%, transparent ${contextPct}%)`,
                   }"
@@ -655,10 +655,10 @@ function pickFiles(e: Event) {
               </button>
             </template>
 
-            <div class="w-[240px] overflow-hidden rounded-lg border border-neutral-200 bg-white p-3 shadow-sm">
+            <div class="w-[240px] overflow-hidden rounded-xl border border-line-subtle bg-surface-raised p-3 shadow-elev-3">
               <!-- 上下文窗口 -->
               <div class="flex items-baseline justify-between">
-                <span class="text-xs text-neutral-600">上下文窗口</span>
+                <span class="text-body-sm text-neutral-700">上下文窗口</span>
                 <span class="font-medium text-neutral-700 tabular-nums">
                   {{ contextPercent.toFixed(1) }}%
                 </span>
@@ -669,8 +669,8 @@ function pickFiles(e: Event) {
                   :style="{ width: `${contextPercent > 0 ? Math.max(1, contextPercent) : 0}%` }"
                 />
               </div>
-              <div class="mt-1.5 flex items-center justify-between text-[11px]">
-                <span class="text-neutral-400">已用 / 上限</span>
+              <div class="mt-1.5 flex items-center justify-between text-caption">
+                <span class="text-neutral-500">已用 / 上限</span>
                 <span class="text-neutral-500 tabular-nums">
                   {{ formatTokens(usageDetail.used) }} / {{ formatTokens(usageDetail.contextWindow) }}
                 </span>
@@ -679,25 +679,25 @@ function pickFiles(e: Event) {
               <div class="my-2 h-px bg-neutral-200" />
 
               <!-- Token 用量 -->
-              <div class="mb-1.5 text-xs font-medium text-neutral-600">Token 用量</div>
+              <div class="mb-1.5 text-body-sm font-medium text-neutral-700">Token 用量</div>
               <div class="flex flex-col gap-1">
-                <div class="flex justify-between text-[11px]">
+                <div class="flex justify-between text-caption">
                   <span class="text-neutral-500">输入</span>
                   <span class="text-neutral-500 tabular-nums">{{ formatTokens(usageDetail.input) }}</span>
                 </div>
-                <div class="flex justify-between text-[11px]">
+                <div class="flex justify-between text-caption">
                   <span class="text-neutral-500">输出</span>
                   <span class="text-neutral-500 tabular-nums">{{ formatTokens(usageDetail.output) }}</span>
                 </div>
-                <div class="flex justify-between text-[11px]">
+                <div class="flex justify-between text-caption">
                   <span class="text-neutral-500">缓存读取</span>
                   <span class="text-neutral-500 tabular-nums">{{ formatTokens(usageDetail.cachedRead) }}</span>
                 </div>
-                <div class="flex justify-between text-[11px]">
+                <div class="flex justify-between text-caption">
                   <span class="text-neutral-500">缓存写入</span>
                   <span class="text-neutral-500 tabular-nums">{{ formatTokens(usageDetail.cachedWrite) }}</span>
                 </div>
-                <div class="flex justify-between text-[11px]">
+                <div class="flex justify-between text-caption">
                   <span class="text-neutral-700">总计</span>
                   <span class="font-medium text-neutral-700 tabular-nums">{{ formatTokens(usageDetail.total) }}</span>
                 </div>
@@ -717,7 +717,7 @@ function pickFiles(e: Event) {
           >
             <template #trigger>
               <button
-                class="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs text-neutral-600 transition-colors hover:bg-neutral-100"
+                class="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-body-sm text-neutral-700 transition-colors hover:bg-surface-hover"
                 :class="generating ? 'cursor-not-allowed opacity-40' : 'cursor-pointer'"
                 title="模型与思考强度"
               >
@@ -727,62 +727,62 @@ function pickFiles(e: Event) {
                   alt=""
                   class="h-3.5 w-3.5 shrink-0 object-contain"
                 />
-                <Cpu v-else class="h-3.5 w-3.5 shrink-0 text-neutral-400" />
+                <Cpu v-else class="h-3.5 w-3.5 shrink-0 text-neutral-500" />
                 <span class="max-w-[140px] truncate">{{ currentModelLabel }}</span>
                 <template v-if="effortConfig">
                   <span class="text-neutral-300">|</span>
-                  <Gauge class="h-3.5 w-3.5 text-neutral-400" />
+                  <Gauge class="h-3.5 w-3.5 text-neutral-500" />
                   <span>{{ currentEffortLabel }}</span>
                 </template>
-                <ChevronDown class="h-3.5 w-3.5 text-neutral-400" />
+                <ChevronDown class="h-3.5 w-3.5 text-neutral-500" />
               </button>
             </template>
 
-            <div class="w-[280px] overflow-hidden rounded-lg border border-neutral-200 bg-white p-1 shadow-sm">
+            <div class="w-[280px] overflow-hidden rounded-xl border border-line-subtle bg-surface-raised p-1 shadow-elev-3">
               <!-- root：下钻入口 -->
               <template v-if="panel === 'root'">
                 <button
-                  class="flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-left text-[13px] text-neutral-600 hover:bg-neutral-100"
+                  class="flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-left text-body text-neutral-700 hover:bg-surface-hover"
                   @click="panel = 'model'"
                 >
                   <span class="flex-1">模型</span>
-                  <span class="max-w-[150px] truncate text-xs text-neutral-400">{{ currentModelLabel }}</span>
-                  <ChevronRight class="h-3.5 w-3.5 shrink-0 text-neutral-400" />
+                  <span class="max-w-[150px] truncate text-body-sm text-neutral-500">{{ currentModelLabel }}</span>
+                  <ChevronRight class="h-3.5 w-3.5 shrink-0 text-neutral-500" />
                 </button>
                 <button
                   v-if="effortConfig"
-                  class="flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-left text-[13px] text-neutral-600 hover:bg-neutral-100"
+                  class="flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-left text-body text-neutral-700 hover:bg-surface-hover"
                   @click="panel = 'effort'"
                 >
                   <span class="flex-1">思考强度</span>
-                  <span class="text-xs text-neutral-400">{{ currentEffortLabel }}</span>
-                  <ChevronRight class="h-3.5 w-3.5 shrink-0 text-neutral-400" />
+                  <span class="text-body-sm text-neutral-500">{{ currentEffortLabel }}</span>
+                  <ChevronRight class="h-3.5 w-3.5 shrink-0 text-neutral-500" />
                 </button>
               </template>
 
               <!-- model 面板 -->
               <template v-else-if="panel === 'model'">
                 <button
-                  class="flex w-full cursor-pointer items-center gap-1 rounded-md px-2 py-1.5 text-left text-[13px] font-medium text-neutral-700 hover:bg-neutral-100"
+                  class="flex w-full cursor-pointer items-center gap-1 rounded-md px-2 py-1.5 text-left text-body font-medium text-neutral-700 hover:bg-surface-hover"
                   @click="panel = 'root'"
                 >
                   <ChevronLeft class="h-3.5 w-3.5 text-neutral-500" />
                   <span>选择模型</span>
                 </button>
                 <div class="relative px-1 pb-1">
-                  <Search class="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-neutral-400" />
+                  <Search class="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-neutral-500" />
                   <input
                     v-model="modelSearch"
                     type="text"
                     placeholder="搜索模型"
-                    class="w-full rounded-md border border-neutral-200 bg-neutral-50 py-1.5 pl-7 pr-2 text-xs text-neutral-700 outline-none placeholder:text-neutral-400 focus:border-neutral-300"
+                    class="field-focus w-full rounded-lg border border-line bg-surface-raised py-1.5 pl-7 pr-2 text-body-sm text-neutral-700 outline-none placeholder:text-neutral-500"
                   />
                 </div>
                 <div class="max-h-[280px] overflow-y-auto px-0.5">
                   <button
                     v-for="m in modelRows"
                     :key="m.value"
-                    class="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-neutral-100"
+                    class="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-body-sm hover:bg-surface-hover"
                     @click="selectModel(m.value)"
                   >
                     <img
@@ -791,27 +791,27 @@ function pickFiles(e: Event) {
                       alt=""
                       class="h-4 w-4 shrink-0 object-contain"
                     />
-                    <Cpu v-else class="h-3.5 w-3.5 shrink-0 text-neutral-400" />
-                    <span class="min-w-0 flex-1 truncate" :class="m.value === currentModel ? 'text-blue-500' : 'text-neutral-600'">
+                    <Cpu v-else class="h-3.5 w-3.5 shrink-0 text-neutral-500" />
+                    <span class="min-w-0 flex-1 truncate" :class="m.value === currentModel ? 'text-blue-500' : 'text-neutral-700'">
                       {{ m.label }}
                     </span>
                     <Check v-if="m.value === currentModel" class="h-3.5 w-3.5 shrink-0 text-blue-500" />
                   </button>
-                  <div v-if="!filteredModels.length" class="px-2 py-3 text-center text-xs text-neutral-400">
+                  <div v-if="!filteredModels.length" class="px-2 py-3 text-center text-body-sm text-neutral-500">
                     无匹配模型
                   </div>
                 </div>
                 <!-- 底部：内置引擎的模型由设置页维护；其余引擎走真实探针刷新 -->
-                <div class="mt-0.5 border-t border-neutral-200 px-0.5 pt-1">
+                <div class="mt-0.5 border-t border-line px-0.5 pt-1">
                   <p
                     v-if="isLightrEngine"
-                    class="px-2 py-1.5 text-center text-[11px] text-neutral-400"
+                    class="px-2 py-1.5 text-center text-caption text-neutral-500"
                   >
                     模型在「设置 → Agent → Lightr Agent」中管理
                   </p>
                   <button
                     v-else
-                    class="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs text-neutral-500 hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-40"
+                    class="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-body-sm text-neutral-500 hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-40"
                     :disabled="refreshingModels"
                     title="从 Agent 重新获取模型列表"
                     @click="onRefreshModels"
@@ -825,7 +825,7 @@ function pickFiles(e: Event) {
               <!-- effort 面板 -->
               <template v-else>
                 <button
-                  class="flex w-full cursor-pointer items-center gap-1 rounded-md px-2 py-1.5 text-left text-[13px] font-medium text-neutral-700 hover:bg-neutral-100"
+                  class="flex w-full cursor-pointer items-center gap-1 rounded-md px-2 py-1.5 text-left text-body font-medium text-neutral-700 hover:bg-surface-hover"
                   @click="panel = 'root'"
                 >
                   <ChevronLeft class="h-3.5 w-3.5 text-neutral-500" />
@@ -835,10 +835,10 @@ function pickFiles(e: Event) {
                   <button
                     v-for="o in effortOptions"
                     :key="o.value"
-                    class="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-neutral-100"
+                    class="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-body-sm hover:bg-surface-hover"
                     @click="selectEffort(o.value)"
                   >
-                    <span class="min-w-0 flex-1 truncate" :class="o.value === currentEffort ? 'text-blue-500' : 'text-neutral-600'">
+                    <span class="min-w-0 flex-1 truncate" :class="o.value === currentEffort ? 'text-blue-500' : 'text-neutral-700'">
                       {{ o.label }}
                     </span>
                     <Check v-if="o.value === currentEffort" class="h-3.5 w-3.5 shrink-0 text-blue-500" />
@@ -871,7 +871,7 @@ function pickFiles(e: Event) {
       </div>
 
       <!-- 状态栏：项目 / 分支 … 上下文用量 -->
-      <div class="mt-1.5 flex items-center gap-3 px-1 text-[11px] text-neutral-400">
+      <div class="mt-1.5 flex items-center gap-3 px-1 text-caption text-neutral-500">
         <span class="flex min-w-0 items-center gap-1">
           <Folder class="h-3 w-3 shrink-0" />
           <span class="truncate">{{ projectName }}</span>
@@ -885,7 +885,7 @@ function pickFiles(e: Event) {
 
         <span class="flex shrink-0 items-center gap-1 tabular-nums">
           <span
-            class="inline-block h-2.5 w-2.5 rounded-full border border-neutral-300"
+            class="inline-block h-2.5 w-2.5 rounded-full border border-line-strong"
             :style="{
               background: `conic-gradient(#60a5fa ${contextPct}%, transparent ${contextPct}%)`,
             }"
@@ -904,27 +904,27 @@ function pickFiles(e: Event) {
         >
           <template #trigger>
             <button
-              class="flex shrink-0 cursor-pointer items-center gap-1 rounded-md px-1 py-0.5 transition-colors hover:bg-neutral-100"
+              class="flex shrink-0 cursor-pointer items-center gap-1 rounded-md px-1 py-0.5 transition-colors hover:bg-surface-hover"
               :title="`${agentName} · ${healthLabel}`"
             >
               <component :is="healthIcon" class="h-3.5 w-3.5" :class="healthClass" />
             </button>
           </template>
 
-          <div class="w-[248px] overflow-hidden rounded-lg border border-neutral-200 bg-white p-3 shadow-sm">
+          <div class="w-[248px] overflow-hidden rounded-xl border border-line-subtle bg-surface-raised p-3 shadow-elev-3">
             <!-- 头部：agent 名 + 状态 -->
             <div class="flex items-center justify-between gap-2">
-              <span class="truncate text-xs font-medium text-neutral-700">{{ agentName }}</span>
-              <span class="flex shrink-0 items-center gap-1 text-[11px]">
+              <span class="truncate text-body-sm font-medium text-neutral-700">{{ agentName }}</span>
+              <span class="flex shrink-0 items-center gap-1 text-caption">
                 <component :is="healthIcon" class="h-3 w-3" :class="healthClass" />
-                <span :class="healthShimmer ? 'shimmer' : 'text-neutral-400'">{{ healthLabel }}</span>
+                <span :class="healthShimmer ? 'shimmer' : 'text-neutral-500'">{{ healthLabel }}</span>
               </span>
             </div>
 
             <!-- 错误原因（仅异常态） -->
             <p
               v-if="healthReason"
-              class="mt-2 max-h-24 overflow-auto rounded-md bg-red-50 px-2 py-1 text-[11px] leading-snug break-words text-red-600"
+              class="mt-2 max-h-24 overflow-auto rounded-md bg-red-50 px-2 py-1 text-caption leading-snug break-words text-red-600"
             >
               {{ healthReason }}
             </p>
@@ -932,15 +932,15 @@ function pickFiles(e: Event) {
             <!-- 详情：工作目录 / 会话 ID -->
             <dl v-if="session?.cwd || session?.acpSessionId" class="mt-2 space-y-2">
               <div v-if="session?.cwd" class="space-y-0.5">
-                <dt class="text-[11px] leading-none text-neutral-400">工作目录</dt>
-                <dd class="font-mono text-[11px] leading-snug break-all text-neutral-600" :title="session.cwd">
+                <dt class="text-caption leading-none text-neutral-500">工作目录</dt>
+                <dd class="font-mono text-caption leading-snug break-all text-neutral-700" :title="session.cwd">
                   {{ session.cwd }}
                 </dd>
               </div>
               <div v-if="session?.acpSessionId" class="space-y-0.5">
-                <dt class="text-[11px] leading-none text-neutral-400">会话 ID</dt>
+                <dt class="text-caption leading-none text-neutral-500">会话 ID</dt>
                 <dd
-                  class="font-mono text-[11px] leading-snug break-all text-neutral-600"
+                  class="font-mono text-caption leading-snug break-all text-neutral-700"
                   :title="session.acpSessionId"
                 >
                   {{ session.acpSessionId }}
@@ -950,7 +950,7 @@ function pickFiles(e: Event) {
 
             <!-- 重新连接 -->
             <button
-              class="mt-2.5 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-md border border-neutral-200 px-2 py-1.5 text-xs text-neutral-600 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-40"
+              class="mt-2.5 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-md border border-line px-2 py-1.5 text-body-sm text-neutral-700 hover:bg-surface-panel disabled:cursor-not-allowed disabled:opacity-40"
               :disabled="reconnecting"
               @click="onReconnect"
             >
@@ -961,7 +961,7 @@ function pickFiles(e: Event) {
         </NPopover>
       </div>
       </template>
-      <p v-else class="px-3 py-2 text-center text-[11px] text-neutral-400">
+      <p v-else class="px-3 py-2 text-center text-caption text-neutral-500">
         子代理正在独立执行；可在上方处理它的授权或提问。
       </p>
     </div>

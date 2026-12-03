@@ -21,6 +21,6 @@ const tasks = computed(() =>
     <div v-if="tasks.length" class="flex flex-col gap-2">
       <DelegationTaskCard v-for="task in tasks" :key="task.taskId" :record="task" />
     </div>
-    <p v-else class="p-4 text-center text-[11px] text-neutral-400">当前会话还没有子任务</p>
+    <p v-else class="p-4 text-center text-body-sm text-neutral-500">当前会话还没有子任务</p>
   </div>
 </template>

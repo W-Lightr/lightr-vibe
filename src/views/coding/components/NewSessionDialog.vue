@@ -114,18 +114,18 @@ function close() {
   <div
     v-if="props.open"
     data-no-drag
-    class="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/20"
+    class="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/25"
     @mousedown.self="close"
   >
     <div
-      class="w-[340px] rounded-2xl border border-neutral-200 bg-white p-5 shadow-lg"
+      class="w-[340px] rounded-2xl border border-line bg-white p-5 shadow-elev-3"
       @mousedown.stop="onRootMousedown"
       @vue:mounted="syncOnOpen"
     >
       <div class="mb-3 flex items-center justify-between">
-        <span class="text-[13px] font-medium text-neutral-800">新建会话</span>
+        <span class="text-body font-medium text-neutral-800">新建会话</span>
         <button
-          class="flex h-6 w-6 cursor-pointer items-center justify-center rounded text-neutral-400 hover:bg-neutral-100 hover:text-neutral-600"
+          class="flex h-6 w-6 cursor-pointer items-center justify-center rounded text-neutral-500 hover:bg-surface-hover hover:text-neutral-700"
           title="关闭"
           @click="close"
         >
@@ -133,24 +133,24 @@ function close() {
         </button>
       </div>
 
-      <div class="mb-1.5 text-[11px] text-neutral-500">选择引擎</div>
+      <div class="mb-1.5 text-caption text-neutral-500">选择引擎</div>
       <div class="relative" @mousedown.stop>
         <!-- 收起态：当前引擎（图标 + 名称） -->
         <button
-          class="flex w-full cursor-pointer items-center gap-2 rounded-lg border border-neutral-300 bg-white px-2.5 py-2 text-left transition-colors hover:bg-neutral-50"
+          class="flex w-full cursor-pointer items-center gap-2 rounded-lg border border-line-strong bg-white px-2.5 py-2 text-left transition-colors hover:bg-surface-panel"
           :class="dropOpen && 'border-blue-400'"
           type="button"
           @click="dropOpen = !dropOpen"
         >
           <span
-            class="h-4 w-4 shrink-0 text-neutral-600 [&>svg]:h-4 [&>svg]:w-4"
+            class="h-4 w-4 shrink-0 text-neutral-700 [&>svg]:h-4 [&>svg]:w-4"
             v-html="engineIcon(selectedAgent?.agentType ?? '')"
           />
-          <span class="min-w-0 flex-1 truncate text-[13px] text-neutral-800">
+          <span class="min-w-0 flex-1 truncate text-body text-neutral-800">
             {{ selectedAgent?.name ?? '选择引擎' }}
           </span>
           <ChevronDown
-            class="h-3.5 w-3.5 shrink-0 text-neutral-400 transition-transform"
+            class="h-3.5 w-3.5 shrink-0 text-neutral-500 transition-transform"
             :class="dropOpen && 'rotate-180'"
           />
         </button>
@@ -158,12 +158,12 @@ function close() {
         <!-- 展开态：引擎列表（每项图标 + 名称 + 描述） -->
         <div
           v-if="dropOpen"
-          class="absolute z-10 mt-1 max-h-60 w-full overflow-y-auto rounded-lg border border-neutral-200 bg-white py-1 shadow-sm"
+          class="absolute z-10 mt-1 max-h-60 w-full overflow-y-auto rounded-lg border border-line bg-white py-1 shadow-elev-1"
         >
           <button
             v-for="agent in list"
             :key="agent.agentType"
-            class="flex w-full cursor-pointer flex-col items-start gap-0.5 px-2.5 py-2 text-left transition-colors hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-40"
+            class="flex w-full cursor-pointer flex-col items-start gap-0.5 px-2.5 py-2 text-left transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-40"
             :class="selected === agent.agentType && 'bg-blue-50/60'"
             :disabled="!agent.enabled"
             type="button"
@@ -171,13 +171,13 @@ function close() {
           >
             <div class="flex w-full items-center gap-2">
               <span
-                class="h-4 w-4 shrink-0 text-neutral-600 [&>svg]:h-4 [&>svg]:w-4"
+                class="h-4 w-4 shrink-0 text-neutral-700 [&>svg]:h-4 [&>svg]:w-4"
                 v-html="engineIcon(agent.agentType)"
               />
-              <span class="min-w-0 flex-1 truncate text-[13px] text-neutral-800">{{ agent.name }}</span>
-              <span v-if="!agent.available" class="shrink-0 text-[10px] text-amber-500">未安装</span>
+              <span class="min-w-0 flex-1 truncate text-body text-neutral-800">{{ agent.name }}</span>
+              <span v-if="!agent.available" class="shrink-0 text-micro text-amber-500">未安装</span>
             </div>
-            <span v-if="agent.description" class="pl-6 text-[11px] text-neutral-500">
+            <span v-if="agent.description" class="pl-6 text-caption text-neutral-500">
               {{ agent.description }}
             </span>
           </button>
@@ -186,31 +186,31 @@ function close() {
 
       <!-- engineOnly：文件夹已由调用方确定，显示只读提示；否则给下拉选择 -->
       <template v-if="props.engineOnly">
-        <div class="mt-3 mb-1.5 text-[11px] text-neutral-500">目标文件夹</div>
-        <div class="flex w-full items-center gap-2 rounded-lg border border-neutral-200 bg-neutral-50 px-2.5 py-2">
+        <div class="mt-3 mb-1.5 text-caption text-neutral-500">目标文件夹</div>
+        <div class="flex w-full items-center gap-2 rounded-lg border border-line bg-surface-panel px-2.5 py-2">
           <Folder class="h-4 w-4 shrink-0 text-neutral-500" />
-          <span class="min-w-0 flex-1 truncate text-[13px] text-neutral-600">
+          <span class="min-w-0 flex-1 truncate text-body text-neutral-700">
             {{ projectStore.get(props.defaultProjectId)?.name ?? '临时会话' }}
           </span>
         </div>
       </template>
       <template v-else>
-      <div class="mt-3 mb-1.5 text-[11px] text-neutral-500">选择文件夹</div>
+      <div class="mt-3 mb-1.5 text-caption text-neutral-500">选择文件夹</div>
       <div class="relative" @mousedown.stop>
         <!-- 收起态：当前目标（文件夹 / 临时会话） -->
         <button
-          class="flex w-full cursor-pointer items-center gap-2 rounded-lg border border-neutral-300 bg-white px-2.5 py-2 text-left transition-colors hover:bg-neutral-50"
+          class="flex w-full cursor-pointer items-center gap-2 rounded-lg border border-line-strong bg-white px-2.5 py-2 text-left transition-colors hover:bg-surface-panel"
           :class="projectDropOpen && 'border-blue-400'"
           type="button"
           :disabled="!hasProjects"
           @click="projectDropOpen = !projectDropOpen"
         >
           <Folder class="h-4 w-4 shrink-0 text-neutral-500" />
-          <span class="min-w-0 flex-1 truncate text-[13px] text-neutral-800">
+          <span class="min-w-0 flex-1 truncate text-body text-neutral-800">
             {{ selectedProjectName }}
           </span>
           <ChevronDown
-            class="h-3.5 w-3.5 shrink-0 text-neutral-400 transition-transform"
+            class="h-3.5 w-3.5 shrink-0 text-neutral-500 transition-transform"
             :class="projectDropOpen && 'rotate-180'"
           />
         </button>
@@ -218,47 +218,47 @@ function close() {
         <!-- 展开态：临时会话 + 已有文件夹列表 -->
         <div
           v-if="projectDropOpen"
-          class="absolute z-10 mt-1 max-h-60 w-full overflow-y-auto rounded-lg border border-neutral-200 bg-white py-1 shadow-sm"
+          class="absolute z-10 mt-1 max-h-60 w-full overflow-y-auto rounded-lg border border-line bg-white py-1 shadow-elev-1"
         >
           <button
-            class="flex w-full cursor-pointer items-center gap-2 px-2.5 py-2 text-left transition-colors hover:bg-neutral-100"
+            class="flex w-full cursor-pointer items-center gap-2 px-2.5 py-2 text-left transition-colors hover:bg-surface-hover"
             :class="selectedProjectId === null && 'bg-blue-50/60'"
             type="button"
             @click="chooseProject(null)"
           >
-            <span class="min-w-0 flex-1 truncate text-[13px] text-neutral-800">
+            <span class="min-w-0 flex-1 truncate text-body text-neutral-800">
               临时会话（不选文件夹）
             </span>
           </button>
           <button
             v-for="p in projectOptions"
             :key="p.id"
-            class="flex w-full cursor-pointer items-center gap-2 px-2.5 py-2 text-left transition-colors hover:bg-neutral-100"
+            class="flex w-full cursor-pointer items-center gap-2 px-2.5 py-2 text-left transition-colors hover:bg-surface-hover"
             :class="selectedProjectId === p.id && 'bg-blue-50/60'"
             :title="p.rootPath"
             type="button"
             @click="chooseProject(p.id)"
           >
-            <Folder class="h-3.5 w-3.5 shrink-0 text-neutral-400" />
-            <span class="min-w-0 flex-1 truncate text-[13px] text-neutral-800">{{ p.name }}</span>
+            <Folder class="h-3.5 w-3.5 shrink-0 text-neutral-500" />
+            <span class="min-w-0 flex-1 truncate text-body text-neutral-800">{{ p.name }}</span>
           </button>
         </div>
       </div>
       <!-- 无已有文件夹：提示先打开一个文件夹（PRD AC8） -->
-      <p v-if="!hasProjects" class="mt-1.5 text-[11px] text-neutral-400">
+      <p v-if="!hasProjects" class="mt-1.5 text-caption text-neutral-500">
         暂无已打开的文件夹，请先打开一个文件夹，或使用临时会话
       </p>
       </template>
 
       <div class="mt-4 flex justify-end gap-2">
         <button
-          class="cursor-pointer rounded-lg border border-neutral-200 px-3 py-1.5 text-[13px] text-neutral-600 transition-colors hover:bg-neutral-100"
+          class="cursor-pointer rounded-lg border border-line px-3 py-1.5 text-body text-neutral-700 transition-colors hover:bg-surface-hover"
           @click="close"
         >
           取消
         </button>
         <button
-          class="cursor-pointer rounded-lg bg-blue-500 px-3 py-1.5 text-[13px] text-white transition-colors hover:bg-blue-600 disabled:cursor-not-allowed disabled:opacity-40"
+          class="cursor-pointer rounded-lg bg-blue-500 px-3 py-1.5 text-body text-white transition-colors hover:bg-blue-600 disabled:cursor-not-allowed disabled:opacity-40"
           :disabled="!canConfirm"
           @click="confirm"
         >

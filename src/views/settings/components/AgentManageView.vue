@@ -171,8 +171,8 @@ onMounted(async () => {
 <template>
   <div class="flex h-full min-h-0">
     <!-- 左列：Agent 列表 + 默认引擎 -->
-    <aside class="flex min-h-0 w-64 shrink-0 flex-col border-r border-neutral-200 bg-white">
-      <div class="px-3 pb-2 pt-3 text-xs font-medium text-neutral-500">Agent 列表</div>
+    <aside class="flex min-h-0 w-[264px] shrink-0 flex-col border-r border-line bg-surface-panel">
+      <div class="px-3 pb-2 pt-3 text-caption font-medium text-neutral-500">Agent 列表</div>
       <div class="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 pb-2">
         <AgentListItem
           v-for="agent in agents"
@@ -186,8 +186,8 @@ onMounted(async () => {
       </div>
 
       <!-- 默认引擎：新建会话弹窗的预选项（固定可见，不随列表滚动被压缩） -->
-      <div class="shrink-0 border-t border-neutral-200 p-3">
-        <div class="mb-1.5 text-xs font-medium text-neutral-500">默认引擎</div>
+      <div class="shrink-0 border-t border-line p-3">
+        <div class="mb-1.5 text-caption font-medium text-neutral-500">默认引擎</div>
         <NSelect
           class="w-full"
           size="medium"
@@ -195,14 +195,14 @@ onMounted(async () => {
           :options="engineOptions"
           @update:value="(value: string) => onDefaultEngineChange(value)"
         />
-        <p class="mt-1.5 text-[11px] text-neutral-400">
+        <p class="mt-1.5 text-caption text-neutral-500">
           新建会话时优先预选内置 Lightr Agent；它不可用时使用此引擎
         </p>
       </div>
 
-      <div class="shrink-0 border-t border-neutral-200 p-3">
+      <div class="shrink-0 border-t border-line p-3">
         <div class="flex items-center justify-between gap-2">
-          <div class="text-xs font-medium text-neutral-500">子代理委派</div>
+          <div class="text-caption font-medium text-neutral-500">子代理委派</div>
           <input
             type="checkbox"
             class="h-4 w-4 accent-blue-600"
@@ -210,10 +210,10 @@ onMounted(async () => {
             @change="setDelegationEnabled(($event.target as HTMLInputElement).checked)"
           />
         </div>
-        <p class="mt-1.5 text-[11px] leading-4 text-neutral-400">
+        <p class="mt-1.5 text-caption leading-4 text-neutral-500">
           默认关闭。开启后，Agent 可通过 MCP 创建独立子会话；开关仅在新建或重连会话后生效。
         </p>
-        <label class="mt-2 flex items-center justify-between gap-2 text-[11px] text-neutral-500">
+        <label class="mt-2 flex items-center justify-between gap-2 text-caption text-neutral-500">
           最大层级
           <NSelect
             class="w-[150px]"
@@ -227,7 +227,7 @@ onMounted(async () => {
     </aside>
 
     <!-- 右列：详情独立滚动；滚动职责只在这一层，子组件不再各自 overflow -->
-    <div class="min-h-0 min-w-0 flex-1 overflow-y-auto">
+    <div class="min-h-0 min-w-0 flex-1 overflow-y-auto bg-surface-app">
       <OpencodeDetail v-if="showOpencodeDetail" class="min-w-0" />
       <LightrAgentDetail
         v-else-if="showLightrDetail"
@@ -241,7 +241,7 @@ onMounted(async () => {
         :icon-svg="selectedAgent.iconSvg"
         class="min-w-0"
       />
-      <div v-else class="flex h-full items-center justify-center text-sm text-neutral-400">
+      <div v-else class="flex h-full items-center justify-center text-sm text-neutral-500">
         该引擎详情即将推出
       </div>
     </div>

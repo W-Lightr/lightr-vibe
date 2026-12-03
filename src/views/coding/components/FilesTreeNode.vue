@@ -40,7 +40,7 @@ function onFileDblClick() {
   <div>
     <!-- 节点行 -->
     <div
-      class="flex cursor-pointer items-center gap-1.5 rounded-md py-1 pr-2 text-[13px] text-neutral-600 hover:bg-neutral-100"
+      class="flex cursor-pointer items-center gap-1.5 rounded-md py-1 pr-2 text-body-lg text-neutral-700 hover:bg-surface-hover"
       :style="{ paddingLeft: `${depth * 14 + 8}px` }"
       :title="entry.type === 'file' ? `双击打开 ${entry.name}` : entry.name"
       @click="onRowClick"
@@ -48,7 +48,7 @@ function onFileDblClick() {
     >
       <template v-if="entry.type === 'dir'">
         <ChevronRight
-          class="h-3 w-3 shrink-0 text-neutral-400 transition-transform"
+          class="h-3 w-3 shrink-0 text-neutral-500 transition-transform"
           :class="tree?.isExpanded(absPath) && 'rotate-90'"
         />
         <component
@@ -59,7 +59,7 @@ function onFileDblClick() {
       <template v-else>
         <!-- 文件行占位缩进：与目录行的箭头对齐 -->
         <span class="w-3 shrink-0" />
-        <component :is="fileIcon(entry.name)" class="h-4 w-4 shrink-0 text-neutral-400" />
+        <component :is="fileIcon(entry.name)" class="h-4 w-4 shrink-0 text-neutral-500" />
       </template>
       <span class="min-w-0 flex-1 truncate">{{ entry.name }}</span>
     </div>
@@ -68,7 +68,7 @@ function onFileDblClick() {
     <template v-if="entry.type === 'dir' && tree?.isExpanded(absPath)">
       <div
         v-if="tree.isLoading(absPath)"
-        class="flex items-center gap-1.5 py-1 pr-2 text-[11px] text-neutral-400"
+        class="flex items-center gap-1.5 py-1 pr-2 text-body-sm text-neutral-500"
         :style="{ paddingLeft: `${(depth + 1) * 14 + 8}px` }"
       >
         <LoaderCircle class="h-3 w-3 animate-spin text-blue-500" />
@@ -76,12 +76,12 @@ function onFileDblClick() {
       </div>
       <div
         v-else-if="tree.errorOf(absPath)"
-        class="flex items-center gap-1.5 py-1 pr-2 text-[11px] text-red-500"
+        class="flex items-center gap-1.5 py-1 pr-2 text-body-sm text-red-500"
         :style="{ paddingLeft: `${(depth + 1) * 14 + 8}px` }"
       >
         <span class="min-w-0 flex-1 truncate">{{ tree.errorOf(absPath) }}</span>
         <button
-          class="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded text-neutral-400 hover:bg-neutral-200 hover:text-neutral-600"
+          class="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded text-neutral-500 hover:bg-neutral-200 hover:text-neutral-700"
           title="重试"
           @click.stop="tree.retry(absPath)"
         >
@@ -99,7 +99,7 @@ function onFileDblClick() {
       </template>
       <p
         v-else
-        class="py-1 text-[11px] text-neutral-400"
+        class="py-1 text-body-sm text-neutral-500"
         :style="{ paddingLeft: `${(depth + 1) * 14 + 8}px` }"
       >
         空

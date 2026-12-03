@@ -1,85 +1,118 @@
 # UI Style
 
-> Visual design language of Lightr-vibe, extracted from real Tailwind class
-> frequency across all `.vue` files. **Light, minimal desktop-tool aesthetic:
-> white base + neutral gray scale + a single blue accent, Chrome-style tabs,
-> high information density, small type, almost no shadows.** Think Cursor /
-> Linear (light) desktop sensibility.
+> Visual design language of Lightr-vibe. **Refined neutral desktop tool**:
+> layered neutral surfaces + a single blue accent + a small but deliberate
+> type scale + low-opacity elevation. Think Linear (light) / Raycast rather
+> than a flat wireframe. High information density is preserved.
 
----
-
-## Color system
-
-The app is **light-only** (no dark mode; the sole dark surface is the xterm
-terminal). Use the Tailwind `neutral` palette — not `gray`/`zinc`/`stone`.
-
-| Role | Classes | Notes |
-|---|---|---|
-| App base | `bg-white` + `text-neutral-800` | Set once on the root wrapper in `App.vue` |
-| Panel / secondary surface | `bg-neutral-100`, `bg-neutral-50` | Sidebars, hover backgrounds, sub-panels |
-| Selected / active surface | `bg-neutral-200/70`, `bg-neutral-200` | List selection, tab hover |
-| **Accent (only one)** | `bg-blue-500`, `text-blue-500`, `border-blue-400` | Status dots, generating pulse, focus borders, splitter hover (`#3b82f6`) |
-| **Monochrome surfaces (Codex style)** | `bg-neutral-900`, `bg-neutral-100`, `text-neutral-600` | 设置里的 **Skills / MCP 管理页**：黑白中性色为主；唯一彩色是标题前状态点（启用 = 绿色 + 柔和泛光，停用 = 灰）；确认按钮黑底白字 |
-| Body text | `text-neutral-600` | Default content |
-| Secondary text | `text-neutral-500` | Labels, timestamps |
-| Muted / placeholder | `text-neutral-400` (most used text class, 42×) | Icons at rest, hints, inactive tab text |
-| Headings / emphasis | `text-neutral-800`, `text-neutral-900` | Titles, active tab text |
-| Divider / border | `border-neutral-200` (dominant, 19×), `border-neutral-300` for inputs | 1px hairlines |
-| Danger | `red-500` / `red-600` / `red-50` | Window close hover (`bg-red-500` + white icon), destructive actions |
-| Success | `green-600` | Sparse |
-| Warning | `amber-400` | Sparse |
-
-Rules:
-
-- **No gradients, no multi-hue decoration.** Blue is the only non-gray UI hue;
-  red/green/amber appear only with semantic meaning.
-- **Skills / MCP 管理页例外**：这两页（含卡片、徽章、搜索框焦点、加载态、
-  分配选择器）走 Codex 黑白风格，不用蓝色强调；卡片标题前的启用状态点是
-  **绿色 + 柔和泛光**（`shadow` 光晕），停用为灰色。失效 / 冲突仍用中性
-  明度阶梯与徽章文字表达，不再引入红/琥珀。
-- Translucent neutrals are an established idiom for hover/active layers:
-  `bg-neutral-200/50`, `/60`, `/70` — reuse instead of inventing new steps.
-- Depth comes from **gray-step layering + 1px borders**, not shadows.
+All tokens live in `src/assets/main.css` (`@theme` + base layer). Components
+consume semantic utilities (`text-body`, `bg-surface-panel`,
+`border-line-subtle`, `shadow-elev-1`, …) instead of raw hex values or
+one-off arbitrary sizes.
 
 ---
 
 ## Typography
 
-Desktop-tool density: type runs small.
+### Font stack
 
-| Use | Class | Frequency evidence |
+```css
+--font-sans: "Inter Variable", "Noto Sans SC Variable", "Segoe UI Variable Text",
+  "Segoe UI", -apple-system, BlinkMacSystemFont, "PingFang SC",
+  "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei",
+  "Noto Sans SC", system-ui, sans-serif;
+--font-mono: "JetBrains Mono Variable", "Cascadia Code", "Cascadia Mono",
+  ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+```
+
+- Fonts are **bundled locally** (`@fontsource-variable/inter`,
+  `@fontsource-variable/noto-sans-sc`, `@fontsource-variable/jetbrains-mono`,
+  imported in `src/main.ts`). No network requests, no FOUT.
+- Inter covers Latin/digits; Noto Sans SC Variable covers Chinese (split into
+  unicode-range shards); JetBrains Mono is used for code, paths and IDs.
+- Keep the system fallbacks listed above for the first paint and for weights
+  missing from a subset.
+- Global `-webkit-font-smoothing: antialiased`, `font-synthesis: none`.
+- `html body` uses an unlayered `!important` rule because naive-ui injects an
+  unlayered `body` font-family that otherwise wins over `@layer base`.
+
+### Semantic scale
+
+| Token | Size / line-height | Use |
 |---|---|---|
-| Dense labels, badges, meta | `text-[11px]` | 23× — co-primary size |
-| Default small text | `text-xs` | 22× |
-| Tabs, list items, primary UI text | `text-[13px]` (rarely `text-[13.5px]`) | 9× |
-| Descriptions, inputs | `text-sm` | 7× |
-| Micro labels | `text-[10px]` | 3× |
-| Page hero only | `text-3xl font-semibold tracking-wide` | 1× (`HomeView.vue` h1) |
+| `text-micro` | 11 / 15 | badges, shortcuts, tertiary metadata |
+| `text-caption` | 12 / 17 | group labels, timestamps, counts, helper text |
+| `text-body-sm` | 13 / 20 | form labels, secondary body, dense rows |
+| `text-body` | 14 / 22 | default body, form labels, secondary body |
+| `text-body-lg` | 15 / 24 | sidebar nav & session rows, right-panel file tree, conversation body, composer |
+| `text-title-sm` | 15 / 22 | card / section titles (`font-semibold`) |
+| `text-title` | 16 / 24 | page and panel titles (`font-semibold`) |
+| `text-display` | 20 / 28 | empty-state / dialog headlines |
+| `text-hero` | 28 / 36 | Home hero only |
 
-- Arbitrary px sizes (`text-[13px]`) are accepted and common — match the
-  surrounding component's size rather than snapping to Tailwind steps.
-- Weights: default normal; `font-medium` (10×) marks active/important items;
-  `font-semibold` reserved for page titles; `font-mono` for code/paths.
-- Truncation idiom for tab/list labels: `min-w-0 flex-1 truncate`.
+Rules:
+
+- **Chinese body text is never below 14px.** 12px is for short labels and
+  metadata only; 11px is the floor.
+- **No negative letter-spacing** (Chinese glyphs get muddy). Positive tracking
+  is allowed on micro/caption labels.
+- Weights: 400 default, 500 emphasis, 600 titles. Never use `font-bold`
+  (`700`) for Chinese — most CJK fonts synthesize it and it renders fuzzy.
+- Numbers that align in columns (times, counts, token usage) get `.tnum`
+  (`font-variant-numeric: tabular-nums`).
+- Conversation markdown (`.md-body` in `MarkdownContent.vue`) uses **15px / 1.7**
+  for readability; inline code and tables 13.5px, headings 16px.
+- Truncation idiom stays `min-w-0 flex-1 truncate`.
 
 ---
 
-## Shape, spacing, icons
+## Color & surfaces
 
-- **Radius scale**: `rounded-md` is the house default (31×) — buttons, inputs,
-  list rows, panels. `rounded-full` for dots/avatars; `rounded-xl` for cards
-  (Home feature cards); `rounded-t-xl` for Chrome tabs; `rounded-sm`/`rounded`
-  for micro elements.
-- **Shadows**: essentially none. Whole codebase: `shadow-sm`×2, `shadow-md`×1
-  (Home cards, with `hover:shadow-md`). Do not add shadow-based elevation to
-  workspace UI.
-- **Spacing**: tight. `gap-1.5` / `gap-1` / `gap-0.5` dominate; `gap-2`–`gap-3`
-  for grouped content; large gaps (`gap-6`+) only on the Home page.
-- **Icons**: `lucide-vue-next`, sized `h-4 w-4` (standard), `h-3.5 w-3.5`
-  (dense areas), `h-3 w-3` (minimum). Icon color follows adjacent text
-  (`text-neutral-400/500` at rest).
-- **Hit targets**: icon buttons are `h-8 w-8` (window controls) or `h-7 w-7`,
-  always with `cursor-pointer` and a hover background.
+Surfaces form three layers; depth comes from **layer contrast + 1px hairline +
+very light shadow**, not from heavy borders.
+
+| Token | Value | Use |
+|---|---|---|
+| `surface-app` | `#f7f7f9` | window / content background |
+| `surface-panel` | `#f1f1f4` | sidebar, secondary columns |
+| `surface-raised` | `#ffffff` | cards, inputs, popovers |
+| `surface-hover` | `rgba(17,24,39,.05)` | row / button hover |
+| `surface-active` | `rgba(17,24,39,.085)` | selected row / active nav |
+| `line-subtle` | `rgba(17,24,39,.06)` | card & panel hairlines |
+| `line` | `rgba(17,24,39,.10)` | input borders, dividers |
+| `line-strong` | `rgba(17,24,39,.16)` | hover border, emphasized edge |
+| `focus-ring` | `rgba(59,130,246,.16)` | 3px focus halo |
+| `accent` | `#3b82f6` | the only UI hue (blue-500) |
+
+Text roles:
+
+- Primary `neutral-900` / body `neutral-700` / secondary `neutral-500`.
+- **`neutral-400` is decorative only** (icons, separators). It is 2.4:1 on
+  white and must not carry information. Secondary text must be ≥ `neutral-500`
+  (#737373, 4.74:1).
+- `red-500/600` only for destructive actions and the window close hover.
+- `green` only for status dots (Skills/MCP enabled glow); `amber` only for
+  warnings. No gradients, no multi-hue decoration.
+
+---
+
+## Shape, elevation, spacing
+
+- **Radius**: `rounded-md` (6) micro, `rounded-lg` (8) controls/rows,
+  `rounded-card` (10) cards, `rounded-xl` (12) dialogs/popovers.
+- **Shadows** (all very low opacity):
+  - `shadow-elev-1`: cards, inputs, user bubbles.
+  - `shadow-elev-2`: dropdowns, popovers, hovered cards.
+  - `shadow-elev-3`: dialogs, confirm sheets.
+  Never use Tailwind's `shadow-sm/md/lg` directly.
+- **Heights**: icon buttons 28, dense rows 30, nav rows 34, list rows 34–36,
+  toolbars 40, settings headers 48.
+- **Spacing**: 4px grid. Card padding 12–16, section gap 12–16, tight gaps
+  (`gap-1`–`gap-2.5`) inside rows.
+- **Icons**: lucide, 16px default / 14 dense / 12 minimum, at rest
+  `neutral-500`, following adjacent text color.
+- **Focus**: custom inputs use `.field-focus` (blue border + 3px halo);
+  keyboard focus falls back to a global `:focus-visible` outline.
 
 ---
 
@@ -89,47 +122,50 @@ Desktop-tool density: type runs small.
   elements excluded via `[data-no-drag]` (logic in `App.vue`). Custom
   minimize/maximize/close buttons top-right; **close hover = `bg-red-500` +
   `text-white`** (Windows convention).
-- **Chrome-style tab strip** (`SessionTabs.vue`): gray strip background; active
-  tab is white with `rounded-t-xl` and "cuts through" the 1px bottom divider;
-  inactive tabs blend into the strip. Horizontal overflow scrolls with hidden
-  scrollbars: `[scrollbar-width:none] [&::-webkit-scrollbar]:hidden`.
+  On Windows 11 the window keeps native rounded corners + a soft DWM outline:
+  `shadow: true` (tauri.conf.json and the settings `WebviewWindow`) plus
+  `apply_rounded_window()` in `src-tauri/src/lib.rs` (DWMWA corner preference
+  ROUND + `#D4D4D8` border color). JS-created windows must call the
+  `window_apply_rounded` command after `tauri://created`.
+- **Chrome-style tab strip** (`SessionTabs.vue`): `surface-panel` strip;
+  active tab is `surface-raised` with `rounded-t-xl` and cuts through the 1px
+  bottom hairline; inactive tabs blend into the strip. Horizontal overflow
+  scrolls with hidden scrollbars.
 - **Three-pane workspace** with custom drag splitters (pointer events in
-  `CodingWorkspace.vue`); left 200–480px, right 260–560px. Splitpanes splitter
-  themed in `main.css`: `#e5e5e5` line, hover `#3b82f6`.
-- Global CSS lives in `src/assets/main.css` (Tailwind v4 entry + splitpanes
-  theming only).
+  `CodingWorkspace.vue`); left 200–480px, right 260–560px. Splitter line uses
+  `--color-line`, hover `#3b82f6`.
+- **No left-edge vertical bars** to mark selection or emphasize cards
+  (user preference). Use full-row background + weight + optional shadow.
 
 ---
 
 ## Motion & states
 
-Motion is deliberately minimal:
-
-- Transitions: `transition-colors` (hover), `transition-transform` (press/rotate),
-  occasionally `transition-opacity` / `transition-all`. ~10 usages total —
-  no elaborate animation.
-- **Generating / running** = `animate-pulse` blue dot (`h-1.5 w-1.5 rounded-full
-  bg-blue-500`) or `animate-spin` `LoaderCircle` in `text-blue-500`.
-- **Streaming text** = pulsing caret bar: `h-4 w-1.5 animate-pulse bg-neutral-400`.
+- Transitions are short and property-specific: `transition-colors` for hover,
+  `transition-transform` for press/rotate, `duration-150/200`.
+  Do not use `transition: all`.
+- **Generating / running** = `animate-pulse` blue dot or `LoaderCircle`
+  spin in `text-blue-500`.
+- **Streaming text** = pulsing caret bar.
 - **Disabled** = `opacity-40 cursor-not-allowed` (not color swaps).
-- **Hover-revealed controls** (tab close button etc.): `opacity-0` →
-  `group-hover:opacity-100` (keep `focus-visible:opacity-100` for a11y), with
-  the slot always occupying space to avoid layout jump.
-- Hover feedback is a background step (`hover:bg-neutral-100` / `/200` family),
-  not border or shadow changes — exception: Home feature cards
-  (`hover:border-blue-300 hover:shadow-md`).
+- **Hover-revealed controls**: `opacity-0` → `group-hover:opacity-100`,
+  keep `focus-visible:opacity-100`, reserve layout space.
+- Hover feedback is a surface step (`surface-hover` / `surface-active`);
+  cards may also lift with `-translate-y-0.5` + `shadow-elev-2` on hover.
+- Respect `prefers-reduced-motion` for any looping animation.
 
 ---
 
-## Component-library styling boundary
+## Component-library boundary
 
-- naive-ui is used **unskinned** and only for behavior-heavy widgets
-  (NPopconfirm, NSelect). All visual chrome is hand-built with Tailwind — keep
-  it that way; don't restyle widgets via `themeOverrides`.
-- **唯一例外**：`App.vue` 的 `themeOverrides` 只用于把对话框 / 消息提示的
-  语义色收敛成黑白（warning 确认按钮黑底白字、对话框与消息图标深灰、
-  消息底色白色）。这是全局「Codex 风格」的一部分，不要借此替代手写视觉，
-  也不要扩展成给普通表单控件换肤。
+- naive-ui is used for behavior-heavy widgets (NSelect, NPopconfirm,
+  NDropdown, dialogs). Visual chrome is hand-built with Tailwind.
+- **`App.vue` owns global naive-ui theming** via `themeOverrides`
+  (`common`, `Input`, `InternalSelection`, `Popover`, `Dropdown`, `Tooltip`,
+  `Dialog`, `Button`, `Message`). Keep radius (8/10/12), heights (34/30),
+  font size (14/13), borders and shadows centralized there.
+- Do **not** add per-component `:deep(.n-*)` skinning unless the override is
+  layout-specific. Do not introduce a second component library.
 - Monaco editor: light `vs` theme. xterm: `{ background: '#171717',
   foreground: '#e5e5e5' }` — the only dark surface in the app.
 
@@ -138,19 +174,23 @@ Motion is deliberately minimal:
 ## Language
 
 All user-facing strings are **Chinese** (buttons, labels, placeholders,
-`title` tooltips). Follow this for any new UI copy.
+`title` tooltips). Follow the spacing convention: put a space between Chinese
+and Latin/number (`共 3 个任务`), use full-width punctuation, no italics.
 
 ---
 
 ## Quick checklist for new UI
 
-1. White/neutral surface, `border-neutral-200` hairline if separation needed —
-   no shadow.
-2. `rounded-md`, small type (`text-xs`–`text-[13px]`), tight gaps.
-3. Grays for hierarchy; blue only for active/generating/focus; red only for
-   destructive/close. **Skills / MCP 管理页保持黑白**（含标签、焦点边框、
-   加载态），唯一例外是标题前的绿色泛光状态点；其余状态靠明度与文案表达。
-4. lucide icon at `h-4 w-4` or smaller, `text-neutral-400/500`.
-5. Hover = background step; disabled = `opacity-40`; async = pulse/spin.
-6. Inside the drag region, add `data-no-drag` to anything interactive.
-7. Chinese copy.
+1. Use `surface-app` → `surface-panel` → `surface-raised` layering; cards get
+   `card-surface` (radius 10 + hairline + elev-1), not ad-hoc borders.
+2. Body text `text-body` (14px); captions `text-caption` (12px); never below
+   11px; no negative tracking; Chinese weights 400/500/600 only.
+3. Grays for hierarchy, blue only for active/generating/focus, red only for
+   destructive/close. `neutral-400` never carries information.
+4. Inputs: `rounded-lg`, `border-line`, `bg-surface-raised`, `.field-focus`.
+5. Buttons/rows: `rounded-lg`, hover `surface-hover`, selected
+   `surface-active` + `font-medium`.
+6. Dialogs/popovers: `rounded-xl`, `line-subtle`, `shadow-elev-2/3`.
+7. lucide icon 16/14/12, matching adjacent text color.
+8. Inside the drag region, add `data-no-drag` to anything interactive.
+9. Chinese copy; numbers use `.tnum`; keep density, no giant whitespace.

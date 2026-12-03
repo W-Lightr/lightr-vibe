@@ -25,9 +25,9 @@ function badgeClass(status: AgentStatus): string {
     case 'detecting':
       return 'bg-neutral-100 text-neutral-500'
     case 'not-installed':
-      return 'bg-neutral-100 text-neutral-400'
+      return 'bg-neutral-100 text-neutral-500'
     case 'unknown':
-      return 'bg-neutral-100 text-neutral-400'
+      return 'bg-neutral-100 text-neutral-500'
   }
 }
 
@@ -64,11 +64,11 @@ function dotClass(status: AgentStatus): string {
 
 <template>
   <div
-    class="flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1.5 transition-colors"
+    class="flex cursor-pointer items-center gap-1.5 rounded-lg border px-2 py-2 transition-colors"
     :class="
       props.selected
-        ? 'border-neutral-300 bg-neutral-200/70'
-        : 'border-transparent hover:bg-neutral-100'
+        ? 'border-line bg-surface-raised shadow-elev-1'
+        : 'border-transparent hover:bg-surface-hover'
     "
     @click="emit('select')"
   >
@@ -80,7 +80,7 @@ function dotClass(status: AgentStatus): string {
       <span class="h-4 w-4 [&>svg]:h-4 [&>svg]:w-4" v-html="props.agent.iconSvg" />
     </span>
 
-    <span class="min-w-0 flex-1 truncate text-[13px] text-neutral-700">{{ props.agent.name }}</span>
+    <span class="min-w-0 flex-1 truncate text-body text-neutral-800">{{ props.agent.name }}</span>
 
     <!-- 状态点（禁用占位行不显示检测徽章/刷新） -->
     <span class="h-1.5 w-1.5 shrink-0 rounded-full" :class="dotClass(props.status)" />
@@ -88,7 +88,7 @@ function dotClass(status: AgentStatus): string {
     <!-- 检测徽章 -->
     <span
       v-if="props.agent.enabled"
-      class="flex shrink-0 items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-medium"
+      class="flex shrink-0 items-center gap-0.5 rounded-md px-1.5 py-0.5 text-micro font-medium"
       :class="badgeClass(props.status)"
     >
       <LoaderCircle v-if="props.status === 'detecting'" class="h-3 w-3 animate-spin" />
@@ -97,14 +97,14 @@ function dotClass(status: AgentStatus): string {
       <CircleSlash v-else class="h-3 w-3" />
       {{ badgeText(props.status) }}
     </span>
-    <span v-else class="shrink-0 rounded-md bg-neutral-100 px-1.5 py-0.5 text-[10px] text-neutral-400">
+    <span v-else class="shrink-0 rounded-md bg-surface-panel px-1.5 py-0.5 text-micro text-neutral-500">
       即将推出
     </span>
 
     <!-- 刷新按钮：重新执行检测（仅可配置 Agent） -->
     <button
       v-if="props.agent.enabled"
-      class="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-neutral-400 hover:bg-neutral-200/70 hover:text-neutral-600"
+      class="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-neutral-500 hover:bg-surface-hover hover:text-neutral-700"
       title="重新检测"
       @click.stop="emit('refresh')"
     >

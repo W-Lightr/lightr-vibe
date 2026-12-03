@@ -57,18 +57,18 @@ onBeforeUnmount(stopTimer)
   <div
     role="dialog"
     aria-modal="true"
-    class="flex max-h-full w-full max-w-md flex-col rounded-xl border border-neutral-200 bg-white p-3 shadow-xl"
+    class="flex max-h-full w-full max-w-md flex-col rounded-xl border border-line bg-white p-3 shadow-elev-3"
   >
     <div class="flex items-start gap-2">
       <ShieldAlert class="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
       <div class="min-w-0 flex-1">
-        <p class="text-[13px] font-medium text-neutral-800">Agent 请求在此标签执行脚本</p>
-        <p class="mt-0.5 truncate text-[11px] text-neutral-500" :title="request.title || request.origin">
+        <p class="text-body font-medium text-neutral-800">Agent 请求在此标签执行脚本</p>
+        <p class="mt-0.5 truncate text-caption text-neutral-500" :title="request.title || request.origin">
           {{ request.title || '（无标题）' }} · {{ request.origin }}
         </p>
       </div>
       <span
-        class="flex shrink-0 items-center gap-1 rounded-md bg-neutral-100 px-1.5 py-0.5 text-[11px] tabular-nums text-neutral-500"
+        class="flex shrink-0 items-center gap-1 rounded-md bg-neutral-100 px-1.5 py-0.5 text-caption tabular-nums text-neutral-500"
         :class="seconds <= 10 && 'bg-amber-100 text-amber-700'"
       >
         <Clock class="h-3 w-3" />
@@ -76,25 +76,25 @@ onBeforeUnmount(stopTimer)
       </span>
     </div>
 
-    <div class="mt-2 flex shrink-0 items-center gap-1.5 text-[11px] text-neutral-400">
+    <div class="mt-2 flex shrink-0 items-center gap-1.5 text-caption text-neutral-500">
       <SquareTerminal class="h-3 w-3 shrink-0" />
       <span>以下代码将作为函数体在页面主世界运行；页面已暂时隐藏，确认后恢复。</span>
     </div>
 
     <pre
-      class="mt-2 max-h-60 overflow-auto whitespace-pre rounded-md border border-neutral-200 bg-neutral-50 p-2 font-mono text-[11px] leading-5 text-neutral-700"
+      class="mt-2 max-h-60 overflow-auto whitespace-pre rounded-md border border-line bg-surface-panel p-2 font-mono text-caption leading-5 text-neutral-700"
     >{{ request.code }}</pre>
 
     <div class="mt-2 flex shrink-0 justify-end gap-2">
       <button
-        class="flex h-7 cursor-pointer items-center gap-1 rounded-lg border border-neutral-300 bg-white px-2.5 text-xs text-neutral-600 hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-50"
+        class="flex h-7 cursor-pointer items-center gap-1 rounded-lg border border-line-strong bg-white px-2.5 text-body-sm text-neutral-700 hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-50"
         :disabled="busy"
         @click="decide(false)"
       >
         拒绝
       </button>
       <button
-        class="flex h-7 cursor-pointer items-center gap-1 rounded-lg bg-neutral-900 px-2.5 text-xs text-white hover:bg-neutral-700 disabled:cursor-not-allowed disabled:opacity-50"
+        class="flex h-7 cursor-pointer items-center gap-1 rounded-lg bg-neutral-900 px-2.5 text-body-sm text-white hover:bg-neutral-700 disabled:cursor-not-allowed disabled:opacity-50"
         :disabled="busy"
         @click="decide(true)"
       >

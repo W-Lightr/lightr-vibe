@@ -58,7 +58,7 @@ onBeforeUnmount(() => {
     <!-- 命令失败只显示一行，不弹 toast -->
     <div
       v-if="store.lastError"
-      class="flex shrink-0 items-center gap-2 border-b border-red-100 bg-red-50 px-2 py-1 text-[11px] text-red-600"
+      class="flex shrink-0 items-center gap-2 border-b border-red-100 bg-red-50 px-2 py-1 text-caption text-red-600"
     >
       <span class="min-w-0 flex-1 truncate">{{ store.lastError.message }}</span>
       <button
@@ -89,11 +89,11 @@ onBeforeUnmount(() => {
       </div>
     </template>
 
-    <div v-else class="flex flex-1 flex-col items-center justify-center gap-3 text-neutral-400">
+    <div v-else class="flex flex-1 flex-col items-center justify-center gap-3 text-neutral-500">
       <Globe class="h-8 w-8 text-neutral-300" />
       <p class="text-sm">还没有标签</p>
       <button
-        class="cursor-pointer rounded-md border border-neutral-200 bg-white px-3 py-1.5 text-xs text-neutral-600 hover:bg-neutral-50"
+        class="cursor-pointer rounded-md border border-line bg-white px-3 py-1.5 text-body-sm text-neutral-700 hover:bg-surface-panel"
         @click="store.openTab()"
       >
         新建标签页

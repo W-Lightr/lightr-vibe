@@ -93,9 +93,9 @@ function setColumnRef(el: unknown): void {
     <!-- 列头：3px 竖色条 + 标题 + 计数胶囊，高 24px（对齐 codeg） -->
     <header class="flex h-6 shrink-0 items-center gap-2 px-0.5">
       <span class="h-3.5 w-[3px] shrink-0 rounded-full" :class="accentClass" />
-      <h2 class="text-xs font-semibold text-neutral-700">{{ label }}</h2>
+      <h2 class="text-body-sm font-semibold text-neutral-700">{{ label }}</h2>
       <span
-        class="rounded-full px-1.5 py-0.5 text-[10px] font-medium leading-none tabular-nums"
+        class="rounded-full px-1.5 py-0.5 text-micro font-medium leading-none tabular-nums"
         :class="countClass"
       >
         {{ tasks.length }}
@@ -107,9 +107,9 @@ function setColumnRef(el: unknown): void {
       <div
         v-for="i in 2"
         :key="`skeleton-${i}`"
-        class="animate-pulse rounded-xl border border-neutral-200 bg-white p-3"
+        class="animate-pulse rounded-xl border border-line bg-white p-3"
       >
-        <div class="h-3 w-full rounded bg-neutral-200/70" />
+        <div class="h-3 w-full rounded bg-surface-active" />
         <div class="mt-2 h-3 w-2/3 rounded bg-neutral-200/60" />
       </div>
     </div>
@@ -117,12 +117,12 @@ function setColumnRef(el: unknown): void {
     <!-- 空态：虚线框占满列体，不用灰底（codeg 同款） -->
     <div
       v-else-if="tasks.length === 0"
-      class="flex flex-1 flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-neutral-300 p-4 text-center"
+      class="flex flex-1 flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-line-strong p-4 text-center"
     >
-      <p class="text-xs text-neutral-400">{{ hint }}</p>
+      <p class="text-body-sm text-neutral-500">{{ hint }}</p>
       <button
         v-if="showCreateInEmpty"
-        class="mt-0.5 flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-[11px] text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-700"
+        class="mt-0.5 flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-caption text-neutral-500 transition-colors hover:bg-surface-hover hover:text-neutral-700"
         @click="emit('create-task')"
       >
         <Plus class="h-3 w-3" />
@@ -135,7 +135,7 @@ function setColumnRef(el: unknown): void {
          与外层空态同一套虚线框，保证四列在有/无卡片时视觉一致。 -->
     <div
       v-else
-      class="min-h-0 flex-1 space-y-3 overflow-y-auto rounded-xl border border-dashed border-neutral-300 p-2"
+      class="min-h-0 flex-1 space-y-3 overflow-y-auto rounded-xl border border-dashed border-line-strong p-2"
     >
       <TaskCard
         v-for="task in tasks"

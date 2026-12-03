@@ -124,7 +124,7 @@ function engineTitle(row: EngineRow): string {
 
 <template>
   <div
-    class="group flex cursor-pointer flex-col rounded-md border border-neutral-200 bg-white p-3 transition-colors hover:bg-neutral-50"
+    class="group flex cursor-pointer flex-col card-surface p-3 transition-all duration-200 hover:-translate-y-0.5 hover:border-line-strong hover:shadow-elev-2"
     @click="emit('edit')"
   >
     <!-- 头部：状态点 + 名称 + 悬浮工具条（打开目录 / 同步 / 更多） -->
@@ -132,13 +132,13 @@ function engineTitle(row: EngineRow): string {
       <span class="mt-1 h-1.5 w-1.5 shrink-0 rounded-full" :class="dotClass()" />
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-1.5">
-          <span class="min-w-0 truncate text-[13px] font-medium text-neutral-800">
+          <span class="min-w-0 truncate text-title-sm font-semibold text-neutral-900">
             {{ props.skill.name }}
           </span>
           <AssetSyncBadge v-if="props.skill.state !== 'ok'" :state="props.skill.state" />
         </div>
         <p
-          class="mt-1 truncate text-[12px] leading-4 text-neutral-500"
+          class="mt-1 truncate text-body-sm leading-4 text-neutral-500"
           :title="props.skill.description || '暂无描述'"
         >
           {{ props.skill.description || '暂无描述' }}
@@ -150,7 +150,7 @@ function engineTitle(row: EngineRow): string {
       >
         <button
           type="button"
-          class="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-200/70 hover:text-neutral-900"
+          class="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-surface-hover hover:text-neutral-900"
           title="打开技能目录"
           aria-label="打开技能目录"
           @click.stop="emit('open-dir')"
@@ -159,7 +159,7 @@ function engineTitle(row: EngineRow): string {
         </button>
         <button
           type="button"
-          class="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-200/70 hover:text-neutral-900 disabled:cursor-not-allowed disabled:opacity-40"
+          class="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-surface-hover hover:text-neutral-900 disabled:cursor-not-allowed disabled:opacity-40"
           :disabled="props.busy"
           title="同步链接"
           aria-label="同步链接"
@@ -177,7 +177,7 @@ function engineTitle(row: EngineRow): string {
         >
           <button
             type="button"
-            class="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-200/70 hover:text-neutral-900"
+            class="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-surface-hover hover:text-neutral-900"
             :disabled="props.busy"
             title="更多操作"
             aria-label="更多操作"
@@ -191,7 +191,7 @@ function engineTitle(row: EngineRow): string {
 
     <!-- 底部：目录 + 相对时间 ｜ 已分配引擎图标（点击取消分配） + 新增分配入口 -->
     <div
-      class="mt-2 flex items-center gap-1.5 border-t border-neutral-100 pt-1.5 text-[11px] text-neutral-400"
+      class="mt-2 flex items-center gap-1.5 border-t border-neutral-100 pt-1.5 text-caption text-neutral-500"
     >
       <Folder class="h-3 w-3 shrink-0" />
       <span class="min-w-0 truncate font-mono">{{ props.skill.dir }}</span>
@@ -204,7 +204,7 @@ function engineTitle(row: EngineRow): string {
           v-for="row in assignedRows"
           :key="row.engine"
           type="button"
-          class="flex h-5 w-5 cursor-pointer items-center justify-center rounded-sm text-neutral-700 transition-colors hover:bg-neutral-200/70 disabled:cursor-not-allowed disabled:opacity-40 [&>svg]:h-4 [&>svg]:w-4"
+          class="flex h-5 w-5 cursor-pointer items-center justify-center rounded-sm text-neutral-700 transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-40 [&>svg]:h-4 [&>svg]:w-4"
           :class="row.conflict ? 'ring-1 ring-neutral-900' : ''"
           :disabled="props.busy"
           :title="engineTitle(row)"
@@ -212,7 +212,7 @@ function engineTitle(row: EngineRow): string {
           v-html="engineIcon(row.engine)"
         />
       </template>
-      <span v-else class="shrink-0 text-[11px] text-neutral-400">未分配</span>
+      <span v-else class="shrink-0 text-caption text-neutral-500">未分配</span>
 
       <LoaderCircle v-if="props.busy" class="h-3 w-3 shrink-0 animate-spin text-neutral-500" />
 
@@ -220,7 +220,7 @@ function engineTitle(row: EngineRow): string {
         <template #trigger>
           <button
             type="button"
-            class="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md border border-neutral-200 bg-white text-neutral-500 transition-colors hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-40"
+            class="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center card-surface text-neutral-500 transition-colors hover:bg-surface-panel disabled:cursor-not-allowed disabled:opacity-40"
             :disabled="props.busy"
             title="分配 Agent"
             @click.stop
@@ -228,15 +228,15 @@ function engineTitle(row: EngineRow): string {
             <Plus class="h-3.5 w-3.5" />
           </button>
         </template>
-        <div class="w-64 rounded-md border border-neutral-200 bg-white p-2" @click.stop>
-          <div class="mb-1.5 text-[11px] font-medium text-neutral-500">分配给 Agent</div>
+        <div class="w-64 card-surface p-2" @click.stop>
+          <div class="mb-1.5 text-caption font-medium text-neutral-500">分配给 Agent</div>
           <AgentAssignPicker
             :model-value="props.skill.agents"
             :engines="props.engines"
             :disabled="props.busy"
             @update:model-value="onAssign"
           />
-          <p class="mt-2 text-[10px] leading-4 text-neutral-400">
+          <p class="mt-2 text-micro leading-4 text-neutral-500">
             勾选后立即创建目录链接；新建或重连会话后生效。
           </p>
         </div>

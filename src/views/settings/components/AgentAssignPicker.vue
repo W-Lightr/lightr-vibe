@@ -57,7 +57,7 @@ function toggle(engine: EngineWire) {
       :class="[
         isSelected(option.engine)
           ? 'border-neutral-900 bg-neutral-100 text-neutral-900'
-          : 'border-neutral-200 text-neutral-600 hover:bg-neutral-50',
+          : 'border-line text-neutral-700 hover:bg-surface-panel',
         option.supported && !props.disabled ? '' : 'cursor-not-allowed opacity-40',
       ]"
       :disabled="!option.supported || props.disabled"
@@ -71,7 +71,7 @@ function toggle(engine: EngineWire) {
         :class="isSelected(option.engine) ? 'text-neutral-700' : 'text-neutral-500 opacity-40 grayscale'"
         v-html="engineIcon(option.engine)"
       />
-      <span class="min-w-0 flex-1 truncate text-[12px]">{{ option.label }}</span>
+      <span class="min-w-0 flex-1 truncate text-body-sm">{{ option.label }}</span>
       <Check v-if="isSelected(option.engine)" class="h-3.5 w-3.5 shrink-0 text-neutral-900" />
     </button>
   </div>

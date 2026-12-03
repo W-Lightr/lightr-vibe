@@ -120,12 +120,12 @@ function onMenuShow(open: boolean): void {
 
 const triggerClass = computed(() => {
   const base =
-    'flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] transition-colors'
+    'flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-caption transition-colors'
   if (unshareable.value || saving.value) {
     // pointer-events-none 让禁用按钮不吞掉 hover，外层 NTooltip 才能显示说明。
-    return `${base} pointer-events-none cursor-not-allowed text-neutral-400`
+    return `${base} pointer-events-none cursor-not-allowed text-neutral-500`
   }
-  return `${base} cursor-pointer text-neutral-600 hover:bg-neutral-100`
+  return `${base} cursor-pointer text-neutral-700 hover:bg-surface-hover`
 })
 
 const badgeClass = computed(() => {
@@ -165,16 +165,16 @@ function renderActivity(): VNodeChild {
       'div',
       {
         class:
-          'flex items-center justify-between gap-3 rounded px-1 py-0.5 text-[11px] leading-5 hover:bg-neutral-50',
+          'flex items-center justify-between gap-3 rounded px-1 py-0.5 text-caption leading-5 hover:bg-surface-panel',
         onClick: stopEvent,
       },
       [
         h(
           'span',
-          { class: 'min-w-0 truncate text-neutral-600' },
+          { class: 'min-w-0 truncate text-neutral-700' },
           `${actionLabel(item.action)} · ${OUTCOME_LABELS[item.outcome]}`,
         ),
-        h('span', { class: 'shrink-0 text-neutral-400' }, relativeTime(item.at)),
+        h('span', { class: 'shrink-0 text-neutral-500' }, relativeTime(item.at)),
       ],
     ),
   )
@@ -182,7 +182,7 @@ function renderActivity(): VNodeChild {
   const body: VNodeChild =
     rows.length > 0
       ? h('div', { class: 'py-0.5' }, rows)
-      : h('p', { class: 'px-1 py-1 text-[11px] text-neutral-400' }, 'Agent 尚未访问此标签')
+      : h('p', { class: 'px-1 py-1 text-caption text-neutral-500' }, 'Agent 尚未访问此标签')
 
   const toggle: VNodeChild =
     all.length > COLLAPSED_COUNT
@@ -191,7 +191,7 @@ function renderActivity(): VNodeChild {
           {
             type: 'button',
             class:
-              'mt-1 w-full cursor-pointer rounded px-1 py-0.5 text-left text-[11px] text-blue-600 hover:bg-neutral-50',
+              'mt-1 w-full cursor-pointer rounded px-1 py-0.5 text-left text-caption text-blue-600 hover:bg-surface-panel',
             onClick: (event: MouseEvent) => {
               event.stopPropagation()
               expanded.value = !expanded.value
@@ -205,7 +205,7 @@ function renderActivity(): VNodeChild {
     'div',
     { class: 'w-64 px-2 py-1.5', onClick: stopEvent },
     [
-      h('p', { class: 'px-1 pb-1 text-[11px] font-medium text-neutral-500' }, 'Agent 活动'),
+      h('p', { class: 'px-1 pb-1 text-caption font-medium text-neutral-500' }, 'Agent 活动'),
       body,
       toggle,
     ],
@@ -264,7 +264,7 @@ async function onSelect(key: string | number): Promise<void> {
           <button type="button" :class="triggerClass" :disabled="unshareable || saving">
             <Share2 class="h-3.5 w-3.5 shrink-0" />
             <span class="shrink-0">共享给 Agent</span>
-            <span class="shrink-0 rounded-full px-1.5 py-px text-[10px]" :class="badgeClass">
+            <span class="shrink-0 rounded-full px-1.5 py-px text-micro" :class="badgeClass">
               {{ LEVEL_LABELS[currentLevel] }}
             </span>
           </button>

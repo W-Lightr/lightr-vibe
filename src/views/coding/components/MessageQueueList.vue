@@ -46,13 +46,13 @@ function onClear() {
 <template>
   <div
     v-if="items.length > 0"
-    class="mx-3 mb-1.5 overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-sm sm:mx-6"
+    class="mx-3 mb-1.5 overflow-hidden rounded-2xl border border-line bg-white shadow-elev-1 sm:mx-6"
   >
     <div class="flex items-center gap-2 border-b border-neutral-100 px-3 py-1.5">
-      <ListOrdered class="h-3.5 w-3.5 shrink-0 text-neutral-400" />
-      <span class="flex-1 text-xs font-medium text-neutral-600">发送队列 ({{ items.length }})</span>
+      <ListOrdered class="h-3.5 w-3.5 shrink-0 text-neutral-500" />
+      <span class="flex-1 text-body-sm font-medium text-neutral-700">发送队列 ({{ items.length }})</span>
       <button
-        class="rounded px-1.5 py-0.5 text-[11px] text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-700"
+        class="rounded px-1.5 py-0.5 text-caption text-neutral-500 transition-colors hover:bg-surface-hover hover:text-neutral-700"
         title="清空队列"
         @click="onClear"
       >清空</button>

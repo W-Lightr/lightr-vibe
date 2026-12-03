@@ -28,7 +28,7 @@ function badgeClass(status: PrecheckStatus): string {
     case 'running':
       return 'bg-neutral-100 text-neutral-500'
     case 'unknown':
-      return 'bg-neutral-100 text-neutral-400'
+      return 'bg-neutral-100 text-neutral-500'
   }
 }
 
@@ -52,14 +52,14 @@ async function diagnose() {
 </script>
 
 <template>
-  <section class="rounded-md border border-neutral-200 bg-white">
+  <section class="card-surface">
     <!-- 头部：预检项计数 + 诊断按钮 -->
-    <div class="flex items-center justify-between border-b border-neutral-200 px-3 py-2">
-      <span class="text-xs font-medium text-neutral-600">
+    <div class="flex items-center justify-between border-b border-line px-4 py-3">
+      <span class="text-title-sm font-semibold text-neutral-900">
         预检项：{{ agentStore.prechecks.length }}
       </span>
       <button
-        class="flex cursor-pointer items-center gap-1 rounded-md border border-neutral-300 px-2 py-1 text-xs text-neutral-600 transition-colors hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-40"
+        class="flex cursor-pointer items-center gap-1 rounded-lg border border-line px-2 py-1 text-body-sm text-neutral-700 transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-40"
         :disabled="agentStore.detecting"
         title="逐项重新执行检测"
         @click="diagnose"
@@ -71,7 +71,7 @@ async function diagnose() {
     </div>
 
     <!-- 未检测时的空态 -->
-    <div v-if="agentStore.prechecks.length === 0" class="px-3 py-4 text-xs text-neutral-400">
+    <div v-if="agentStore.prechecks.length === 0" class="px-3 py-4 text-body-sm text-neutral-500">
       {{ agentStore.detecting ? '正在检测…' : '尚未执行检测，点击「诊断」开始' }}
     </div>
 
@@ -79,21 +79,21 @@ async function diagnose() {
     <ul v-else class="divide-y divide-neutral-100">
       <li v-for="item in agentStore.prechecks" :key="item.id">
         <button
-          class="flex w-full cursor-pointer items-center gap-1.5 px-3 py-1.5 text-left transition-colors hover:bg-neutral-50"
+          class="flex w-full cursor-pointer items-center gap-1.5 px-3 py-1.5 text-left transition-colors hover:bg-surface-panel"
           @click="toggle(item.id)"
         >
-          <ChevronDown v-if="isOpen(item.id)" class="h-3.5 w-3.5 shrink-0 text-neutral-400" />
-          <ChevronRight v-else class="h-3.5 w-3.5 shrink-0 text-neutral-400" />
-          <span class="min-w-0 flex-1 truncate text-xs text-neutral-600">{{ item.label }}</span>
+          <ChevronDown v-if="isOpen(item.id)" class="h-3.5 w-3.5 shrink-0 text-neutral-500" />
+          <ChevronRight v-else class="h-3.5 w-3.5 shrink-0 text-neutral-500" />
+          <span class="min-w-0 flex-1 truncate text-body-sm text-neutral-700">{{ item.label }}</span>
           <span
-            class="shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-medium"
+            class="shrink-0 rounded-md px-1.5 py-0.5 text-micro font-medium"
             :class="badgeClass(item.status)"
           >
             {{ badgeText(item.status) }}
           </span>
         </button>
         <!-- 明细：路径/版本/失败原因（font-mono 展示路径类信息） -->
-        <div v-if="isOpen(item.id)" class="px-3 pb-2 pl-9 text-[11px] break-all text-neutral-500">
+        <div v-if="isOpen(item.id)" class="px-3 pb-2 pl-9 text-caption break-all text-neutral-500">
           <span class="font-mono">{{ item.detail }}</span>
         </div>
       </li>

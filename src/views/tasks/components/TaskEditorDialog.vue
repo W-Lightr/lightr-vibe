@@ -445,18 +445,18 @@ function onDocumentPointerDown(e: MouseEvent): void {
   <div
     v-if="props.open"
     data-no-drag
-    class="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/20"
+    class="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/25"
     @mousedown.self="emit('close')"
     @keydown="onKeydown"
   >
-    <div class="flex max-h-[85vh] w-[600px] flex-col rounded-lg border border-neutral-200 bg-white">
+    <div class="flex max-h-[85vh] w-[600px] flex-col rounded-lg border border-line bg-white">
       <!-- 头部：标题 + 关闭 -->
       <div class="flex shrink-0 items-center justify-between px-5 pt-4 pb-3">
-        <span class="text-[14px] font-medium text-neutral-800">
+        <span class="text-body font-medium text-neutral-800">
           {{ editing ? '编辑任务' : '新建任务' }}
         </span>
         <button
-          class="flex h-6 w-6 cursor-pointer items-center justify-center rounded text-neutral-400 hover:bg-neutral-100 hover:text-neutral-600"
+          class="flex h-6 w-6 cursor-pointer items-center justify-center rounded text-neutral-500 hover:bg-surface-hover hover:text-neutral-700"
           title="关闭"
           @click="emit('close')"
         >
@@ -468,7 +468,7 @@ function onDocumentPointerDown(e: MouseEvent): void {
         <!-- 编辑态下任务不可改的提示（审核中 / 已完成等） -->
         <p
           v-if="editing && props.task && !isTaskEditable(props.task.status)"
-          class="mb-3 rounded-md bg-amber-50 px-2.5 py-2 text-[11px] text-amber-700"
+          class="mb-3 rounded-md bg-amber-50 px-2.5 py-2 text-caption text-amber-700"
         >
           当前状态的任务不允许编辑（只有待办 / 失败可改）。
         </p>
@@ -476,7 +476,7 @@ function onDocumentPointerDown(e: MouseEvent): void {
         <!-- 标题：无边框大字号，占据视觉重心（图二） -->
         <input
           v-model="title"
-          class="w-full border-0 bg-transparent p-0 text-[18px] font-medium text-neutral-800 outline-none placeholder:text-neutral-400"
+          class="w-full border-0 bg-transparent p-0 text-display font-medium text-neutral-800 outline-none placeholder:text-neutral-500"
           placeholder="要做什么？"
           maxlength="120"
         />
@@ -489,8 +489,8 @@ function onDocumentPointerDown(e: MouseEvent): void {
             class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border transition-colors disabled:cursor-not-allowed disabled:opacity-40"
             :class="
               engineId === agent.agentType
-                ? 'border-neutral-300 bg-neutral-100'
-                : 'border-transparent hover:bg-neutral-100'
+                ? 'border-line-strong bg-neutral-100'
+                : 'border-transparent hover:bg-surface-hover'
             "
             :title="agent.available ? agent.name : `${agent.name}（未安装）`"
             :disabled="!agent.available"
@@ -502,47 +502,47 @@ function onDocumentPointerDown(e: MouseEvent): void {
               v-html="engineIcon(agent.agentType)"
             />
           </button>
-          <span class="ml-1 min-w-0 truncate text-[12px] text-neutral-500">
+          <span class="ml-1 min-w-0 truncate text-body-sm text-neutral-500">
             {{ engineStore.agents.find((a) => a.agentType === engineId)?.name ?? '选择引擎' }}
           </span>
         </div>
 
         <!-- 提示词框：大文本域，底部一行是模型栏（图二） -->
-        <div class="mt-3 rounded-lg border border-neutral-200 transition-colors focus-within:border-neutral-400">
+        <div class="mt-3 rounded-lg border border-line transition-colors focus-within:border-neutral-400">
           <textarea
             v-model="prompt"
             rows="6"
-            class="block w-full resize-none rounded-t-lg px-3 py-2.5 text-[13px] leading-5 text-neutral-800 outline-none placeholder:text-neutral-400"
+            class="block w-full resize-none rounded-t-lg px-3 py-2.5 text-body leading-5 text-neutral-800 outline-none placeholder:text-neutral-500"
             placeholder="向 agent 描述任务"
           />
           <!-- 模型栏：+ 图标 + 模型下拉（按引擎探测）+ 思考程度（有则显示）+ 刷新 -->
           <div class="flex items-center gap-1 border-t border-neutral-100 px-2 py-1.5">
             <div class="relative" data-dropdown @mousedown.stop>
               <button
-                class="flex h-7 max-w-[260px] cursor-pointer items-center gap-1.5 rounded-md px-2 text-[12px] text-neutral-600 transition-colors hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-40"
+                class="flex h-7 max-w-[260px] cursor-pointer items-center gap-1.5 rounded-md px-2 text-body-sm text-neutral-700 transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-40"
                 :class="modelDropOpen && 'bg-neutral-100'"
                 type="button"
                 :disabled="modelLoading || modelOptions.length === 0"
                 @click="modelDropOpen = !modelDropOpen"
               >
-                <span class="shrink-0 text-neutral-400">+</span>
+                <span class="shrink-0 text-neutral-500">+</span>
                 <span class="min-w-0 truncate">{{ modelLoading ? '加载中…' : currentModelLabel }}</span>
-                <ChevronDown class="h-3 w-3 shrink-0 text-neutral-400" />
+                <ChevronDown class="h-3 w-3 shrink-0 text-neutral-500" />
               </button>
               <div
                 v-if="modelDropOpen"
-                class="absolute bottom-full z-10 mb-1 max-h-64 w-[260px] overflow-y-auto rounded-md border border-neutral-200 bg-white py-1 shadow-sm"
+                class="absolute bottom-full z-10 mb-1 max-h-64 w-[260px] overflow-y-auto rounded-md border border-line bg-white py-1 shadow-elev-1"
               >
                 <button
                   v-for="m in modelOptions"
                   :key="m.value"
-                  class="flex w-full cursor-pointer items-center gap-2 px-2.5 py-1.5 text-left transition-colors hover:bg-neutral-100"
+                  class="flex w-full cursor-pointer items-center gap-2 px-2.5 py-1.5 text-left transition-colors hover:bg-surface-hover"
                   :class="modelId === m.value && 'bg-blue-50/60'"
                   :title="m.description ?? m.value"
                   type="button"
                   @click="chooseModel(m.value)"
                 >
-                  <span class="min-w-0 flex-1 truncate text-[12px] text-neutral-700">
+                  <span class="min-w-0 flex-1 truncate text-body-sm text-neutral-700">
                     {{ m.name ?? m.value }}
                   </span>
                 </button>
@@ -551,7 +551,7 @@ function onDocumentPointerDown(e: MouseEvent): void {
             <!-- 思考程度：引擎探测到 category=effort 才出现（opencode 等无此项则整块隐藏） -->
             <div v-if="effortOptions.length > 0" class="relative" data-dropdown @mousedown.stop>
               <button
-                class="flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2 text-[12px] text-neutral-600 transition-colors hover:bg-neutral-100"
+                class="flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2 text-body-sm text-neutral-700 transition-colors hover:bg-surface-hover"
                 :class="effortDropOpen && 'bg-neutral-100'"
                 type="button"
                 @click="effortDropOpen = !effortDropOpen"
@@ -559,29 +559,29 @@ function onDocumentPointerDown(e: MouseEvent): void {
                 <span class="min-w-0 truncate">
                   {{ effortOptions.find((o) => o.value === effortValue)?.name ?? effortValue ?? '思考程度' }}
                 </span>
-                <ChevronDown class="h-3 w-3 shrink-0 text-neutral-400" />
+                <ChevronDown class="h-3 w-3 shrink-0 text-neutral-500" />
               </button>
               <div
                 v-if="effortDropOpen"
-                class="absolute bottom-full z-10 mb-1 max-h-64 w-[160px] overflow-y-auto rounded-md border border-neutral-200 bg-white py-1 shadow-sm"
+                class="absolute bottom-full z-10 mb-1 max-h-64 w-[160px] overflow-y-auto rounded-md border border-line bg-white py-1 shadow-elev-1"
               >
                 <button
                   v-for="o in effortOptions"
                   :key="o.value"
-                  class="flex w-full cursor-pointer items-center gap-2 px-2.5 py-1.5 text-left transition-colors hover:bg-neutral-100"
+                  class="flex w-full cursor-pointer items-center gap-2 px-2.5 py-1.5 text-left transition-colors hover:bg-surface-hover"
                   :class="effortValue === o.value && 'bg-blue-50/60'"
                   :title="o.description ?? o.value"
                   type="button"
                   @click="chooseEffort(o.value)"
                 >
-                  <span class="min-w-0 flex-1 truncate text-[12px] text-neutral-700">
+                  <span class="min-w-0 flex-1 truncate text-body-sm text-neutral-700">
                     {{ o.name ?? o.value }}
                   </span>
                 </button>
               </div>
             </div>
-            <span v-if="modelError" class="text-[11px] text-neutral-400">{{ modelError }}</span>
-            <span v-else-if="!modelLoading && modelOptions.length === 0" class="text-[11px] text-neutral-400">
+            <span v-if="modelError" class="text-caption text-neutral-500">{{ modelError }}</span>
+            <span v-else-if="!modelLoading && modelOptions.length === 0" class="text-caption text-neutral-500">
               默认模型
             </span>
           </div>
@@ -589,39 +589,39 @@ function onDocumentPointerDown(e: MouseEvent): void {
 
         <!-- 目标：项目（锁定时只显示，不可切换） -->
         <div class="mt-4">
-          <div class="mb-1.5 text-[11px] font-medium tracking-wide text-neutral-400 uppercase">目标</div>
+          <div class="mb-1.5 text-caption font-medium tracking-wide text-neutral-500 uppercase">目标</div>
           <div class="relative inline-block" data-dropdown @mousedown.stop>
             <button
-              class="flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-neutral-200 bg-white px-2.5 text-[12px] text-neutral-700 transition-colors hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-60"
+              class="flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-line bg-white px-2.5 text-body-sm text-neutral-700 transition-colors hover:bg-surface-panel disabled:cursor-not-allowed disabled:opacity-60"
               type="button"
               :disabled="projectLocked || projectStore.projects.length === 0"
               @click="projectDropOpen = !projectDropOpen"
             >
-              <FolderOpen class="h-3.5 w-3.5 shrink-0 text-neutral-400" />
+              <FolderOpen class="h-3.5 w-3.5 shrink-0 text-neutral-500" />
               <span class="max-w-[200px] truncate">{{ projectName }}</span>
-              <ChevronDown v-if="!projectLocked" class="h-3 w-3 shrink-0 text-neutral-400" />
+              <ChevronDown v-if="!projectLocked" class="h-3 w-3 shrink-0 text-neutral-500" />
             </button>
             <div
               v-if="projectDropOpen"
-              class="absolute z-10 mt-1 max-h-60 w-[240px] overflow-y-auto rounded-md border border-neutral-200 bg-white py-1 shadow-sm"
+              class="absolute z-10 mt-1 max-h-60 w-[240px] overflow-y-auto rounded-md border border-line bg-white py-1 shadow-elev-1"
             >
               <button
                 v-for="p in projectStore.projects"
                 :key="p.id"
-                class="flex w-full cursor-pointer items-center gap-2 px-2.5 py-2 text-left transition-colors hover:bg-neutral-100"
+                class="flex w-full cursor-pointer items-center gap-2 px-2.5 py-2 text-left transition-colors hover:bg-surface-hover"
                 :class="projectId === p.id && 'bg-blue-50/60'"
                 :title="p.rootPath"
                 type="button"
                 @click="chooseProject(p.id)"
               >
-                <span class="min-w-0 flex-1 truncate text-[13px] text-neutral-800">{{ p.name }}</span>
+                <span class="min-w-0 flex-1 truncate text-body text-neutral-800">{{ p.name }}</span>
               </button>
             </div>
           </div>
-          <p v-if="projectStore.projects.length === 0" class="mt-1.5 text-[11px] text-neutral-400">
+          <p v-if="projectStore.projects.length === 0" class="mt-1.5 text-caption text-neutral-500">
             还没有项目，请先在编码工作区打开一个文件夹
           </p>
-          <p v-else class="mt-1.5 text-[11px] text-neutral-400">
+          <p v-else class="mt-1.5 text-caption text-neutral-500">
             <template v-if="!editing && projectLocked">任务将创建在当前项目中。</template>
             <template v-else>任务将在该文件夹中创建会话并执行。</template>
           </p>
@@ -630,11 +630,11 @@ function onDocumentPointerDown(e: MouseEvent): void {
         <!-- worktree：开关 + 说明（R1）+ 仅开关打开时的分支 / 初始化命令（R2 / R3） -->
         <div class="mt-4 border-t border-neutral-100 pt-3">
           <label
-            class="flex items-center gap-1.5 text-[12px]"
+            class="flex items-center gap-1.5 text-body-sm"
             :class="
               worktreeDisabled
-                ? 'cursor-not-allowed text-neutral-400 opacity-40'
-                : 'cursor-pointer text-neutral-600'
+                ? 'cursor-not-allowed text-neutral-500 opacity-40'
+                : 'cursor-pointer text-neutral-700'
             "
           >
             <input
@@ -647,12 +647,12 @@ function onDocumentPointerDown(e: MouseEvent): void {
             />
             使用 git worktree 隔离
           </label>
-          <p v-if="worktreeHint" class="mt-1 text-[11px] text-neutral-400">{{ worktreeHint }}</p>
+          <p v-if="worktreeHint" class="mt-1 text-caption text-neutral-500">{{ worktreeHint }}</p>
           <template v-else>
-            <p class="mt-1 text-[11px] text-neutral-400">
+            <p class="mt-1 text-caption text-neutral-500">
               在独立工作树里执行，不影响当前目录；任务结束时自动删除。
             </p>
-            <p class="text-[11px] text-neutral-400">
+            <p class="text-caption text-neutral-500">
               worktree 内不预装依赖，安装或构建会占用额外磁盘空间。
             </p>
           </template>
@@ -660,34 +660,34 @@ function onDocumentPointerDown(e: MouseEvent): void {
           <!-- 开关打开才显示：分支（默认当前分支）+ 可选初始化命令 -->
           <div v-if="useWorktree" class="mt-2.5 space-y-2">
             <div class="flex items-center gap-2">
-              <span class="shrink-0 text-[11px] text-neutral-500">分支</span>
+              <span class="shrink-0 text-caption text-neutral-500">分支</span>
               <div class="relative" data-dropdown @mousedown.stop>
                 <button
-                  class="flex h-7 max-w-[240px] cursor-pointer items-center gap-1.5 rounded-md border border-neutral-200 bg-white px-2 text-[12px] text-neutral-700 transition-colors hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-60"
-                  :class="baseDropOpen && 'bg-neutral-50'"
+                  class="flex h-7 max-w-[240px] cursor-pointer items-center gap-1.5 rounded-md border border-line bg-white px-2 text-body-sm text-neutral-700 transition-colors hover:bg-surface-panel disabled:cursor-not-allowed disabled:opacity-60"
+                  :class="baseDropOpen && 'bg-surface-panel'"
                   type="button"
                   :disabled="worktreeDisabled || branchChoices.length === 0"
                   @click="baseDropOpen = !baseDropOpen"
                 >
                   <span class="min-w-0 truncate">{{ baseBranchLabel }}</span>
-                  <ChevronDown v-if="!worktreeDisabled" class="h-3 w-3 shrink-0 text-neutral-400" />
+                  <ChevronDown v-if="!worktreeDisabled" class="h-3 w-3 shrink-0 text-neutral-500" />
                 </button>
                 <div
                   v-if="baseDropOpen"
-                  class="absolute z-10 mt-1 max-h-60 w-[240px] overflow-y-auto rounded-md border border-neutral-200 bg-white py-1 shadow-sm"
+                  class="absolute z-10 mt-1 max-h-60 w-[240px] overflow-y-auto rounded-md border border-line bg-white py-1 shadow-elev-1"
                 >
                   <button
                     v-for="name in branchChoices"
                     :key="name"
-                    class="flex w-full cursor-pointer items-center gap-2 px-2.5 py-1.5 text-left transition-colors hover:bg-neutral-100"
+                    class="flex w-full cursor-pointer items-center gap-2 px-2.5 py-1.5 text-left transition-colors hover:bg-surface-hover"
                     :class="baseBranchLabel === name && 'bg-blue-50/60'"
                     type="button"
                     @click="chooseBaseBranch(name)"
                   >
-                    <span class="min-w-0 flex-1 truncate font-mono text-[12px] text-neutral-700">
+                    <span class="min-w-0 flex-1 truncate font-mono text-body-sm text-neutral-700">
                       {{ name }}
                     </span>
-                    <span v-if="name === repoInfo?.currentBranch" class="shrink-0 text-[10px] text-neutral-400">
+                    <span v-if="name === repoInfo?.currentBranch" class="shrink-0 text-micro text-neutral-500">
                       当前
                     </span>
                   </button>
@@ -695,15 +695,15 @@ function onDocumentPointerDown(e: MouseEvent): void {
               </div>
             </div>
             <!-- 游离 HEAD 提示：下拉收起时也要可见，否则用户不知道为什么创建按钮是灰的（AC5） -->
-            <p v-if="detachedHead" class="text-[11px] text-amber-600">
+            <p v-if="detachedHead" class="text-caption text-amber-600">
               当前处于游离 HEAD，请选择一个分支
             </p>
 
             <div class="flex items-center gap-2">
-              <span class="shrink-0 text-[11px] text-neutral-500">（可选）初始化命令</span>
+              <span class="shrink-0 text-caption text-neutral-500">（可选）初始化命令</span>
               <input
                 :value="initCommand"
-                class="h-7 min-w-0 flex-1 rounded-md border border-neutral-200 bg-white px-2 font-mono text-[12px] text-neutral-700 outline-none placeholder:font-sans placeholder:text-neutral-400 focus:border-neutral-400 disabled:cursor-not-allowed disabled:opacity-40"
+                class="h-7 min-w-0 flex-1 rounded-md border border-line bg-white px-2 font-mono text-body-sm text-neutral-700 outline-none placeholder:font-sans placeholder:text-neutral-500 focus:border-neutral-400 disabled:cursor-not-allowed disabled:opacity-40"
                 placeholder="例：pnpm install"
                 :disabled="worktreeDisabled"
                 maxlength="200"
@@ -715,16 +715,16 @@ function onDocumentPointerDown(e: MouseEvent): void {
       </div>
 
       <!-- 页脚 -->
-      <div class="flex shrink-0 items-center justify-end gap-2 border-t border-neutral-200 px-5 py-3">
-        <span class="mr-auto text-[11px] text-neutral-400">Ctrl / ⌘ + Enter 保存</span>
+      <div class="flex shrink-0 items-center justify-end gap-2 border-t border-line px-5 py-3">
+        <span class="mr-auto text-caption text-neutral-500">Ctrl / ⌘ + Enter 保存</span>
         <button
-          class="cursor-pointer rounded-md px-3 py-1.5 text-[13px] text-neutral-600 transition-colors hover:bg-neutral-100"
+          class="cursor-pointer rounded-md px-3 py-1.5 text-body text-neutral-700 transition-colors hover:bg-surface-hover"
           @click="emit('close')"
         >
           取消
         </button>
         <button
-          class="cursor-pointer rounded-md bg-neutral-900 px-3 py-1.5 text-[13px] text-white transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-40"
+          class="cursor-pointer rounded-md bg-neutral-900 px-3 py-1.5 text-body text-white transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-40"
           :disabled="!canSubmit"
           @click="submit"
         >

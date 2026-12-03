@@ -55,8 +55,8 @@ function fileIcon(name: string) {
       class="group relative flex h-full max-w-60 min-w-28 shrink-0 cursor-pointer items-center gap-2.5 rounded-t-xl px-3.5"
       :class="[
         tab.id === workspace.activeTabId
-          ? 'relative z-[1] bg-white text-neutral-900'
-          : 'text-neutral-500 hover:bg-neutral-200/60',
+          ? 'relative z-[1] bg-surface-raised text-neutral-900'
+          : 'text-neutral-500 hover:bg-surface-hover',
       ]"
       :title="tabTitle(tab.id)"
       @click="workspace.activeTabId = tab.id"
@@ -84,7 +84,7 @@ function fileIcon(name: string) {
       </template>
 
       <span
-        class="min-w-0 flex-1 truncate text-[13px]"
+        class="min-w-0 flex-1 truncate text-body"
         :class="tab.id === workspace.activeTabId ? 'font-medium text-neutral-900' : ''"
       >
         {{ tabTitle(tab.id) }}
@@ -95,8 +95,8 @@ function fileIcon(name: string) {
         class="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded transition-opacity duration-150"
         :class="
           tab.id === workspace.activeTabId
-            ? 'text-neutral-700 opacity-100 hover:bg-neutral-200 hover:text-neutral-900'
-            : 'text-neutral-500 opacity-0 hover:bg-neutral-300/70 hover:text-neutral-800 group-hover:opacity-100 focus-visible:opacity-100'
+            ? 'text-neutral-700 opacity-100 hover:bg-surface-active hover:text-neutral-900'
+            : 'text-neutral-500 opacity-0 hover:bg-surface-active hover:text-neutral-800 group-hover:opacity-100 focus-visible:opacity-100'
         "
         title="关闭标签"
         @click.stop="closeTab(tab.id)"

@@ -1407,7 +1407,27 @@ export function useConversation() {
     if (userMsg) void send(sessionId, userMsg.content)
   }
 
-  return { send, stop, closeConnection, regenerate, setModel, setConfigOption, fork, reconnect, reconnecting, ensureConnected, resolveContextWindow, clearQueue }
+  /** 编辑用户消息并重发：删除该消息及其后的全部对话，再以新内容重新发送。
+   *  先过 passGate 再截断 —— 引擎不可用时保留原对话与草稿；生成中 / 队列未清空
+   *  时不响应（与 regenerate 同一门禁）。 */
+  async function editAndResend(sessionId: string, userMessageId: string, content: string) {
+    if (!content.trim()) return
+    const session = sessionStore.get(sessionId)
+    if (!session) return
+    if (workspace.isGenerating(sessionId)) return
+    if (getQueueLength(sessionId) > 0) return
+    const engineId = session.engineId ?? DEFAULT_ENGINE_WIRE
+    if (!(await passGate(engineId))) return
+    // await 期间状态可能变化：重新取会话并复查门禁
+    const latest = sessionStore.get(sessionId)
+    if (!latest || workspace.isGenerating(sessionId) || getQueueLength(sessionId) > 0) return
+    const index = latest.messages.findIndex((m) => m.id === userMessageId && m.role === 'user')
+    if (index < 0) return
+    latest.messages = latest.messages.slice(0, index)
+    void send(sessionId, content)
+  }
+
+  return { send, stop, closeConnection, regenerate, editAndResend, setModel, setConfigOption, fork, reconnect, reconnecting, ensureConnected, resolveContextWindow, clearQueue }
 }
 
 /** ACP update 类型收窄辅助（组件/测试可复用） */

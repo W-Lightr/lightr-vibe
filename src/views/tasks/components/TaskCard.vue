@@ -66,14 +66,14 @@ function setRef(el: unknown): void {
 <template>
   <article
     :ref="setRef"
-    class="group relative cursor-grab touch-none overflow-hidden rounded-lg border border-neutral-200 bg-white transition-colors select-none hover:border-neutral-400 active:cursor-grabbing"
+    class="group relative cursor-grab touch-none overflow-hidden rounded-lg border border-line bg-white transition-colors select-none hover:border-neutral-400 active:cursor-grabbing"
     :class="[!dragEnabled && 'cursor-default', dragging && 'opacity-40', shaking && 'animate-shake']"
     :data-task-id="task.id"
     @pointerdown="emit('pointer-down', $event)"
   >
     <div class="px-3 py-2.5" @click="emit('open')">
       <!-- 标题：最多两行，codex 风格以标题为主视觉 -->
-      <p class="line-clamp-2 text-[13px] leading-[18px] font-medium text-neutral-800" :title="task.title">
+      <p class="line-clamp-2 text-body leading-[18px] font-medium text-neutral-800" :title="task.title">
         {{ task.title }}
       </p>
 
@@ -82,15 +82,15 @@ function setRef(el: unknown): void {
         <TaskStatusChip :task="task" />
         <span
           v-if="projectMissing"
-          class="shrink-0 rounded bg-neutral-100 px-1 py-px text-[10px] text-neutral-400"
+          class="shrink-0 rounded bg-neutral-100 px-1 py-px text-micro text-neutral-500"
         >
           项目已移除
         </span>
-        <span v-else-if="projectName" class="min-w-0 truncate text-[11px] text-neutral-500">
+        <span v-else-if="projectName" class="min-w-0 truncate text-caption text-neutral-500">
           {{ projectName }}
         </span>
         <span class="flex-1" />
-        <span class="shrink-0 text-[10px] tabular-nums text-neutral-400">
+        <span class="shrink-0 text-micro tabular-nums text-neutral-500">
           {{ formatRelativeTime(task.updatedAt) }}
         </span>
       </div>
@@ -105,11 +105,11 @@ function setRef(el: unknown): void {
     >
       <button
         v-if="primaryLabel"
-        class="flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 text-[11px] transition-colors disabled:cursor-not-allowed disabled:opacity-40"
+        class="flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 text-caption transition-colors disabled:cursor-not-allowed disabled:opacity-40"
         :class="
           primaryIcon === 'approve'
             ? 'bg-blue-500 text-white hover:bg-blue-600'
-            : 'border border-neutral-200 bg-white text-neutral-600 hover:bg-neutral-50'
+            : 'border border-line bg-white text-neutral-700 hover:bg-surface-panel'
         "
         :disabled="busy"
         @click="emit('primary')"
@@ -122,7 +122,7 @@ function setRef(el: unknown): void {
       </button>
       <button
         v-if="secondaryLabel"
-        class="flex h-6 cursor-pointer items-center gap-1 rounded-md border border-neutral-200 bg-white px-2 text-[11px] text-neutral-600 transition-colors hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-40"
+        class="flex h-6 cursor-pointer items-center gap-1 rounded-md border border-line bg-white px-2 text-caption text-neutral-700 transition-colors hover:bg-surface-panel disabled:cursor-not-allowed disabled:opacity-40"
         :disabled="busy"
         @click="emit('secondary')"
       >

@@ -69,18 +69,18 @@ function onSelect(entry: MenuEntry) {
 </script>
 
 <template>
-  <!-- 左菜单：白底细边框分隔，选中态 bg-neutral-200/70（ui-style.md） -->
-  <nav class="flex w-44 shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-neutral-200 bg-white p-2">
+  <!-- 左菜单：白底细边框分隔，选中态 bg-surface-active（ui-style.md） -->
+  <nav class="flex w-[184px] shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-line bg-surface-raised p-2">
     <button
       v-for="entry in entries"
       :key="entry.id"
-      class="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] transition-colors"
+      class="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-body transition-colors"
       :class="
         entry.enabled
           ? props.activeSection === entry.id
-            ? 'bg-neutral-200/70 font-medium text-neutral-800'
-            : 'text-neutral-600 hover:bg-neutral-100'
-          : 'cursor-not-allowed text-neutral-400 opacity-40'
+            ? 'bg-surface-active font-medium text-neutral-900'
+            : 'text-neutral-700 hover:bg-surface-hover'
+          : 'cursor-not-allowed text-neutral-500 opacity-40'
       "
       :title="entry.enabled ? entry.label : `${entry.label}（即将推出）`"
       @click="onSelect(entry)"

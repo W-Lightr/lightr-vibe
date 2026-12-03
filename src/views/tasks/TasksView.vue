@@ -433,25 +433,25 @@ function goBack(): void {
     -->
     <header
       data-drag-region
-      class="flex h-12 shrink-0 items-center gap-2 border-b border-neutral-200 pr-2 pl-3"
+      class="flex h-12 shrink-0 items-center gap-2 border-b border-line pr-2 pl-3"
     >
       <button
-        class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-700"
+        class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-surface-hover hover:text-neutral-700"
         title="返回项目列表"
         data-no-drag
         @click="goBack"
       >
         <ArrowLeft class="h-4 w-4" />
       </button>
-      <ListTodo class="h-4 w-4 shrink-0 text-neutral-400" />
-      <span class="min-w-0 max-w-[200px] truncate text-[13px] font-medium text-neutral-800">
+      <ListTodo class="h-4 w-4 shrink-0 text-neutral-500" />
+      <span class="min-w-0 max-w-[200px] truncate text-body font-medium text-neutral-800">
         {{ boardTitle }}
       </span>
       <span class="h-4 w-px shrink-0 bg-neutral-200" />
 
       <!-- 显示开关 -->
       <label
-        class="flex shrink-0 cursor-pointer items-center gap-1 text-[12px] text-neutral-600"
+        class="flex shrink-0 cursor-pointer items-center gap-1 text-body-sm text-neutral-700"
         data-no-drag
       >
         <input
@@ -463,7 +463,7 @@ function goBack(): void {
         显示已取消
       </label>
       <label
-        class="flex shrink-0 cursor-pointer items-center gap-1 text-[12px] text-neutral-600"
+        class="flex shrink-0 cursor-pointer items-center gap-1 text-body-sm text-neutral-700"
         data-no-drag
       >
         <input
@@ -477,13 +477,13 @@ function goBack(): void {
 
       <span class="flex-1" />
 
-      <span v-if="!reorderEnabled" class="truncate text-[11px] text-neutral-400">
+      <span v-if="!reorderEnabled" class="truncate text-caption text-neutral-500">
         拖到列内可调整同列顺序 · 拖动可选其他项目
       </span>
-      <span v-else class="shrink-0 text-[11px] text-neutral-400">共 {{ totalVisible }} 个任务</span>
+      <span v-else class="shrink-0 text-caption text-neutral-500">共 {{ totalVisible }} 个任务</span>
 
       <button
-        class="flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full bg-neutral-900 px-3 text-[12px] text-white transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-40"
+        class="flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full bg-neutral-900 px-3 text-body-sm text-white transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-40"
         :disabled="projectStore.projects.length === 0"
         data-no-drag
         @click="openCreate"
@@ -499,9 +499,9 @@ function goBack(): void {
       class="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 bg-white p-4 text-center"
     >
       <FolderOpen class="h-6 w-6 text-neutral-300" />
-      <p class="text-xs text-neutral-400">项目已移除</p>
+      <p class="text-body-sm text-neutral-500">项目已移除</p>
       <button
-        class="flex h-7 cursor-pointer items-center gap-1 rounded-md border border-neutral-200 px-2.5 text-[12px] text-neutral-600 transition-colors hover:bg-neutral-100"
+        class="flex h-7 cursor-pointer items-center gap-1 rounded-md border border-line px-2.5 text-body-sm text-neutral-700 transition-colors hover:bg-surface-hover"
         @click="goBack"
       >
         <ChevronLeft class="h-3.5 w-3.5" />
@@ -546,15 +546,15 @@ function goBack(): void {
           width: `${drag.width}px`,
         }"
       >
-        <div class="rounded-md border border-blue-300 bg-white px-2.5 py-2 shadow-md">
+        <div class="rounded-md border border-blue-300 bg-white px-2.5 py-2 shadow-elev-2">
           <div class="flex items-center gap-1.5">
             <span
-              class="inline-flex items-center rounded-full border border-neutral-200 bg-neutral-100 px-1.5 py-px text-[10px] leading-4 text-neutral-500"
+              class="inline-flex items-center rounded-full border border-line bg-neutral-100 px-1.5 py-px text-micro leading-4 text-neutral-500"
             >
               {{ columnLabel(hoverColumn ?? columnForStatus(drag.status)) }}
             </span>
           </div>
-          <p class="mt-1 line-clamp-2 text-[13px] leading-[18px] text-neutral-800">
+          <p class="mt-1 line-clamp-2 text-body leading-[18px] text-neutral-800">
             {{ taskStore.get(drag.taskId)?.title }}
           </p>
         </div>

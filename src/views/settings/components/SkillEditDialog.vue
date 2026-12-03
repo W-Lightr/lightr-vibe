@@ -128,7 +128,7 @@ async function save() {
             :autosize="{ minRows: 10, maxRows: 18 }"
             :disabled="saving"
           />
-          <p class="mt-1 text-[11px] leading-4 text-neutral-400">
+          <p class="mt-1 text-caption leading-4 text-neutral-500">
             使用 Markdown 编写技能正文，将写入
             <code class="font-mono">SKILL.md</code>；frontmatter 由名称与描述自动生成。
           </p>
@@ -138,28 +138,28 @@ async function save() {
       <NFormItem v-if="props.skill" label="启用">
         <div class="flex items-center gap-2">
           <NSwitch v-model:value="enabled" :disabled="saving" />
-          <span class="text-[11px] leading-4 text-neutral-400">
+          <span class="text-caption leading-4 text-neutral-500">
             停用后不再同步到任何 Agent；已存在的链接会在下次同步时移除。
           </span>
         </div>
       </NFormItem>
     </NForm>
 
-    <p v-if="errorText" class="rounded-md bg-red-50 px-2.5 py-1.5 text-[11px] text-red-600">
+    <p v-if="errorText" class="rounded-md bg-red-50 px-2.5 py-1.5 text-caption text-red-600">
       {{ errorText }}
     </p>
 
     <template #footer>
       <div class="flex justify-end gap-2">
         <button
-          class="cursor-pointer rounded-md border border-neutral-200 px-3 py-1.5 text-[12px] text-neutral-600 transition-colors hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-40"
+          class="cursor-pointer rounded-md border border-line px-3 py-1.5 text-body-sm text-neutral-700 transition-colors hover:bg-surface-panel disabled:cursor-not-allowed disabled:opacity-40"
           :disabled="saving"
           @click="close"
         >
           取消
         </button>
         <button
-          class="flex cursor-pointer items-center gap-1.5 rounded-md bg-neutral-900 px-3 py-1.5 text-[12px] text-white transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-40"
+          class="flex cursor-pointer items-center gap-1.5 rounded-md bg-neutral-900 px-3 py-1.5 text-body-sm text-white transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-40"
           :disabled="saving || !name.trim()"
           @click="save"
         >

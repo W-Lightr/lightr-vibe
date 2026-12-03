@@ -37,13 +37,13 @@ function onBlur(): void {
 
 function navClass(enabled: boolean | undefined): string {
   return enabled
-    ? 'cursor-pointer text-neutral-600 hover:bg-neutral-100'
+    ? 'cursor-pointer text-neutral-700 hover:bg-surface-hover'
     : 'cursor-not-allowed text-neutral-300'
 }
 </script>
 
 <template>
-  <div class="flex h-9 shrink-0 items-center gap-0.5 border-b border-neutral-200 px-1.5">
+  <div class="flex h-9 shrink-0 items-center gap-0.5 border-b border-line px-1.5">
     <button
       class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md"
       :class="navClass(active?.canGoBack)"
@@ -65,13 +65,13 @@ function navClass(enabled: boolean | undefined): string {
 
     <!-- 地址栏：聚焦期间保持用户输入，不被 browser://state 回写 -->
     <div
-      class="mx-1 flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md border border-neutral-300 bg-white px-2 focus-within:border-blue-400"
+      class="mx-1 flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md border border-line-strong bg-white px-2 focus-within:border-blue-400"
     >
-      <Globe class="h-3.5 w-3.5 shrink-0 text-neutral-400" />
+      <Globe class="h-3.5 w-3.5 shrink-0 text-neutral-500" />
       <input
         ref="inputEl"
         v-model="input"
-        class="h-full w-full min-w-0 bg-transparent text-xs text-neutral-800 outline-none placeholder:text-neutral-400"
+        class="h-full w-full min-w-0 bg-transparent text-body-sm text-neutral-800 outline-none placeholder:text-neutral-500"
         placeholder="输入地址，回车访问"
         spellcheck="false"
         @focus="focused = true"
@@ -83,7 +83,7 @@ function navClass(enabled: boolean | undefined): string {
 
     <button
       v-if="active?.loading"
-      class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-neutral-600 hover:bg-neutral-100"
+      class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-neutral-700 hover:bg-surface-hover"
       title="停止加载"
       @click="store.stop()"
     >

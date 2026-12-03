@@ -13,20 +13,20 @@ const workspace = useWorkspaceStore()
 
 <template>
   <div class="flex h-full min-h-0 flex-col bg-white">
-    <div class="flex shrink-0 items-center gap-1 border-b border-neutral-200 px-2 py-1.5">
+    <div class="flex shrink-0 items-center gap-1 border-b border-line px-2 py-1.5">
       <button
-        class="flex h-7 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11px] text-neutral-500 hover:bg-neutral-100 hover:text-neutral-700"
+        class="flex h-7 cursor-pointer items-center gap-1 rounded-md px-1.5 text-caption text-neutral-500 hover:bg-surface-hover hover:text-neutral-700"
         title="返回子任务列表"
         @click="workspace.closeDelegatedChild()"
       >
         <ArrowLeft class="h-3.5 w-3.5" />
         返回
       </button>
-      <span class="min-w-0 flex-1 truncate text-xs font-medium text-neutral-700" :title="`子代理 · ${session.title}`">
+      <span class="min-w-0 flex-1 truncate text-body-sm font-medium text-neutral-700" :title="`子代理 · ${session.title}`">
         子代理 · {{ session.title }}
       </span>
       <button
-        class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700"
+        class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-neutral-500 hover:bg-surface-hover hover:text-neutral-700"
         title="关闭右侧栏"
         @click="workspace.closeInspector()"
       >

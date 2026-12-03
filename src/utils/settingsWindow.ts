@@ -21,6 +21,7 @@ export async function openSettingsWindow(): Promise<boolean> {
   inFlight = (async () => {
     // 动态导入：浏览器 dev 与非设置窗口路径不应把窗口 API 拉进首屏依赖
     const { WebviewWindow } = await import('@tauri-apps/api/webviewWindow')
+    const { invoke } = await import('@tauri-apps/api/core')
     const existing = await WebviewWindow.getByLabel(SETTINGS_WINDOW_LABEL)
     if (existing) {
       // 已存在时只聚焦，不重复创建（AC2）
@@ -39,7 +40,7 @@ export async function openSettingsWindow(): Promise<boolean> {
       minHeight: 600,
       center: true,
       decorations: false,
-      shadow: false,
+      shadow: true,
     })
     await new Promise<void>((resolve, reject) => {
       void win.once('tauri://created', () => resolve())
@@ -47,6 +48,8 @@ export async function openSettingsWindow(): Promise<boolean> {
         reject(new Error(String((e as { payload?: unknown }).payload ?? '窗口创建失败'))),
       )
     })
+    // 无边框窗口的系统圆角/轮廓阴影由 Rust 侧 DWM 属性补上（Windows 11）。
+    await invoke('window_apply_rounded', { label: SETTINGS_WINDOW_LABEL }).catch(() => undefined)
     return true
   })()
 

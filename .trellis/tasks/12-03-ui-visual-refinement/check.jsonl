@@ -1,0 +1,3 @@
+{"file": ".trellis/spec/frontend/ui-style.md", "reason": "完成后必须与新的 token 和组件写法一致"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "质量检查项：类型检查、构建、禁止模式"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "确认改造未破坏组件边界与契约"}

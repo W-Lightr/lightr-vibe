@@ -71,11 +71,11 @@ async function onSkip() {
     <!-- 头部：图标 + 「AI 提问」 -->
     <div class="flex items-center gap-2">
       <HelpCircle class="h-4 w-4 shrink-0 text-blue-500" />
-      <span class="shrink-0 text-[13px] font-medium text-neutral-800">AI 提问</span>
+      <span class="shrink-0 text-body font-medium text-neutral-800">AI 提问</span>
     </div>
 
     <!-- 问题 prompt -->
-    <p v-if="question" class="mt-1 pl-6 text-[12.5px] leading-snug text-neutral-700">
+    <p v-if="question" class="mt-1 pl-6 text-body-sm leading-snug text-neutral-700">
       {{ question.prompt || question.id }}
     </p>
 
@@ -86,11 +86,11 @@ async function onSkip() {
         <label
           v-for="opt in question.options"
           :key="opt.value"
-          class="flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-1.5 text-[12.5px] transition-colors"
+          class="flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-1.5 text-body-sm transition-colors"
           :class="
             singleValue === opt.value
               ? 'border-blue-400 bg-blue-50/60 text-blue-700'
-              : 'border-neutral-200 bg-white text-neutral-600 hover:border-neutral-300 hover:bg-neutral-50'
+              : 'border-line bg-white text-neutral-700 hover:border-line-strong hover:bg-surface-panel'
           "
           :style="answered ? 'cursor: default; opacity: 0.6' : ''"
         >
@@ -112,11 +112,11 @@ async function onSkip() {
         <label
           v-for="opt in question.options"
           :key="opt.value"
-          class="flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-1.5 text-[12.5px] transition-colors"
+          class="flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-1.5 text-body-sm transition-colors"
           :class="
             multiValues.includes(opt.value)
               ? 'border-blue-400 bg-blue-50/60 text-blue-700'
-              : 'border-neutral-200 bg-white text-neutral-600 hover:border-neutral-300 hover:bg-neutral-50'
+              : 'border-line bg-white text-neutral-700 hover:border-line-strong hover:bg-surface-panel'
           "
           :style="answered ? 'cursor: default; opacity: 0.6' : ''"
         >
@@ -137,7 +137,7 @@ async function onSkip() {
         <input
           v-model="textValue"
           type="text"
-          class="w-full rounded-md border border-neutral-200 bg-neutral-50 px-2.5 py-1.5 text-[12.5px] text-neutral-700 outline-none placeholder:text-neutral-400 focus:border-neutral-300 disabled:opacity-60"
+          class="w-full rounded-md border border-line bg-surface-panel px-2.5 py-1.5 text-body-sm text-neutral-700 outline-none placeholder:text-neutral-500 focus:border-line-strong disabled:opacity-60"
           placeholder="请输入回答"
           :disabled="answered"
           @keydown.enter.prevent="onSubmit"
@@ -147,12 +147,12 @@ async function onSkip() {
 
     <!-- 按钮：右对齐；提交后标记已回答并禁用 -->
     <div class="mt-2 flex items-center justify-end gap-2">
-      <span v-if="answered" class="mr-auto flex items-center gap-1 text-[11px] text-green-600">
+      <span v-if="answered" class="mr-auto flex items-center gap-1 text-caption text-green-600">
         <Check class="h-3.5 w-3.5" />
         已回答
       </span>
       <button
-        class="flex h-7 cursor-pointer items-center gap-1 rounded-lg border border-neutral-300 bg-white px-2.5 text-xs text-neutral-600 hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-50"
+        class="flex h-7 cursor-pointer items-center gap-1 rounded-lg border border-line-strong bg-white px-2.5 text-body-sm text-neutral-700 hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-50"
         :disabled="busy || answered"
         @click="onSkip"
       >
@@ -160,7 +160,7 @@ async function onSkip() {
         跳过
       </button>
       <button
-        class="flex h-7 cursor-pointer items-center gap-1 rounded-lg bg-neutral-900 px-2.5 text-xs text-white hover:bg-neutral-700 disabled:cursor-not-allowed disabled:opacity-50"
+        class="flex h-7 cursor-pointer items-center gap-1 rounded-lg bg-neutral-900 px-2.5 text-body-sm text-white hover:bg-neutral-700 disabled:cursor-not-allowed disabled:opacity-50"
         :disabled="busy || answered || !canSubmit"
         @click="onSubmit"
       >

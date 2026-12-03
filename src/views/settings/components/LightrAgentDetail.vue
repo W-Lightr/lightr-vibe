@@ -305,30 +305,30 @@ onMounted(load)
     <!-- 浏览器 dev 提示条（与其他引擎详情一致） -->
     <div
       v-if="agentStore.browserMode"
-      class="flex items-center gap-1.5 rounded-md border border-amber-400/40 bg-amber-400/10 px-3 py-1.5 text-xs text-neutral-600"
+      class="flex items-center gap-1.5 rounded-md border border-amber-400/40 bg-amber-400/10 px-3 py-1.5 text-body-sm text-neutral-700"
     >
       <Info class="h-3.5 w-3.5 shrink-0 text-amber-400" />
       浏览器模式：数据为 mock，仅用于界面开发；真实引擎与设置需在桌面端运行。
     </div>
 
     <!-- 头部 -->
-    <div class="flex items-center gap-3 rounded-md border border-neutral-200 bg-white p-3">
+    <div class="flex items-center gap-3 card-surface p-3">
       <span
         class="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-neutral-100 text-neutral-800 [&>svg]:h-6 [&>svg]:w-6"
         v-html="props.iconSvg"
       />
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-2">
-          <span class="text-[13px] font-medium text-neutral-800">{{ displayName }}</span>
-          <span class="rounded-md bg-blue-50 px-1.5 py-0.5 text-[10px] text-blue-600">内置</span>
+          <span class="text-body font-medium text-neutral-800">{{ displayName }}</span>
+          <span class="rounded-md bg-blue-50 px-1.5 py-0.5 text-micro text-blue-600">内置</span>
           <span
             v-if="detect?.version"
-            class="rounded-md bg-neutral-100 px-1.5 py-0.5 font-mono text-[10px] text-neutral-500"
+            class="rounded-md bg-neutral-100 px-1.5 py-0.5 font-mono text-micro text-neutral-500"
           >
             v{{ detect.version }}
           </span>
         </div>
-        <p class="mt-0.5 truncate text-xs text-neutral-500">
+        <p class="mt-0.5 truncate text-body-sm text-neutral-500">
           随应用分发的编码 Agent，自带文件与命令工具；无需安装 Node 或外部 CLI。
         </p>
       </div>
@@ -337,7 +337,7 @@ onMounted(load)
     <!-- 内置二进制缺失 -->
     <div
       v-if="binaryMissing"
-      class="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 p-3 text-xs text-red-700"
+      class="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 p-3 text-body-sm text-red-700"
     >
       <ShieldAlert class="mt-0.5 h-4 w-4 shrink-0" />
       <div class="min-w-0">
@@ -345,7 +345,7 @@ onMounted(load)
         <p class="mt-1 leading-5">
           未找到随应用分发的内置引擎文件。请重新安装应用后再试。
         </p>
-        <p v-if="detect?.detail" class="mt-1 break-all text-[11px] text-red-500">
+        <p v-if="detect?.detail" class="mt-1 break-all text-caption text-red-500">
           {{ detect.detail }}
         </p>
       </div>
@@ -354,17 +354,17 @@ onMounted(load)
     <!-- 未配置提示 -->
     <div
       v-if="!configured && !loading"
-      class="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-700"
+      class="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-body-sm text-amber-700"
     >
       尚未配置 provider 与模型，发送消息前请先在下方填写。
     </div>
 
     <!-- 设置卡 -->
-    <section class="rounded-md border border-neutral-200 bg-white">
-      <div class="flex items-center justify-between gap-2 border-b border-neutral-200 px-3 py-2">
-        <span class="text-xs font-medium text-neutral-600">模型配置</span>
+    <section class="card-surface">
+      <div class="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
+        <span class="text-title-sm font-semibold text-neutral-900">模型配置</span>
         <span
-          class="min-w-0 truncate text-[11px] text-neutral-400"
+          class="min-w-0 truncate text-caption text-neutral-500"
           title="保存到 ~/.lightr-vibe/lightr-vibe/lightr-agent.json"
         >
           lightr-agent.json
@@ -373,7 +373,7 @@ onMounted(load)
 
       <div class="flex flex-col gap-3 p-3">
         <label class="flex flex-col gap-1">
-          <span class="text-[11px] text-neutral-500">Provider</span>
+          <span class="text-caption text-neutral-500">Provider</span>
           <NAutoComplete
             class="w-full"
             size="medium"
@@ -385,18 +385,18 @@ onMounted(load)
         </label>
 
         <label class="flex flex-col gap-1">
-          <span class="text-[11px] text-neutral-500">API Key</span>
+          <span class="text-caption text-neutral-500">API Key</span>
           <div class="flex items-center gap-2">
             <input
               v-model="settings.apiKey"
               :type="showKey ? 'text' : 'password'"
-              class="min-w-0 flex-1 rounded-md border border-neutral-300 px-2 py-1.5 font-mono text-[12px] text-neutral-700 outline-none focus:border-blue-400"
+              class="min-w-0 flex-1 rounded-lg border border-line px-2 py-1.5 font-mono text-body-sm text-neutral-700 outline-none focus:border-blue-400"
               placeholder="sk-…（仅保存在本机应用目录）"
               autocomplete="off"
               spellcheck="false"
             />
             <button
-              class="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-md border border-neutral-300 text-neutral-500 transition-colors hover:bg-neutral-100"
+              class="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-line text-neutral-500 transition-colors hover:bg-surface-hover"
               :title="showKey ? '隐藏' : '显示'"
               @click="showKey = !showKey"
             >
@@ -407,32 +407,32 @@ onMounted(load)
         </label>
 
         <label class="flex flex-col gap-1">
-          <span class="text-[11px] text-neutral-500">Base URL（可选）</span>
+          <span class="text-caption text-neutral-500">Base URL（可选）</span>
           <input
             v-model="settings.baseUrl"
-            class="rounded-md border border-neutral-300 px-2 py-1.5 font-mono text-[12px] text-neutral-700 outline-none focus:border-blue-400"
+            class="rounded-lg border border-line px-2 py-1.5 font-mono text-body-sm text-neutral-700 outline-none focus:border-blue-400"
             placeholder="https://api.openai.com/v1"
             spellcheck="false"
           />
-          <span class="text-[11px] text-neutral-400">
+          <span class="text-caption text-neutral-500">
             留空使用 provider 默认；兼容 OpenAI 的网关都填这里（`/v1` 会自动补齐，重复填写也不会变成
             `/v1/v1`）。
           </span>
         </label>
 
         <!-- 模型列表：表格式紧凑布局，行间分隔线代替逐行卡片 -->
-        <div class="flex flex-col gap-2 border-t border-neutral-200 pt-3">
+        <div class="flex flex-col gap-2 border-t border-line pt-3">
           <div class="flex items-center justify-between">
             <div class="flex items-center gap-1.5">
-              <span class="text-[11px] font-medium text-neutral-600">模型</span>
+              <span class="text-caption font-medium text-neutral-700">模型</span>
               <span
-                class="rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] tabular-nums text-neutral-500"
+                class="rounded bg-neutral-100 px-1.5 py-0.5 text-micro tabular-nums text-neutral-500"
               >
                 {{ settings.models.length }}
               </span>
             </div>
             <button
-              class="flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-neutral-200 px-2.5 text-[11px] text-neutral-500 transition-colors hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-700 disabled:cursor-not-allowed disabled:opacity-40"
+              class="flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-line px-2.5 text-caption text-neutral-500 transition-colors hover:border-line-strong hover:bg-surface-panel hover:text-neutral-700 disabled:cursor-not-allowed disabled:opacity-40"
               :disabled="loading"
               @click="openPicker"
             >
@@ -443,11 +443,11 @@ onMounted(load)
 
           <div
             v-if="settings.models.length > 0"
-            class="overflow-hidden rounded-md border border-neutral-200"
+            class="overflow-hidden rounded-md border border-line"
           >
             <!-- 表头 -->
             <div
-              class="grid grid-cols-[44px_minmax(0,1fr)_96px_96px_28px] items-center gap-2 border-b border-neutral-200 bg-neutral-50 px-2 py-1.5 text-[10px] text-neutral-400"
+              class="grid grid-cols-[44px_minmax(0,1fr)_96px_96px_28px] items-center gap-2 border-b border-line bg-surface-panel px-2 py-1.5 text-micro text-neutral-500"
             >
               <span class="text-center">当前</span>
               <span>模型</span>
@@ -461,10 +461,10 @@ onMounted(load)
               v-for="(row, index) in settings.models"
               :key="index"
               class="group grid grid-cols-[44px_minmax(0,1fr)_96px_96px_28px] items-center gap-2 border-b border-neutral-100 px-2 py-1.5 transition-colors last:border-b-0"
-              :class="isActive(row.id) ? 'bg-blue-50/50' : 'hover:bg-neutral-50'"
+              :class="isActive(row.id) ? 'bg-blue-50/50' : 'hover:bg-surface-panel'"
             >
               <button
-                class="mx-auto flex h-7 w-7 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-neutral-100/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/50"
+                class="mx-auto flex h-7 w-7 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-surface-hover/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/50"
                 role="radio"
                 :aria-checked="isActive(row.id)"
                 :aria-label="`设为当前模型 ${row.id || ''}`.trim()"
@@ -473,7 +473,7 @@ onMounted(load)
               >
                 <span
                   class="flex h-3.5 w-3.5 items-center justify-center rounded-full border transition-colors"
-                  :class="isActive(row.id) ? 'border-blue-500 bg-white' : 'border-neutral-300'"
+                  :class="isActive(row.id) ? 'border-blue-500 bg-white' : 'border-line-strong'"
                 >
                   <span v-if="isActive(row.id)" class="h-1.5 w-1.5 rounded-full bg-blue-500" />
                 </span>
@@ -481,7 +481,7 @@ onMounted(load)
 
               <input
                 :value="row.id"
-                class="h-7 min-w-0 rounded-md border border-transparent bg-transparent px-1.5 font-mono text-[12px] text-neutral-700 outline-none transition-colors hover:border-neutral-200 focus:border-blue-400 focus:bg-white"
+                class="h-7 min-w-0 rounded-md border border-transparent bg-transparent px-1.5 font-mono text-body-sm text-neutral-700 outline-none transition-colors hover:border-line focus:border-blue-400 focus:bg-white"
                 placeholder="模型 id"
                 spellcheck="false"
                 @input="onIdInput(row, $event)"
@@ -530,22 +530,22 @@ onMounted(load)
           <!-- 空态：给出下一步，而不是一段说明 -->
           <div
             v-else-if="!loading"
-            class="rounded-md border border-neutral-200 bg-neutral-50/60 px-3 py-5 text-center"
+            class="rounded-md border border-line bg-surface-panel/60 px-3 py-5 text-center"
           >
-            <p class="text-[12px] text-neutral-500">还没有模型</p>
-            <p class="mt-0.5 text-[11px] text-neutral-400">从上游拉取，或在下方手动输入模型 id</p>
+            <p class="text-body-sm text-neutral-500">还没有模型</p>
+            <p class="mt-0.5 text-caption text-neutral-500">从上游拉取，或在下方手动输入模型 id</p>
           </div>
 
           <div class="flex items-center gap-2">
             <input
               v-model="manualId"
-              class="h-8 min-w-0 flex-1 rounded-md border border-neutral-200 bg-neutral-50/60 px-2 font-mono text-[12px] text-neutral-700 outline-none transition-colors focus:border-blue-400 focus:bg-white"
+              class="h-8 min-w-0 flex-1 rounded-md border border-line bg-surface-panel/60 px-2 font-mono text-body-sm text-neutral-700 outline-none transition-colors focus:border-blue-400 focus:bg-white"
               placeholder="手动输入模型 id…"
               spellcheck="false"
               @keyup.enter="addManual"
             />
             <button
-              class="flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-neutral-200 px-2.5 text-[11px] text-neutral-600 transition-colors hover:border-neutral-300 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-40"
+              class="flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-line px-2.5 text-caption text-neutral-700 transition-colors hover:border-line-strong hover:bg-surface-panel disabled:cursor-not-allowed disabled:opacity-40"
               :disabled="!manualId.trim()"
               @click="addManual"
             >
@@ -554,21 +554,21 @@ onMounted(load)
             </button>
           </div>
 
-          <p class="text-[11px] leading-4 text-neutral-400">
+          <p class="text-caption leading-4 text-neutral-500">
             窗口用于上下文用量与自动压缩；输出上限用于单次回复。留空跟随上游默认（未知模型回退 128K）。
           </p>
         </div>
 
         <div class="flex items-center justify-end gap-2 pt-1">
           <button
-            class="cursor-pointer rounded-md border border-neutral-300 px-3 py-1.5 text-xs text-neutral-600 transition-colors hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-40"
+            class="cursor-pointer rounded-lg border border-line px-3 py-1.5 text-body-sm text-neutral-700 transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-40"
             :disabled="saving || loading"
             @click="resetForm"
           >
             清空
           </button>
           <button
-            class="flex cursor-pointer items-center gap-1.5 rounded-md bg-blue-500 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-600 disabled:cursor-not-allowed disabled:opacity-40"
+            class="flex cursor-pointer items-center gap-1.5 rounded-md bg-blue-500 px-3 py-1.5 text-body-sm font-medium text-white transition-colors hover:bg-blue-600 disabled:cursor-not-allowed disabled:opacity-40"
             :disabled="saving || loading"
             @click="save"
           >
@@ -581,27 +581,27 @@ onMounted(load)
     </section>
 
     <!-- 技能目录：短路径，启动时自动同步到 goose 实际扫描的 config/skills -->
-    <section class="rounded-md border border-neutral-200 bg-white">
-      <div class="border-b border-neutral-200 px-3 py-2">
-        <span class="text-xs font-medium text-neutral-600">技能（Skills）</span>
+    <section class="card-surface">
+      <div class="border-b border-line px-4 py-3">
+        <span class="text-title-sm font-semibold text-neutral-900">技能（Skills）</span>
       </div>
       <div class="flex flex-col gap-2 p-3">
         <div class="flex items-center gap-2">
           <code
-            class="min-w-0 flex-1 truncate rounded-md bg-neutral-100 px-2 py-1 font-mono text-[11px] text-neutral-600"
+            class="min-w-0 flex-1 truncate rounded-md bg-neutral-100 px-2 py-1 font-mono text-caption text-neutral-700"
             :title="skillsPath"
           >
             {{ skillsPath || '~/.lightr-vibe/lightr-vibe/skills' }}
           </code>
           <button
-            class="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-neutral-300 px-2.5 py-1.5 text-xs text-neutral-600 transition-colors hover:bg-neutral-100"
+            class="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-line px-2.5 py-1.5 text-body-sm text-neutral-700 transition-colors hover:bg-surface-hover"
             @click="openSkills"
           >
             <FolderOpen class="h-3.5 w-3.5" />
             打开目录
           </button>
         </div>
-        <p class="text-[11px] leading-4 text-neutral-400">
+        <p class="text-caption leading-4 text-neutral-500">
           把 <code class="rounded bg-neutral-100 px-1 font-mono">&lt;name&gt;/SKILL.md</code>
           放进该目录；新建或重连会话后生效。也会自动复用
           <code class="rounded bg-neutral-100 px-1 font-mono">~/.claude/skills</code>
@@ -621,28 +621,28 @@ onMounted(load)
       :style="{ width: '560px' }"
       @update:show="onPickerShow"
     >
-      <p class="text-[12px] leading-5 text-neutral-500">
-        请求 OpenAI 兼容的 <code class="rounded bg-neutral-100 px-1 font-mono text-[11px]">/v1/models</code>。
+      <p class="text-body-sm leading-5 text-neutral-500">
+        请求 OpenAI 兼容的 <code class="rounded bg-neutral-100 px-1 font-mono text-caption">/v1/models</code>。
         上游通常只返回模型 id，窗口与输出上限可在添加后手动填写。
       </p>
 
       <input
         v-model="remoteSearch"
-        class="mt-3 w-full rounded-md border border-neutral-300 px-2.5 py-1.5 text-[12px] text-neutral-700 outline-none focus:border-blue-400"
+        class="mt-3 w-full rounded-lg border border-line px-2.5 py-1.5 text-body-sm text-neutral-700 outline-none focus:border-blue-400"
         placeholder="搜索模型…"
         spellcheck="false"
       />
 
-      <div v-if="fetching" class="mt-3 flex items-center gap-2 px-1 text-[12px] text-neutral-500">
+      <div v-if="fetching" class="mt-3 flex items-center gap-2 px-1 text-body-sm text-neutral-500">
         <LoaderCircle class="h-3.5 w-3.5 animate-spin" />
         正在拉取模型列表…
       </div>
 
       <div v-else-if="fetchError" class="mt-3 rounded-md bg-red-50 px-2.5 py-2">
-        <p class="text-[11px] font-medium text-red-600">拉取失败</p>
-        <p class="mt-1 break-all text-[11px] leading-4 text-red-600">{{ fetchError }}</p>
+        <p class="text-caption font-medium text-red-600">拉取失败</p>
+        <p class="mt-1 break-all text-caption leading-4 text-red-600">{{ fetchError }}</p>
         <button
-          class="mt-2 cursor-pointer rounded-md border border-red-200 px-2.5 py-1 text-[11px] text-red-600 transition-colors hover:bg-red-100"
+          class="mt-2 cursor-pointer rounded-md border border-red-200 px-2.5 py-1 text-caption text-red-600 transition-colors hover:bg-red-100"
           @click="openPicker"
         >
           重试
@@ -651,12 +651,12 @@ onMounted(load)
 
       <div
         v-else
-        class="mt-2 max-h-[320px] overflow-y-auto rounded-md border border-neutral-200"
+        class="mt-2 max-h-[320px] overflow-y-auto rounded-md border border-line"
       >
         <button
           v-for="model in filteredRemote"
           :key="model.id"
-          class="flex w-full cursor-pointer items-center gap-2 border-b border-neutral-100 px-3 py-2 text-left transition-colors last:border-b-0 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-50"
+          class="flex w-full cursor-pointer items-center gap-2 border-b border-neutral-100 px-3 py-2 text-left transition-colors last:border-b-0 hover:bg-surface-panel disabled:cursor-not-allowed disabled:opacity-50"
           :disabled="hasModel(model.id)"
           @click="togglePick(model.id)"
         >
@@ -664,25 +664,25 @@ onMounted(load)
             class="flex h-4 w-4 shrink-0 items-center justify-center rounded border"
             :class="
               hasModel(model.id)
-                ? 'border-neutral-200 bg-neutral-100 text-neutral-400'
+                ? 'border-line bg-neutral-100 text-neutral-500'
                 : picked.includes(model.id)
                   ? 'border-blue-500 bg-blue-500 text-white'
-                  : 'border-neutral-300 text-transparent'
+                  : 'border-line-strong text-transparent'
             "
           >
             <Check class="h-3 w-3" />
           </span>
-          <span class="min-w-0 flex-1 truncate font-mono text-[12px] text-neutral-700">
+          <span class="min-w-0 flex-1 truncate font-mono text-body-sm text-neutral-700">
             {{ model.id }}
           </span>
-          <span v-if="model.contextWindow" class="shrink-0 text-[10px] text-neutral-400">
+          <span v-if="model.contextWindow" class="shrink-0 text-micro text-neutral-500">
             {{ formatTokens(model.contextWindow) }}
           </span>
-          <span v-if="hasModel(model.id)" class="shrink-0 text-[10px] text-neutral-400">已添加</span>
+          <span v-if="hasModel(model.id)" class="shrink-0 text-micro text-neutral-500">已添加</span>
         </button>
         <p
           v-if="filteredRemote.length === 0"
-          class="px-3 py-4 text-center text-[12px] text-neutral-400"
+          class="px-3 py-4 text-center text-body-sm text-neutral-500"
         >
           没有匹配的模型
         </p>
@@ -691,13 +691,13 @@ onMounted(load)
       <template #footer>
         <div class="flex items-center justify-end gap-2">
           <button
-            class="cursor-pointer rounded-md border border-neutral-200 px-3 py-1.5 text-[12px] text-neutral-600 transition-colors hover:bg-neutral-50"
+            class="cursor-pointer rounded-md border border-line px-3 py-1.5 text-body-sm text-neutral-700 transition-colors hover:bg-surface-panel"
             @click="pickerOpen = false"
           >
             取消
           </button>
           <button
-            class="flex cursor-pointer items-center gap-1.5 rounded-md bg-neutral-900 px-3 py-1.5 text-[12px] text-white transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-40"
+            class="flex cursor-pointer items-center gap-1.5 rounded-md bg-neutral-900 px-3 py-1.5 text-body-sm text-white transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-40"
             :disabled="picked.length === 0"
             @click="applyPicked"
           >

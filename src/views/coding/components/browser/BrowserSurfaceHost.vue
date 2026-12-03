@@ -179,12 +179,12 @@ onBeforeUnmount(() => {
 
 <template>
   <!-- 浏览器模式：没有原生表面，只显示当前标签信息 -->
-  <div v-if="!native" class="flex h-full items-center justify-center bg-neutral-50 px-6 text-center">
+  <div v-if="!native" class="flex h-full items-center justify-center bg-surface-panel px-6 text-center">
     <div class="max-w-sm">
       <Globe class="mx-auto mb-2 h-6 w-6 text-neutral-300" />
-      <p class="text-xs font-medium text-neutral-600">浏览器模式：原生表面不可用</p>
-      <p class="mt-1 truncate text-[11px] text-neutral-500">{{ displayTitle }}</p>
-      <p class="mt-0.5 truncate text-[11px] text-neutral-400">{{ displayUrl }}</p>
+      <p class="text-body-sm font-medium text-neutral-700">浏览器模式：原生表面不可用</p>
+      <p class="mt-1 truncate text-caption text-neutral-500">{{ displayTitle }}</p>
+      <p class="mt-0.5 truncate text-caption text-neutral-500">{{ displayUrl }}</p>
     </div>
   </div>
   <!-- 原生表面占位：本身不渲染页面，只提供测量矩形 -->
