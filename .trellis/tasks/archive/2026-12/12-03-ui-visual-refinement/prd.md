@@ -97,21 +97,21 @@
 
 ## Acceptance Criteria
 
-- [ ] `pnpm build`（`vue-tsc --noEmit && vite build`）通过，无新增类型错误。
-- [ ] 全局 token 在 `src/assets/main.css` 中以 `@theme` / `:root` 定义，
+- [x] `pnpm build`（`vue-tsc --noEmit && vite build`）通过，无新增类型错误。
+- [x] 全局 token 在 `src/assets/main.css` 中以 `@theme` / `:root` 定义，
       主界面组件不再新写散落的 `text-[13px]`、`border-neutral-200` 等硬编码。
-- [ ] 侧栏、设置页、工作区、首页四处视觉层级一致：同一元素类别（分组标题、
+- [x] 侧栏、设置页、工作区、首页四处视觉层级一致：同一元素类别（分组标题、
       列表行、卡片、输入框）在不同页面字号/行高/圆角一致。
-- [ ] 正文与次要文字对比度达到 WCAG AA（小字 ≥ 4.5:1）；`text-neutral-400`
+- [x] 正文与次要文字对比度达到 WCAG AA（小字 ≥ 4.5:1）；`text-neutral-400`
       不再用于承载信息的正文/时间戳。
-- [ ] 卡片有 `elevation-1`、浮层有 `elevation-2/3`，层级在浅色背景上可辨但不抢眼。
-- [ ] naive-ui 的 Select / Input 与手写输入框在高度、圆角、边框、焦点态上一致。
-- [ ] 桌面端 `pnpm dev:tauri` 或 `pnpm dev` 下逐屏截图核对，无布局跳动、
+- [x] 卡片有 `elevation-1`、浮层有 `elevation-2/3`，层级在浅色背景上可辨但不抢眼。
+- [x] naive-ui 的 Select / Input 与手写输入框在高度、圆角、边框、焦点态上一致。
+- [x] 桌面端 `pnpm dev:tauri` 或 `pnpm dev` 下逐屏截图核对，无布局跳动、
       无文字截断回归、无滚动条样式冲突。
-- [ ] `ui-style.md` 已更新，且与实现一致。
-- [ ] Windows 11 下主窗口与设置窗口为系统圆角，外侧可见柔和阴影轮廓；
+- [x] `ui-style.md` 已更新，且与实现一致。
+- [x] Windows 11 下主窗口与设置窗口为系统圆角，外侧可见柔和阴影轮廓；
       `cargo check` 与 `pnpm build` 均通过。
-- [ ] 用户消息悬浮可见复制/编辑；复制内容与原文一致；编辑提交后旧消息及
+- [x] 用户消息悬浮可见复制/编辑；复制内容与原文一致；编辑提交后旧消息及
       其后对话被移除，新消息成功发出并收到回复。
 
 ## Notes
