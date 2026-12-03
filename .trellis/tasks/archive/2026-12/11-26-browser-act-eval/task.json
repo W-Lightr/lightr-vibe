@@ -3,7 +3,7 @@
   "name": "browser-act-eval",
   "title": "浏览器动作与脚本",
   "description": "Agent 操作页面：ref/generation 动作引擎、五个动作工具、导航与开关标签、可信输入，以及 browser_eval 双门禁。",
-  "status": "done",
+  "status": "completed",
   "dev_type": null,
   "scope": null,
   "package": null,
