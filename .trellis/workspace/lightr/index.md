@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 12
-- **Last Active**: 2026-11-26
+- **Total Sessions**: 13
+- **Last Active**: 2026-12-03
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~284 | Active |
+| `journal-1.md` | ~310 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 13 | 2026-12-03 | browser act/eval 收尾 | `f6f9580` | `feat/skills-mcp-management` |
 | 12 | 2026-11-26 | 内置浏览器表面：原生子 webview 与右栏页签 | `4468ce1` | `feat/skills-mcp-management` |
 | 11 | 2026-11-26 | Skills/MCP 管理收尾与 Agent 检测节流 | `bdc3fb1` | `feat/skills-mcp-management` |
 | 9 | 2026-11-11 | ACP v1/v2 双栈与 claude-agent-acp 0.104 适配 | `4ebbb1c`, `bf03815`, `63149bd`, `29c54c1` | `codex/subagent-delegation` |

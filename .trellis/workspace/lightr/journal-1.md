@@ -282,3 +282,29 @@
 ### Status
 
 [OK] **Completed**
+
+
+## Session 13: browser act/eval 收尾
+<!-- trellis-session: v=2 fp=82f7170db1419818 -->
+
+**Date**: 2026-12-03
+**Task**: browser act/eval 收尾
+**Branch**: `feat/skills-mcp-management`
+
+### Summary
+
+完成内置浏览器 Agent 动作与脚本执行；修复伴生桥 unknown_tool 与共享菜单遮挡，确认卡改为居中弹层；A–G 人工验收通过，归档 act/eval、read-grant 与父任务。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `f6f9580` | feat(browser): Agent 动作与脚本执行，内置浏览器能力收尾 |
+
+### Testing
+
+- [OK] browser:agent:check / probe；cargo test 349 + browser-mcp 17；pnpm build；smoke:browser-mcp
+
+### Status
+
+[OK] **Completed**
