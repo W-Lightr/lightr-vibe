@@ -91,6 +91,7 @@ mod tests {
             tools_enabled: true,
             default_agent_grant: GrantLevel::Read,
             eval_enabled: true,
+            eval_approval_on: true,
             snapshot_max_chars: 20000,
         };
         write_at(&path, &written).unwrap();

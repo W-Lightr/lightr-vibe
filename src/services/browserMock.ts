@@ -6,6 +6,8 @@
 // 开发期 UI 可用，不作为安全边界。
 
 import type {
+  ActionOutcome,
+  ActionRequest,
   Bounds,
   BrowserActivity,
   BrowserCommandError,
@@ -13,6 +15,8 @@ import type {
   BrowserTabState,
   CaptureOutcome,
   ConsoleReadout,
+  EvalOutcome,
+  EvalRequestEvent,
   GrantLevel,
   PageSnapshot,
   TabKind,
@@ -41,6 +45,7 @@ const tabs = new Map<string, MockTab>()
 const listeners = new Set<(tab: BrowserTabState) => void>()
 const settingsListeners = new Set<(settings: BrowserSettings) => void>()
 const activityListeners = new Set<(activity: BrowserActivity) => void>()
+const evalListeners = new Set<(request: EvalRequestEvent) => void>()
 let seq = 0
 let settings: BrowserSettings = { ...DEFAULT_BROWSER_SETTINGS }
 
@@ -58,6 +63,10 @@ function grantRequired(message: string): BrowserCommandError {
 
 function staleRef(message: string): BrowserCommandError {
   return { slug: 'browser_stale_ref', message }
+}
+
+function controlRequired(message: string): BrowserCommandError {
+  return { slug: 'browser_control_required', message }
 }
 
 function emitActivity(activity: BrowserActivity): void {
@@ -88,6 +97,43 @@ function requireGrant(tab: MockTab, action: BrowserActivity['action']): void {
   if (!tab.state.agentGrant) {
     recordActivity(tab.state.id, action, 'refused')
     throw grantRequired('尚未共享给 Agent')
+  }
+}
+
+/** 动作与 eval 需要 Control；仅 Read 时明确拒绝而不是静默降级。 */
+function requireControl(tab: MockTab, action: BrowserActivity['action']): void {
+  const grant = tab.state.agentGrant
+  if (!grant) {
+    recordActivity(tab.state.id, action, 'refused')
+    throw grantRequired('尚未共享给 Agent')
+  }
+  if (grant.level !== 'control') {
+    recordActivity(tab.state.id, action, 'refused')
+    throw controlRequired('当前标签仅为可读，不能执行操作')
+  }
+}
+
+/** `ActionRequest.kind` → 活动记录 slug（press/select 的名字更长）。 */
+function actionSlug(action: ActionRequest): BrowserActivity['action'] {
+  switch (action.kind) {
+    case 'press':
+      return 'press_key'
+    case 'select':
+      return 'select_option'
+    default:
+      return action.kind
+  }
+}
+
+function evalFailure(error: string, detail: string, url?: string): EvalOutcome {
+  return {
+    ok: false,
+    kind: '',
+    value: '',
+    truncated: false,
+    ...(url ? { url } : {}),
+    error,
+    detail,
   }
 }
 
@@ -357,6 +403,54 @@ export const browserMock = {
     }
   },
 
+  async agentAct(
+    tabId: string,
+    _generation: string,
+    _ref: string | undefined,
+    action: ActionRequest,
+  ): Promise<ActionOutcome> {
+    const tab = requireTab(tabId)
+    const slug = actionSlug(action)
+    requireControl(tab, slug)
+    recordActivity(tab.state.id, slug, 'done')
+    return { ok: true, fidelity: 'synthetic', error: null, detail: null, note: null }
+  },
+
+  async agentEval(tabId: string, code: string): Promise<EvalOutcome> {
+    const tab = requireTab(tabId)
+    if (!settings.toolsEnabled) {
+      return evalFailure('browser_unavailable', '浏览器工具组已关闭；请让用户在设置中开启。')
+    }
+    if (!settings.evalEnabled) {
+      return evalFailure('browser_eval_disabled', '浏览器脚本执行未开启。')
+    }
+    const grant = tab.state.agentGrant
+    if (!grant) {
+      recordActivity(tab.state.id, 'eval', 'refused')
+      return evalFailure('browser_grant_required', '尚未共享给 Agent。')
+    }
+    if (grant.level !== 'control') {
+      recordActivity(tab.state.id, 'eval', 'refused')
+      return evalFailure('browser_control_required', '当前标签仅为可读，不能执行脚本。')
+    }
+    if (!code.trim()) {
+      recordActivity(tab.state.id, 'eval', 'failed')
+      return evalFailure('browser_action_failed', '代码不能为空。')
+    }
+    recordActivity(tab.state.id, 'eval', 'done')
+    return {
+      ok: true,
+      kind: 'string',
+      value: `浏览器开发模式不执行脚本；当前地址 ${tab.state.url ?? 'about:blank'}`,
+      truncated: false,
+      url: tab.state.url ?? 'about:blank',
+    }
+  },
+
+  async decideEval(_requestId: string, _accept: boolean): Promise<void> {
+    // mock 不产生确认请求；保留同形接口。
+  },
+
   async getSettings(): Promise<BrowserSettings> {
     return { ...settings }
   },
@@ -381,5 +475,10 @@ export const browserMock = {
   onActivity(handler: (activity: BrowserActivity) => void): () => void {
     activityListeners.add(handler)
     return () => activityListeners.delete(handler)
+  },
+
+  onEvalRequest(handler: (request: EvalRequestEvent) => void): () => void {
+    evalListeners.add(handler)
+    return () => evalListeners.delete(handler)
   },
 }

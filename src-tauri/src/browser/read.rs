@@ -81,6 +81,14 @@ pub fn stale_ref(detail: impl Into<String>) -> BrowserReadError {
     BrowserReadError::new("browser_stale_ref", detail)
 }
 
+pub fn action_failed(detail: impl Into<String>) -> BrowserReadError {
+    BrowserReadError::new("browser_action_failed", detail)
+}
+
+pub fn control_required(detail: impl Into<String>) -> BrowserReadError {
+    BrowserReadError::new("browser_control_required", detail)
+}
+
 /// `prepare_read` 的产物：锁外读取所需的全部信息。
 #[derive(Debug, Clone)]
 pub struct ReadTarget {
@@ -95,6 +103,28 @@ pub fn prepare_read(
     tab_id: &str,
     settings: &super::types::BrowserSettings,
     action: &'static str,
+) -> Result<ReadTarget, BrowserReadError> {
+    prepare_agent(app, tab_id, settings, action, GrantLevel::Read)
+}
+
+/// 动作 core 的前缀：与读取相同，但要求 `Control`。
+///
+/// 授权检查仍是同一个实现，避免动作路径与读取路径出现两套规则。
+pub fn prepare_control(
+    app: &AppHandle,
+    tab_id: &str,
+    settings: &super::types::BrowserSettings,
+    action: &'static str,
+) -> Result<ReadTarget, BrowserReadError> {
+    prepare_agent(app, tab_id, settings, action, GrantLevel::Control)
+}
+
+fn prepare_agent(
+    app: &AppHandle,
+    tab_id: &str,
+    settings: &super::types::BrowserSettings,
+    action: &'static str,
+    need: GrantLevel,
 ) -> Result<ReadTarget, BrowserReadError> {
     // 1. 工具组可用性：关闭时既无广告也无读取，且不产生活动记录。
     if !settings.tools_enabled {
@@ -138,6 +168,20 @@ pub fn prepare_read(
             tab_id,
             action,
             grant_required("请先在标签工具栏共享该标签"),
+        ));
+    }
+
+    // 读取只需 Read；动作要求 Control。授权存在且覆盖 origin 但级别不够时，
+    // 用 control_required 明确告诉 Agent 重试不会改变授权。
+    let allowed = grant
+        .as_ref()
+        .is_some_and(|grant| grant.level.allows(need));
+    if !allowed {
+        return Err(refuse(
+            app,
+            tab_id,
+            action,
+            control_required("请先在标签工具栏把该标签共享为「允许操作」"),
         ));
     }
 

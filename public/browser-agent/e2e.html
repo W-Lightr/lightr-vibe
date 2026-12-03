@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>Lightr browser e2e</title>
+    <!--
+      手工 e2e 夹具（design §11.2 / §11.4）。
+      元素 id 与 browser-agent/fixtures/probe.html 对齐，右侧状态面板实时显示
+      计数、焦点、选中值、提交值、悬停标志与最近一次事件，便于人工核对。
+      Vite dev 下访问 http://localhost:1420/browser-agent/e2e.html
+    -->
+    <style>
+      :root {
+        color-scheme: light;
+        font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+        font-size: 14px;
+      }
+      body {
+        margin: 0;
+        display: flex;
+        align-items: flex-start;
+        gap: 24px;
+        padding: 16px;
+      }
+      main {
+        flex: 1 1 auto;
+        max-width: 560px;
+      }
+      h1 {
+        margin: 0 0 4px;
+        font-size: 18px;
+      }
+      h2 {
+        margin: 20px 0 8px;
+        font-size: 13px;
+        font-weight: 600;
+        color: #525252;
+      }
+      section {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      #count,
+      #hover,
+      #disabled,
+      #peeking {
+        height: 28px;
+        padding: 0 10px;
+      }
+      #under {
+        position: relative;
+        z-index: 0;
+      }
+      #stretched::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+      }
+      aside {
+        position: sticky;
+        top: 16px;
+        width: 280px;
+        flex: 0 0 auto;
+        border: 1px solid #e5e5e5;
+        border-radius: 10px;
+        background: #fafafa;
+        padding: 12px;
+      }
+      aside h2 {
+        margin-top: 0;
+      }
+      dl {
+        display: grid;
+        grid-template-columns: auto 1fr;
+        gap: 4px 10px;
+        margin: 0;
+        font-size: 12px;
+      }
+      dt {
+        color: #737373;
+      }
+      dd {
+        margin: 0;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        overflow-wrap: anywhere;
+      }
+      .tall {
+        height: 1200px;
+        background: repeating-linear-gradient(#fff 0 39px, #f5f5f5 39px 40px);
+        border: 1px solid #eee;
+        border-radius: 8px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Agent e2e</h1>
+      <p>用于真实 WebView2 手工核对动作与脚本执行。</p>
+
+      <section id="act">
+        <div class="row">
+          <button id="count" aria-label="Count">Count</button>
+          <span id="count-out">0</span>
+        </div>
+
+        <form id="form">
+          <div class="row">
+            <label for="name">Name</label>
+            <input id="name" type="text" aria-label="Name" autocomplete="off" />
+          </div>
+          <div class="row">
+            <button type="submit" id="save">Save changes</button>
+          </div>
+        </form>
+
+        <div class="row">
+          <label for="size">Size</label>
+          <select id="size" aria-label="Size">
+            <option value="s">Small</option>
+            <option value="m" selected>Medium</option>
+            <option value="l">Large</option>
+            <option value="x" disabled>Disabled</option>
+          </select>
+        </div>
+
+        <div id="note" contenteditable="true" role="textbox" aria-label="Note">draft</div>
+
+        <div class="row">
+          <button id="hover" style="width: 120px">Hover target</button>
+          <button id="disabled" disabled>Disabled button</button>
+        </div>
+
+        <div class="row">
+          <input id="readonly" readonly value="locked" aria-label="Locked" />
+        </div>
+
+        <div class="row">
+          <button id="hideAfter">Hide after snapshot</button>
+        </div>
+
+        <div style="position: relative; height: 60px">
+          <button id="under">Under</button>
+          <div
+            id="veil"
+            style="position: absolute; inset: 0; background: rgba(0, 0, 0, 0.2)"
+          ></div>
+        </div>
+
+        <a id="details" href="#details">Details</a>
+      </section>
+
+      <h2>可达性 / 覆盖</h2>
+      <section id="reach">
+        <article id="post" style="position: relative; background: #eee; height: 40px">
+          <h2
+            id="sronly"
+            style="
+              position: absolute;
+              width: 1px;
+              height: 1px;
+              margin: -1px;
+              overflow: hidden;
+              clip: rect(0, 0, 0, 0);
+              white-space: nowrap;
+            "
+          >
+            Posted by ada
+          </h2>
+          <p style="margin: 8px">post body</p>
+        </article>
+
+        <div id="blocker" style="position: relative; background: #eee; height: 40px">
+          <h2
+            id="clipped"
+            style="position: absolute; clip-path: inset(50%); width: 120px; height: 20px"
+          >
+            Clipped heading
+          </h2>
+        </div>
+
+        <div id="legacy" style="position: relative; background: #eee; height: 40px">
+          <h2
+            id="oldclip"
+            style="position: absolute; clip: rect(0, 0, 0, 0); width: 120px; height: 20px"
+          >
+            Legacy clipped
+          </h2>
+        </div>
+
+        <div id="partly" style="position: relative; height: 60px">
+          <button id="peeking" style="clip-path: inset(0 0 30% 0); width: 120px; height: 40px">
+            Peeking
+          </button>
+        </div>
+
+        <div id="stretched" style="position: relative; height: 40px; background: #f6f6f6">
+          <a id="inside" href="#stretched-went">Stretched</a>
+        </div>
+
+        <h2
+          id="offleft"
+          style="position: absolute; left: -9999px; width: 200px; height: 20px; overflow: hidden"
+        >
+          Parked off to the left
+        </h2>
+      </section>
+
+      <h2>滚动（PageDown 校验 scrolled）</h2>
+      <div class="tall" aria-label="Tall region"></div>
+    </main>
+
+    <aside>
+      <h2>状态</h2>
+      <dl>
+        <dt>计数</dt>
+        <dd id="s-count">0</dd>
+        <dt>右键</dt>
+        <dd id="s-context">0</dd>
+        <dt>双击</dt>
+        <dd id="s-double">0</dd>
+        <dt>悬停</dt>
+        <dd id="s-hover">否</dd>
+        <dt>已提交</dt>
+        <dd id="s-submitted">—</dd>
+        <dt>焦点</dt>
+        <dd id="s-focus">—</dd>
+        <dt>选中值</dt>
+        <dd id="s-selected">m</dd>
+        <dt>滚动 Y</dt>
+        <dd id="s-scroll">0</dd>
+        <dt>最近事件</dt>
+        <dd id="s-event">—</dd>
+        <dt>isTrusted</dt>
+        <dd id="s-trusted">—</dd>
+      </dl>
+    </aside>
+
+    <script>
+      (() => {
+        const $ = (id) => document.getElementById(id)
+        const state = { count: 0, context: 0, double: 0, hover: false }
+
+        // 所有事件都把「类型 + isTrusted」写到面板：受信指针应为 true，
+        // 合成事件为 false —— 这是 design §11.4 要人工核对的差异。
+        function note(event) {
+          $('s-event').textContent = event.type
+          $('s-trusted').textContent = String(event.isTrusted)
+        }
+
+        for (const type of [
+          'click',
+          'dblclick',
+          'contextmenu',
+          'mouseover',
+          'mousedown',
+          'mouseup',
+          'input',
+          'change',
+          'submit',
+          'keydown',
+        ]) {
+          document.addEventListener(type, note, true)
+        }
+
+        document.addEventListener('scroll', () => {
+          $('s-scroll').textContent = String(Math.round(window.scrollY))
+        }, true)
+
+        const count = $('count')
+        count.addEventListener('click', () => {
+          state.count += 1
+          count.dataset.n = String(state.count)
+          $('s-count').textContent = String(state.count)
+          $('count-out').textContent = String(state.count)
+        })
+        count.addEventListener('contextmenu', (event) => {
+          event.preventDefault()
+          state.context += 1
+          $('s-context').textContent = String(state.context)
+        })
+        count.addEventListener('dblclick', () => {
+          state.double += 1
+          $('s-double').textContent = String(state.double)
+        })
+
+        const hover = $('hover')
+        hover.addEventListener('mouseover', () => {
+          state.hover = true
+          hover.dataset.hovered = '1'
+          $('s-hover').textContent = '是'
+        })
+        hover.addEventListener('mouseleave', () => {
+          state.hover = false
+          $('s-hover').textContent = '否'
+        })
+
+        $('form').addEventListener('submit', (event) => {
+          event.preventDefault()
+          const value = $('name').value
+          $('form').dataset.submitted = value
+          $('s-submitted').textContent = value || '（空）'
+        })
+
+        $('size').addEventListener('change', (event) => {
+          $('s-selected').textContent = event.target.value
+        })
+
+        document.addEventListener('focusin', (event) => {
+          $('s-focus').textContent =
+            (event.target.id || event.target.getAttribute('aria-label') || event.target.tagName) +
+            ' · ' +
+            event.target.tagName.toLowerCase()
+        })
+
+        // 隐藏元素：先被快照收录，再让后续动作得到 not-visible。
+        $('hideAfter').addEventListener('click', () => {
+          $('hideAfter').hidden = true
+        })
+      })()
+    </script>
+  </body>
+</html>

@@ -9,6 +9,7 @@ import type {
   BrowserCommandError,
   BrowserSettings,
   BrowserTabState,
+  EvalRequestEvent,
   GrantLevel,
 } from '../types/browser'
 import { browserErrorMessage } from '../types/browser'
@@ -20,10 +21,12 @@ let initPromise: Promise<void> | null = null
 let unlisten: (() => void) | null = null
 let settingsUnlisten: (() => void) | null = null
 let activityUnlisten: (() => void) | null = null
+let evalUnlisten: (() => void) | null = null
 /** 最近一次 initialize 的 store 投影；HMR 后由新 store 接管事件。 */
 let applyTarget: ((tab: BrowserTabState) => void) | null = null
 let applySettingsTarget: ((settings: BrowserSettings) => void) | null = null
 let applyActivityTarget: ((activity: BrowserActivity) => void) | null = null
+let applyEvalTarget: ((request: EvalRequestEvent) => void) | null = null
 let settingsCache: BrowserSettings = { ...DEFAULT_BROWSER_SETTINGS }
 let tabsCache: BrowserTabState[] = []
 /** 订阅与快照是否成功；失败时不得把 store 标成已初始化（否则设置页会用默认值覆盖磁盘）。 */
@@ -50,12 +53,24 @@ export const useBrowserStore = defineStore('browser', () => {
    * 打开或组件重挂载时不会重放旧标签。
    */
   const lastAddedTabId = ref<string | null>(null)
+  /** 当前等待用户回答的 eval 请求；全应用同一时刻最多一个。 */
+  const pendingEvalRequest = ref<EvalRequestEvent | null>(null)
+  /**
+   * 「共享给 Agent」下拉菜单是否打开。菜单从工具栏向下展开，区域与原生表面
+   * 重叠；子 webview 是独立 HWND，永远盖在 HTML 之上，因此打开期间必须隐藏
+   * 表面，否则选项被页面遮住、点不到（与确认卡同一机制）。
+   */
+  const shareMenuOpen = ref(false)
 
   // getters
   const activeTab = computed(
     () => tabs.value.find((tab) => tab.id === activeTabId.value) ?? null,
   )
   const hasTabs = computed(() => tabs.value.length > 0)
+  /** 确认卡或工具栏弹层站立期间原生表面必须隐藏，避免页面盖住它们或抢键盘焦点。 */
+  const surfaceSuspended = computed(
+    () => pendingEvalRequest.value !== null || shareMenuOpen.value,
+  )
 
   function fail(err: unknown): Error {
     const text = browserErrorMessage(err)
@@ -100,6 +115,57 @@ export const useBrowserStore = defineStore('browser', () => {
     return activityByTab.value[tabId] ?? []
   }
 
+  /** 把原生表面恢复为可见（标签已被关闭时无事可做）。 */
+  function restoreSurface(tabId: string): Promise<void> {
+    if (!tabs.value.some((tab) => tab.id === tabId)) return Promise.resolve()
+    return browserService.setVisible(tabId, true).catch((err) => reportError(err))
+  }
+
+  /**
+   * 工具栏弹层（当前只有「共享给 Agent」）开合：打开即挂起原生表面，
+   * 关闭后由 `BrowserSurfaceHost` 重新测量并恢复。
+   */
+  function setShareMenuOpen(open: boolean): void {
+    shareMenuOpen.value = open
+  }
+
+  /**
+   * 收到逐条确认请求：占住确认卡、切到该标签并立刻隐藏原生表面。
+   * 请求是宿主单槽的，正常不会重叠；这里仍防御性地收起上一个。
+   */
+  function applyEvalRequest(request: EvalRequestEvent): void {
+    const previous = pendingEvalRequest.value
+    if (previous && previous.requestId !== request.requestId) {
+      void restoreSurface(previous.tabId)
+    }
+    // 确认卡与共享菜单不会同时存在：后者先收起，避免两层遮罩竞争。
+    shareMenuOpen.value = false
+    pendingEvalRequest.value = request
+    if (tabs.value.some((tab) => tab.id === request.tabId)) activateTab(request.tabId)
+    void browserService.setVisible(request.tabId, false).catch((err) => reportError(err))
+  }
+
+  /**
+   * 回答当前确认。先清空本地单槽让卡片立刻消失，再通知 Rust；
+   * 命令失败（例如请求已超时）不再打扰用户，Rust 侧已按拒绝处理。
+   */
+  async function decideEval(accept: boolean): Promise<void> {
+    const request = pendingEvalRequest.value
+    if (!request) return
+    pendingEvalRequest.value = null
+    await restoreSurface(request.tabId)
+    try {
+      await browserService.decideEval(request.requestId, accept)
+    } catch {
+      // 未知/已超时的 requestId 是预期竞态，静默即可。
+    }
+  }
+
+  /** 面板关闭或标签消失时丢弃确认卡；不代用户回答，Rust 会按超时拒绝。 */
+  function clearEvalRequest(): void {
+    pendingEvalRequest.value = null
+  }
+
   /**
    * 首次初始化：先订阅事件，再并行读开关与标签快照。list 只补缺失项，
    * 避免订阅后已到达的较新状态被快照覆盖。重复调用复用同一 Promise。
@@ -108,14 +174,16 @@ export const useBrowserStore = defineStore('browser', () => {
     applyTarget = applyState
     applySettingsTarget = applySettings
     applyActivityTarget = recordActivity
+    applyEvalTarget = applyEvalRequest
     let pending = initPromise
     if (!pending) {
       pending = (async () => {
-        // 状态 / 开关 / 活动事件各订阅一次（模块级单例，HMR 不叠加）。
-        ;[unlisten, settingsUnlisten, activityUnlisten] = await Promise.all([
+        // 状态 / 开关 / 活动 / eval 确认事件各订阅一次（模块级单例，HMR 不叠加）。
+        ;[unlisten, settingsUnlisten, activityUnlisten, evalUnlisten] = await Promise.all([
           browserService.onState((tab) => applyTarget?.(tab)),
           browserService.onSettings((next) => applySettingsTarget?.(next)),
           browserService.onActivity((activity) => applyActivityTarget?.(activity)),
+          browserService.onEvalRequest((request) => applyEvalTarget?.(request)),
         ])
         const [nextSettings, nextTabs] = await Promise.all([
           browserService
@@ -133,6 +201,7 @@ export const useBrowserStore = defineStore('browser', () => {
         applyTarget = null
         applySettingsTarget = null
         applyActivityTarget = null
+        applyEvalTarget = null
         fail(err)
       })
       initPromise = pending
@@ -179,6 +248,7 @@ export const useBrowserStore = defineStore('browser', () => {
     }
     const index = tabs.value.findIndex((tab) => tab.id === tabId)
     if (index === -1) return
+    if (pendingEvalRequest.value?.tabId === tabId) clearEvalRequest()
     const wasActive = activeTabId.value === tabId
     tabs.value.splice(index, 1)
     if (!wasActive) return
@@ -261,6 +331,7 @@ export const useBrowserStore = defineStore('browser', () => {
     settings.value = { ...next }
     enabled.value = next.enabled
     if (!next.enabled) {
+      clearEvalRequest()
       for (const tab of tabs.value) {
         void browserService.setVisible(tab.id, false).catch(() => {})
       }
@@ -327,6 +398,10 @@ export const useBrowserStore = defineStore('browser', () => {
     lastError,
     initialized,
     lastAddedTabId,
+    pendingEvalRequest,
+    surfaceSuspended,
+    shareMenuOpen,
+    setShareMenuOpen,
     consumeLastAddedTabId,
     initialize,
     activateTab,
@@ -340,6 +415,8 @@ export const useBrowserStore = defineStore('browser', () => {
     recordActivity,
     activityFor,
     setAgentGrant,
+    decideEval,
+    clearEvalRequest,
     updateSettings,
     setEnabled,
     reportError,
@@ -361,11 +438,16 @@ export function disposeBrowserStore(): void {
     activityUnlisten()
     activityUnlisten = null
   }
+  if (evalUnlisten) {
+    evalUnlisten()
+    evalUnlisten = null
+  }
   initPromise = null
   initReady = false
   applyTarget = null
   applySettingsTarget = null
   applyActivityTarget = null
+  applyEvalTarget = null
 }
 
 // 模块热替换时先退订旧监听，新模块会重新订阅，避免 `browser://*` 监听叠加。

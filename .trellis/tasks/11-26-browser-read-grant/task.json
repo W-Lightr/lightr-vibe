@@ -3,7 +3,7 @@
   "name": "browser-read-grant",
   "title": "浏览器读取与授权",
   "description": "Agent 读取页面：GrantLevel/绑定 origin 的授权模型、Playwright aria 快照、console 与截图，以及伴生 MCP 读工具链路。",
-  "status": "in_progress",
+  "status": "done",
   "dev_type": null,
   "scope": null,
   "package": null,
@@ -11,7 +11,7 @@
   "creator": "lightr",
   "assignee": "lightr",
   "createdAt": "2026-11-26",
-  "completedAt": null,
+  "completedAt": "2026-12-03",
   "branch": "feat/skills-mcp-management",
   "base_branch": "main",
   "worktree_path": null,
@@ -21,6 +21,6 @@
   "children": [],
   "parent": "11-26-builtin-browser-agent",
   "relatedFiles": [],
-  "notes": "",
+  "notes": "已在真实 WebView2 人工验证：快照/console/截图/授权三档；实现随 11-26-browser-act-eval 一并提交。",
   "meta": {}
 }

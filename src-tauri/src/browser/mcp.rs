@@ -1,5 +1,5 @@
-//! 伴生 MCP 适配层：四个只读工具与三个导航/开关标签工具的参数解析、core 路由
-//! 与结果渲染。
+//! 伴生 MCP 适配层：只读工具、导航/开关标签工具与动作工具的参数解析、core
+//! 路由与结果渲染。
 //!
 //! 边界（design §9.2 / §9.9）：
 //! - 只做参数形状（同名 schema 的 `additionalProperties:false`）与结果映射；
@@ -13,15 +13,17 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use tauri::{AppHandle, Url};
+use tauri::{AppHandle, Manager, Url};
 
+use super::act::{self, ActionOutcome, ActionRequest, Button};
 use super::activity;
 use super::capture::{self, CaptureFormat, CaptureOptions, CaptureOutcome, CaptureTarget};
 use super::commands;
 use super::console::{self, ConsoleLevel, ConsoleOptions};
+use super::eval::{self, EvalOutcome};
 use super::policy;
 use super::read::BrowserReadError;
-use super::registry::OpenSource;
+use super::registry::{BrowserRegistry, OpenSource};
 use super::snapshot::{self, PageSnapshot};
 use super::types::{BrowserCommandError, BrowserTabState, GrantLevel, TabKind};
 
@@ -160,8 +162,6 @@ pub fn project_nav_tab(state: &BrowserTabState) -> AgentNavTab {
 
 /// `browser_list_tabs`：可用性 + 投影；不发 activity、不碰 surface。
 pub fn agent_tabs_core(app: &AppHandle) -> Result<Vec<AgentTabSummary>, BrowserReadError> {
-    use tauri::Manager;
-
     if !super::settings::load().tools_enabled {
         return Err(BrowserReadError::new(
             "browser_unavailable",
@@ -201,6 +201,16 @@ enum ParsedCall {
         tab_id: String,
         target: CaptureTarget,
         options: CaptureOptions,
+    },
+    Act {
+        tab_id: String,
+        generation: String,
+        reference: Option<String>,
+        action: ActionRequest,
+    },
+    Eval {
+        tab_id: String,
+        code: String,
     },
     OpenTab {
         url: String,
@@ -250,6 +260,61 @@ fn required_url(obj: &Map<String, Value>) -> Result<String, ProtocolError> {
         Some(_) => Err(param_error("url must be a string")),
         None => Err(param_error("url is required")),
     }
+}
+
+fn required_generation(obj: &Map<String, Value>) -> Result<String, ProtocolError> {
+    match obj.get("generation") {
+        Some(Value::String(value)) if !value.is_empty() => Ok(value.clone()),
+        _ => Err(param_error("generation must be a non-empty string")),
+    }
+}
+
+fn required_ref(obj: &Map<String, Value>) -> Result<String, ProtocolError> {
+    match obj.get("ref") {
+        Some(Value::String(value)) if !value.is_empty() => Ok(value.clone()),
+        _ => Err(param_error("ref must be a non-empty string")),
+    }
+}
+
+fn optional_ref(obj: &Map<String, Value>) -> Result<Option<String>, ProtocolError> {
+    match obj.get("ref") {
+        None => Ok(None),
+        Some(Value::String(value)) if !value.is_empty() => Ok(Some(value.clone())),
+        Some(Value::String(_)) => Err(param_error("ref must be a non-empty string")),
+        Some(_) => Err(param_error("ref must be a string")),
+    }
+}
+
+fn optional_bool(obj: &Map<String, Value>, key: &str) -> Result<bool, ProtocolError> {
+    match obj.get(key) {
+        None => Ok(false),
+        Some(Value::Bool(value)) => Ok(*value),
+        Some(_) => Err(param_error(format!("{key} must be a boolean"))),
+    }
+}
+
+fn required_values(obj: &Map<String, Value>) -> Result<Vec<String>, ProtocolError> {
+    let Some(Value::Array(values)) = obj.get("values") else {
+        return Err(param_error("values must be an array of strings"));
+    };
+    if values.is_empty() || values.len() > 20 {
+        return Err(param_error("values must contain between 1 and 20 items"));
+    }
+    let mut parsed = Vec::with_capacity(values.len());
+    for value in values {
+        match value {
+            Value::String(text) if !text.is_empty() && text.chars().count() <= 200 => {
+                parsed.push(text.clone());
+            }
+            Value::String(_) => {
+                return Err(param_error(
+                    "each value must be a non-empty string of at most 200 characters",
+                ))
+            }
+            _ => return Err(param_error("values must be an array of strings")),
+        }
+    }
+    Ok(parsed)
 }
 
 fn parse_tool_call(tool: &str, arguments: &Value) -> Result<ParsedCall, ProtocolError> {
@@ -374,13 +439,121 @@ fn parse_tool_call(tool: &str, arguments: &Value) -> Result<ParsedCall, Protocol
                 options: CaptureOptions { max_width, format },
             })
         }
+        "browser_click" => {
+            reject_unknown(
+                &obj,
+                &["tabId", "generation", "ref", "button", "doubleClick"],
+            )?;
+            let tab_id = required_tab_id(&obj)?;
+            let generation = required_generation(&obj)?;
+            let reference = Some(required_ref(&obj)?);
+            let button = match obj.get("button") {
+                None => Button::Left,
+                Some(Value::String(value)) if value == "left" => Button::Left,
+                Some(Value::String(value)) if value == "right" => Button::Right,
+                Some(Value::String(value)) => return Err(param_error(format!("invalid button: {value}"))),
+                Some(_) => return Err(param_error("button must be a string")),
+            };
+            let count = if optional_bool(&obj, "doubleClick")? { 2 } else { 1 };
+            Ok(ParsedCall::Act {
+                tab_id,
+                generation,
+                reference,
+                action: ActionRequest::Click { button, count },
+            })
+        }
+        "browser_hover" => {
+            reject_unknown(&obj, &["tabId", "generation", "ref"])?;
+            Ok(ParsedCall::Act {
+                tab_id: required_tab_id(&obj)?,
+                generation: required_generation(&obj)?,
+                reference: Some(required_ref(&obj)?),
+                action: ActionRequest::Hover,
+            })
+        }
+        "browser_type" => {
+            reject_unknown(&obj, &["tabId", "generation", "ref", "text", "submit"])?;
+            let tab_id = required_tab_id(&obj)?;
+            let generation = required_generation(&obj)?;
+            let reference = Some(required_ref(&obj)?);
+            let text = match obj.get("text") {
+                Some(Value::String(text)) if text.chars().count() <= 4000 => text.clone(),
+                Some(Value::String(text)) => {
+                    return Err(param_error(format!(
+                        "text must be <= 4000 characters (got {})",
+                        text.chars().count()
+                    )))
+                }
+                Some(_) => return Err(param_error("text must be a string")),
+                None => return Err(param_error("text is required")),
+            };
+            let submit = optional_bool(&obj, "submit")?;
+            Ok(ParsedCall::Act {
+                tab_id,
+                generation,
+                reference,
+                action: ActionRequest::Type { text, submit },
+            })
+        }
+        "browser_press_key" => {
+            reject_unknown(&obj, &["tabId", "generation", "ref", "key"])?;
+            let key = match obj.get("key") {
+                Some(Value::String(key)) if !key.is_empty() && key.chars().count() <= 64 => {
+                    key.clone()
+                }
+                Some(Value::String(key)) => {
+                    return Err(param_error(format!(
+                        "key must be 1..64 characters (got {})",
+                        key.chars().count()
+                    )))
+                }
+                Some(_) => return Err(param_error("key must be a string")),
+                None => return Err(param_error("key is required")),
+            };
+            Ok(ParsedCall::Act {
+                tab_id: required_tab_id(&obj)?,
+                generation: required_generation(&obj)?,
+                reference: optional_ref(&obj)?,
+                action: ActionRequest::Press { key },
+            })
+        }
+        "browser_select_option" => {
+            reject_unknown(&obj, &["tabId", "generation", "ref", "values"])?;
+            Ok(ParsedCall::Act {
+                tab_id: required_tab_id(&obj)?,
+                generation: required_generation(&obj)?,
+                reference: Some(required_ref(&obj)?),
+                action: ActionRequest::Select {
+                    values: required_values(&obj)?,
+                },
+            })
+        }
+        "browser_eval" => {
+            reject_unknown(&obj, &["tabId", "code"])?;
+            let tab_id = required_tab_id(&obj)?;
+            let code = match obj.get("code") {
+                Some(Value::String(code)) if !code.trim().is_empty() => code.clone(),
+                Some(Value::String(_)) => {
+                    return Err(param_error("code must be a non-empty string"))
+                }
+                Some(_) => return Err(param_error("code must be a string")),
+                None => return Err(param_error("code is required")),
+            };
+            if code.chars().count() > super::eval::MAX_EVAL_CODE_CHARS {
+                return Err(param_error(format!(
+                    "code must be <= {} characters (got {})",
+                    super::eval::MAX_EVAL_CODE_CHARS,
+                    code.chars().count()
+                )));
+            }
+            Ok(ParsedCall::Eval { tab_id, code })
+        }
         "browser_open_tab" => {
             reject_unknown(&obj, &["url"])?;
             Ok(ParsedCall::OpenTab {
                 url: required_url(&obj)?,
             })
-        }
-        "browser_navigate" => {
+        }        "browser_navigate" => {
             reject_unknown(&obj, &["tabId", "url"])?;
             let tab_id = required_tab_id(&obj)?;
             Ok(ParsedCall::Navigate {
@@ -470,6 +643,20 @@ pub fn call_tool(
             Ok(outcome) => Ok(render_screenshot(&tab_id, &outcome)),
             Err(error) => Ok(error_result(Some(&tab_id), error)),
         },
+        ParsedCall::Act {
+            tab_id,
+            generation,
+            reference,
+            action,
+        } => {
+            let label = action_label(&action);
+            let outcome = act::agent_act_core(app, &tab_id, &generation, reference.as_deref(), action);
+            Ok(render_action(app, &tab_id, label, &outcome))
+        }
+        ParsedCall::Eval { tab_id, code } => {
+            let outcome = eval::agent_eval_core(app, &tab_id, &code);
+            Ok(render_eval(&tab_id, &outcome))
+        }
         // 导航三件套直接调用命令的 core，不经前端 `invoke`；打开标签一律以
         // `OpenSource::Agent` 登记；默认授权为 read/control 时 core 返回前已共享。
         ParsedCall::OpenTab { url } => {
@@ -619,6 +806,122 @@ fn render_closed() -> CallToolResult {
         content: vec![text_block("closed")],
         is_error: false,
         structured_content: Some(json!({ "ok": true })),
+    }
+}
+
+fn action_label(action: &ActionRequest) -> &'static str {
+    match action {
+        ActionRequest::Click { .. } => "点击",
+        ActionRequest::Hover => "悬停",
+        ActionRequest::Type { .. } => "输入",
+        ActionRequest::Press { .. } => "按键",
+        ActionRequest::Select { .. } => "选择",
+    }
+}
+
+/// 动作结果 → MCP 结果。业务失败仍是 `isError:false`，错误字段在
+/// `structuredContent` 里；stale 的文本追加「重新快照」建议。
+fn render_action(
+    app: &AppHandle,
+    tab_id: &str,
+    label: &str,
+    outcome: &ActionOutcome,
+) -> CallToolResult {
+    let mut text = String::from(PAGE_DATA_NOTICE);
+    text.push('\n');
+    if outcome.ok {
+        text.push_str(&format!("已完成{label}。"));
+        if let Some(url) = tab_url(app, tab_id) {
+            text.push_str(&format!("页面地址：{url}。"));
+        }
+        text.push_str("如需确认结果，请调用 browser_snapshot。");
+    } else {
+        text.push_str(
+            outcome
+                .detail
+                .as_deref()
+                .or(outcome.error.as_deref())
+                .unwrap_or("动作失败。"),
+        );
+        if outcome.error.as_deref() == Some("browser_stale_ref") {
+            text.push_str("\n请重新 browser_snapshot，使用新 ref；不要重试旧 ref。");
+        }
+    }
+    if let Some(note) = &outcome.note {
+        text.push('\n');
+        text.push_str(note);
+    }
+
+    let mut structured =
+        serde_json::to_value(outcome).unwrap_or_else(|_| json!({ "ok": outcome.ok }));
+    if let Some(object) = structured.as_object_mut() {
+        object.insert("tabId".into(), Value::String(tab_id.to_string()));
+    }
+    CallToolResult {
+        content: vec![text_block(text)],
+        is_error: false,
+        structured_content: Some(structured),
+    }
+}
+
+/// 动作成功文本里的地址。标签已被授权（Control），不会越过投影边界。
+fn tab_url(app: &AppHandle, tab_id: &str) -> Option<String> {
+    let registry = app.state::<BrowserRegistry>();
+    let tabs = registry.lock();
+    tabs.get(tab_id).and_then(|tab| tab.state.url.clone())
+}
+
+/// `browser_eval` 结果 → MCP 结果。业务失败仍是 `isError:false`；返回的
+/// `value` 是页面内容，文本前固定加数据声明。
+fn render_eval(tab_id: &str, outcome: &EvalOutcome) -> CallToolResult {
+    let mut text = String::from(PAGE_DATA_NOTICE);
+    text.push('\n');
+    if outcome.ok {
+        text.push_str(&format!(
+            "kind: {}\ntruncated: {}",
+            outcome.kind, outcome.truncated
+        ));
+        if let Some(url) = &outcome.url {
+            text.push_str(&format!("\nurl: {url}"));
+        }
+        text.push_str("\n\n");
+        text.push_str(&outcome.value);
+    } else {
+        text.push_str(
+            outcome
+                .detail
+                .as_deref()
+                .or(outcome.error.as_deref())
+                .unwrap_or("脚本执行失败。"),
+        );
+        match outcome.error.as_deref() {
+            Some("browser_eval_disabled") => {
+                text.push_str("\n浏览器脚本执行未开启；让用户在设置中开启后重试。")
+            }
+            Some("browser_grant_required") | Some("browser_control_required") => {
+                text.push_str("\n让用户在标签工具栏把该标签共享为『允许操作』；重试不会改变授权。")
+            }
+            Some("browser_eval_declined") => {
+                text.push_str("\n用户拒绝了本次执行；等待冷却结束后再征询。")
+            }
+            Some("browser_eval_busy") => text.push_str("\n另一个脚本正在执行；稍后再试。"),
+            _ => {}
+        }
+    }
+    if let Some(note) = &outcome.note {
+        text.push('\n');
+        text.push_str(note);
+    }
+
+    let mut structured =
+        serde_json::to_value(outcome).unwrap_or_else(|_| json!({ "ok": outcome.ok }));
+    if let Some(object) = structured.as_object_mut() {
+        object.insert("tabId".into(), Value::String(tab_id.to_string()));
+    }
+    CallToolResult {
+        content: vec![text_block(text)],
+        is_error: false,
+        structured_content: Some(structured),
     }
 }
 
@@ -939,6 +1242,130 @@ mod tests {
         );
         assert_param_error("browser_close_tab", json!({}));
         assert_param_error("browser_close_tab", json!({ "tabId": "" }));
+    }
+
+    #[test]
+    fn action_tool_parameters() {
+        assert_eq!(
+            parse_tool_call(
+                "browser_click",
+                &json!({ "tabId": "tab-1", "generation": "g", "ref": "s0e1" })
+            )
+            .unwrap(),
+            ParsedCall::Act {
+                tab_id: "tab-1".into(),
+                generation: "g".into(),
+                reference: Some("s0e1".into()),
+                action: ActionRequest::Click {
+                    button: Button::Left,
+                    count: 1,
+                },
+            }
+        );
+        assert_eq!(
+            parse_tool_call(
+                "browser_click",
+                &json!({ "tabId": "t", "generation": "g", "ref": "r", "button": "right", "doubleClick": true })
+            )
+            .unwrap(),
+            ParsedCall::Act {
+                tab_id: "t".into(),
+                generation: "g".into(),
+                reference: Some("r".into()),
+                action: ActionRequest::Click {
+                    button: Button::Right,
+                    count: 2,
+                },
+            }
+        );
+        assert_param_error(
+            "browser_click",
+            json!({ "tabId": "t", "generation": "g", "ref": "r", "button": "middle" }),
+        );
+        assert_param_error(
+            "browser_click",
+            json!({ "tabId": "t", "generation": "g", "ref": "r", "doubleClick": "yes" }),
+        );
+        assert_param_error("browser_click", json!({ "tabId": "t", "generation": "g" }));
+        assert_param_error("browser_click", json!({ "tabId": "t", "ref": "r" }));
+
+        assert_eq!(
+            parse_tool_call("browser_hover", &json!({ "tabId": "t", "generation": "g", "ref": "r" }))
+                .unwrap(),
+            ParsedCall::Act {
+                tab_id: "t".into(),
+                generation: "g".into(),
+                reference: Some("r".into()),
+                action: ActionRequest::Hover,
+            }
+        );
+
+        assert_eq!(
+            parse_tool_call(
+                "browser_type",
+                &json!({ "tabId": "t", "generation": "g", "ref": "r", "text": "", "submit": true })
+            )
+            .unwrap(),
+            ParsedCall::Act {
+                tab_id: "t".into(),
+                generation: "g".into(),
+                reference: Some("r".into()),
+                action: ActionRequest::Type {
+                    text: String::new(),
+                    submit: true,
+                },
+            }
+        );
+        assert_param_error("browser_type", json!({ "tabId": "t", "generation": "g", "ref": "r" }));
+        assert_param_error(
+            "browser_type",
+            json!({ "tabId": "t", "generation": "g", "ref": "r", "text": "x".repeat(4001) }),
+        );
+
+        assert_eq!(
+            parse_tool_call(
+                "browser_press_key",
+                &json!({ "tabId": "t", "generation": "g", "key": "Enter" })
+            )
+            .unwrap(),
+            ParsedCall::Act {
+                tab_id: "t".into(),
+                generation: "g".into(),
+                reference: None,
+                action: ActionRequest::Press {
+                    key: "Enter".into(),
+                },
+            }
+        );
+        assert_param_error("browser_press_key", json!({ "tabId": "t", "generation": "g" }));
+        assert_param_error(
+            "browser_press_key",
+            json!({ "tabId": "t", "generation": "g", "key": "x".repeat(65) }),
+        );
+
+        assert_eq!(
+            parse_tool_call(
+                "browser_select_option",
+                &json!({ "tabId": "t", "generation": "g", "ref": "r", "values": ["a", "b"] })
+            )
+            .unwrap(),
+            ParsedCall::Act {
+                tab_id: "t".into(),
+                generation: "g".into(),
+                reference: Some("r".into()),
+                action: ActionRequest::Select {
+                    values: vec!["a".into(), "b".into()],
+                },
+            }
+        );
+        assert_param_error(
+            "browser_select_option",
+            json!({ "tabId": "t", "generation": "g", "ref": "r", "values": [] }),
+        );
+        assert_param_error(
+            "browser_select_option",
+            json!({ "tabId": "t", "generation": "g", "ref": "r", "values": ["a", 1] }),
+        );
     }
 
     #[test]

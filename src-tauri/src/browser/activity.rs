@@ -14,7 +14,8 @@ use super::events;
 pub struct BrowserActivityPayload {
     pub tab_id: String,
     /// `read`（快照）/ `console` / `capture`（读工具）、`open_tab` / `navigate` /
-    /// `close_tab`（导航工具）；后续动作在同一枚举字符串空间内追加。
+    /// `close_tab`（导航工具）、`click` / `hover` / `type` / `press_key` /
+    /// `select_option` / `eval`（动作与脚本）。
     pub action: &'static str,
     /// `done` / `refused` / `failed`。
     pub outcome: &'static str,

@@ -27,6 +27,19 @@ function sha256(bytes) {
   return createHash('sha256').update(bytes).digest('hex')
 }
 
+/**
+ * The manifest records each file as it was vendored: upstream sources keep
+ * LF, while the LICENSE/NOTICE tarball copies carry CRLF. A Windows checkout
+ * with `core.autocrlf=true` may hand either back with CRLF, so accept the raw
+ * bytes or their LF form. The check stays about content, not checkout
+ * settings.
+ */
+function vendorBytes(bytes) {
+  return bytes.includes(0x0d)
+    ? Buffer.from(bytes.toString('utf8').replace(/\r\n/g, '\n'), 'utf8')
+    : bytes
+}
+
 async function verifyVendor() {
   const text = await readFile(vendorManifestPath, 'utf8')
   const start = text.indexOf(HASH_BEGIN)
@@ -47,9 +60,13 @@ async function verifyVendor() {
   if (entries.length === 0) throw new Error('VENDOR.md hash manifest is empty')
 
   for (const { file, expected } of entries) {
-    const actual = sha256(await readFile(path.join(vendorRoot, file)))
-    if (actual !== expected) {
-      throw new Error(`vendored file ${file} does not match VENDOR.md (${actual} != ${expected})`)
+    const bytes = await readFile(path.join(vendorRoot, file))
+    const actual = sha256(bytes)
+    const normalized = sha256(vendorBytes(bytes))
+    if (actual !== expected && normalized !== expected) {
+      throw new Error(
+        `vendored file ${file} does not match VENDOR.md (${actual} != ${expected})`,
+      )
     }
   }
   return entries.length

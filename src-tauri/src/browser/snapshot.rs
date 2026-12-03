@@ -28,6 +28,32 @@ pub struct PageSnapshot {
 /// 宿主允许的最大 `maxChars`，防止调用方恶意放大。
 pub const MAX_CHARS_LIMIT: usize = 1_000_000;
 
+/// 页面地址与标题：只在隔离世界读取，页面脚本无法伪造。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PageAddress {
+    pub url: String,
+    pub title: String,
+}
+
+/// 在隔离世界读取当前文档地址与标题。
+///
+/// `browser_eval` 用它做执行前后的授权基线：返回值与页面主世界完全隔离，
+/// 页面里的 `location` / `document` 钩子改不到这里。
+pub fn read_page_address(handle: &BrowserSurface) -> Result<PageAddress, BrowserReadError> {
+    let value = read::eval_value(
+        handle,
+        "({ url: location.href, title: document.title })",
+    )?;
+    let url = value["url"]
+        .as_str()
+        .ok_or_else(|| read::read_failed("无法读取页面地址"))?;
+    let title = value["title"].as_str().unwrap_or_default();
+    Ok(PageAddress {
+        url: url.to_string(),
+        title: title.to_string(),
+    })
+}
+
 /// 懒安装：只在授权读取时注入 bundle；同一文档内重复读取不重复注入。
 pub fn ensure_agent(handle: &BrowserSurface) -> Result<(), BrowserReadError> {
     let probe = read::eval_value(

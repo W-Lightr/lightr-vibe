@@ -36,6 +36,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::{BINDING_NAME, WORLD_NAME};
 use crate::browser::console::{ConsoleEvent, ConsoleLevel, ConsoleSource};
+use crate::browser::surface::{PointerButton, PointerDelivery, PointerGesture};
 
 /// 一个 webview 的 CDP 状态。只在主线程访问。
 #[derive(Default)]
@@ -649,6 +650,127 @@ pub fn eval_raw_in_world(
             })
         }));
     })
+}
+
+/// 在页面**默认主世界**求值：不带 `contextId` / `worldName`，因此页面自己的
+/// 变量、框架状态与运行时都可见。只有 `browser_eval` 走这里。
+///
+/// 表达式必须返回字符串（wrapper 返回 JSON 文本）；页面主世界返回其它类型
+/// 视为不可读。
+pub fn eval_in_page(
+    webview: &wry::WebView,
+    expression: &str,
+    callback: impl Fn(Result<String, String>) + Send + 'static,
+) -> Result<(), String> {
+    let webview2 = core(webview);
+    let params = json!({
+        "expression": expression,
+        "returnByValue": true,
+    })
+    .to_string();
+    call_async(&webview2, "Runtime.evaluate", &params, move |answer| {
+        callback(answer.and_then(|json| {
+            let value: Value =
+                serde_json::from_str(&json).map_err(|e| format!("unreadable result: {e}"))?;
+            if let Some(details) = value["exceptionDetails"].as_object() {
+                return Err(details
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .unwrap_or("evaluation failed")
+                    .to_string());
+            }
+            value["result"]["value"]
+                .as_str()
+                .map(str::to_string)
+                .ok_or_else(|| "non-string result".to_string())
+        }));
+    })
+}
+
+/// 通过 CDP `Input.dispatchMouseEvent` 投递真实指针事件。
+///
+/// 坐标是视口 CSS 像素——与隔离世界 `locate` 的返回值、协议本身同一单位，
+/// 不做任何缩放。Click 是「移动 → 按下 → 抬起」；每一步等上一步完成后才
+/// 发起，否则 press 可能落在指针移动之前。`count=2` 时两轮 clickCount 分别
+/// 为 1 与 2。
+///
+/// 发不出去的步骤不会回调：调用方等超时并按「可能已部分送达」处理，
+/// 这比误判成未送达再合成一次安全。
+pub fn dispatch_pointer(
+    webview: &wry::WebView,
+    gesture: PointerGesture,
+    done: impl FnOnce(PointerDelivery) + 'static,
+) -> Result<(), String> {
+    let webview2 = core(webview);
+    let steps = match gesture {
+        PointerGesture::Move { x, y } => vec![mouse_event("mouseMoved", x, y, "none", 0, 0)],
+        PointerGesture::Click {
+            x,
+            y,
+            button,
+            count,
+        } => {
+            let (name, buttons) = match button {
+                PointerButton::Left => ("left", 1),
+                PointerButton::Right => ("right", 2),
+            };
+            let mut steps = vec![mouse_event("mouseMoved", x, y, "none", 0, 0)];
+            for n in 1..=count.max(1).min(3) {
+                steps.push(mouse_event("mousePressed", x, y, name, buttons, n));
+                // 抬起时没有按键仍按住：buttons 归零。
+                steps.push(mouse_event("mouseReleased", x, y, name, 0, n));
+            }
+            steps
+        }
+    };
+    run_input_steps(webview2, steps.into_iter().enumerate(), Box::new(done));
+    Ok(())
+}
+
+fn mouse_event(
+    kind: &str,
+    x: f64,
+    y: f64,
+    button: &str,
+    buttons: u32,
+    click_count: u8,
+) -> String {
+    json!({
+        "type": kind,
+        "x": x,
+        "y": y,
+        "button": button,
+        "buttons": buttons,
+        "clickCount": click_count,
+    })
+    .to_string()
+}
+
+fn run_input_steps(
+    webview: ICoreWebView2,
+    mut steps: std::iter::Enumerate<std::vec::IntoIter<String>>,
+    done: Box<dyn FnOnce(PointerDelivery)>,
+) {
+    let Some((index, params)) = steps.next() else {
+        done(PointerDelivery::Delivered);
+        return;
+    };
+    let next = webview.clone();
+    let issued = call_async(&webview, "Input.dispatchMouseEvent", &params, move |answer| {
+        match answer {
+            Ok(_) => run_input_steps(next, steps, done),
+            Err(_) => done(if index > 0 {
+                // 至少一个按键事件可能已经落到页面，不能再合成一次。
+                PointerDelivery::Partial
+            } else {
+                PointerDelivery::NotDelivered
+            }),
+        }
+    });
+    if let Err(err) = issued {
+        // handler 随失败一起被丢弃，`done` 不会回调；宿主按超时处理。
+        eprintln!("[browser] Input.dispatchMouseEvent could not be issued: {err}");
+    }
 }
 
 fn eval_expression(

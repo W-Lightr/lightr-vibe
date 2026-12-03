@@ -2,7 +2,7 @@
 // 标签工具栏右端的「共享给 Agent」菜单（R7）。
 // 触发按钮显示当前级别徽标；下拉第一块是当前标签的读取活动，其后是三个授权级别。
 // 边界：未共享时不渲染 title/url；组件不 invoke、不 listen，全部经 store。
-import { computed, h, ref, watch } from 'vue'
+import { computed, h, onBeforeUnmount, ref, watch } from 'vue'
 import type { VNodeChild } from 'vue'
 import { NDropdown, NTooltip, useMessage } from 'naive-ui'
 import type {
@@ -27,11 +27,21 @@ const COLLAPSED_COUNT = 5
 const saving = ref(false)
 const expanded = ref(false)
 
-// 切换标签时回到折叠态，避免上一个标签的展开状态影响新标签。
+/**
+ * 菜单开合由 store 持有：打开期间必须挂起原生表面，否则下拉会被页面子
+ * webview（独立 HWND）盖住，选项点不到。见 store 的 `surfaceSuspended`。
+ */
+const menuOpen = computed<boolean>({
+  get: () => store.shareMenuOpen,
+  set: (open) => store.setShareMenuOpen(open),
+})
+
+/** 切换标签时回到折叠态，避免上一个标签的展开状态影响新标签。 */
 watch(
   () => props.tab.id,
   () => {
     expanded.value = false
+    menuOpen.value = false
   },
 )
 
@@ -42,6 +52,12 @@ const ACTION_LABELS: Record<BrowserActivity['action'], string> = {
   open_tab: '打开标签',
   navigate: '导航',
   close_tab: '关闭标签',
+  click: '点击',
+  hover: '悬停',
+  type: '输入',
+  press_key: '按键',
+  select_option: '选择',
+  eval: '执行脚本',
 }
 
 /** 未知 action（后续阶段新增）原样显示，避免渲染 undefined。 */
@@ -85,6 +101,22 @@ const originShareable = computed(() => {
 const unshareable = computed(
   () => props.tab.loading || !props.tab.origin || !originShareable.value,
 )
+
+// 页面进入加载 / origin 失效时无法继续授权，菜单必须跟着收起，否则表面会一直
+// 处于挂起状态。
+watch(unshareable, (blocked) => {
+  if (blocked) menuOpen.value = false
+})
+
+onBeforeUnmount(() => {
+  // 组件被卸载（面板关闭、标签移除）时不能让表面停在挂起态。
+  store.setShareMenuOpen(false)
+})
+
+/** 只允许在可共享时打开；禁用态下 NDropdown 仍可能冒泡 show 事件。 */
+function onMenuShow(open: boolean): void {
+  menuOpen.value = open && !unshareable.value
+}
 
 const triggerClass = computed(() => {
   const base =
@@ -173,7 +205,7 @@ function renderActivity(): VNodeChild {
     'div',
     { class: 'w-64 px-2 py-1.5', onClick: stopEvent },
     [
-      h('p', { class: 'px-1 pb-1 text-[11px] font-medium text-neutral-500' }, '读取活动'),
+      h('p', { class: 'px-1 pb-1 text-[11px] font-medium text-neutral-500' }, 'Agent 活动'),
       body,
       toggle,
     ],
@@ -224,7 +256,9 @@ async function onSelect(key: string | number): Promise<void> {
           trigger="click"
           placement="bottom-end"
           :options="options"
+          :show="menuOpen"
           :disabled="unshareable || saving"
+          @update:show="onMenuShow"
           @select="onSelect"
         >
           <button type="button" :class="triggerClass" :disabled="unshareable || saving">

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 浏览器操作分区：总开关 + Agent 工具组 + 默认授权 + 脚本执行占位。
+// 浏览器操作分区：总开关 + Agent 工具组 + 默认授权 + 脚本执行。
 // 所有开关与选择共用一个完整 `browser.json` 对象：每次修改都提交全量设置，
 // 避免只写一个字段时 Rust 侧把其余字段回落默认值。失败时 UI 以 store.settings
 // 为准（不做乐观更新），只弹一条中文错误。
@@ -54,6 +54,14 @@ function onToggleTools(value: boolean): Promise<void> {
 function onDefaultGrant(value: string): Promise<void> {
   const level = (value || DEFAULT_BROWSER_SETTINGS.defaultAgentGrant) as GrantLevel
   return save({ defaultAgentGrant: level }, '已更新默认授权')
+}
+
+function onToggleEval(value: boolean): Promise<void> {
+  return save({ evalEnabled: value }, value ? '已开启脚本执行' : '已关闭脚本执行')
+}
+
+function onToggleEvalApproval(value: boolean): Promise<void> {
+  return save({ evalApprovalOn: value }, value ? '已开启逐次确认' : '已关闭逐次确认')
 }
 </script>
 
@@ -135,17 +143,56 @@ function onDefaultGrant(value: string): Promise<void> {
         </div>
       </section>
 
-      <!-- 脚本执行：下一子任务启用，本版本不产生任何调用 -->
+      <!-- 脚本执行：主世界运行 Agent 代码；默认关闭，可要求逐次确认 -->
       <section class="mt-3 rounded-lg border border-neutral-200 bg-white">
         <div class="flex items-center gap-3 px-4 py-3.5">
           <SquareTerminal class="h-4 w-4 shrink-0 text-neutral-500" />
           <div class="min-w-0 flex-1">
             <p class="text-[13px] font-medium text-neutral-800">脚本执行</p>
             <p class="mt-0.5 text-[11px] text-neutral-500">
-              下一子任务启用；当前版本不执行脚本。
+              允许 Agent 在共享为「允许操作」的标签主世界运行代码；默认关闭。
             </p>
           </div>
-          <NSwitch :value="store.settings.evalEnabled" disabled />
+          <NSwitch
+            :value="store.settings.evalEnabled"
+            :loading="saving"
+            :disabled="controlsDisabled"
+            @update:value="onToggleEval"
+          />
+        </div>
+        <div class="flex items-center gap-3 border-t border-neutral-100 px-4 py-3.5">
+          <div class="min-w-0 flex-1 pl-7">
+            <p class="text-[13px] font-medium text-neutral-800">每次运行前确认</p>
+            <p class="mt-0.5 text-[11px] text-neutral-500">
+              先展示完整代码再执行；120 秒无回答视为拒绝，拒绝后 15 秒内不再询问。
+            </p>
+          </div>
+          <NSwitch
+            :value="store.settings.evalApprovalOn"
+            :loading="saving"
+            :disabled="controlsDisabled || !store.settings.evalEnabled"
+            @update:value="onToggleEvalApproval"
+          />
+        </div>
+      </section>
+
+      <section
+        v-if="store.settings.evalEnabled"
+        class="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3"
+      >
+        <div class="flex items-start gap-2.5">
+          <ShieldAlert class="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+          <div class="min-w-0 text-[11px] leading-relaxed text-amber-800">
+            <p class="font-medium">脚本能读写该站点在本机保存的数据</p>
+            <p class="mt-1">
+              代码在页面自己的运行环境里执行，可以读取页面 DOM、Cookie 与 localStorage，
+              也可以发起同源请求。CSP 只约束页面资源加载，不是这里的边界。
+            </p>
+            <p class="mt-1">
+              默认不逐条确认，是为了让 Agent 在一次任务里连续完成多步；
+              需要把每段代码都看一遍时，打开「每次运行前确认」。
+            </p>
+          </div>
         </div>
       </section>
 
@@ -153,9 +200,10 @@ function onDefaultGrant(value: string): Promise<void> {
         <div class="flex items-start gap-2.5">
           <ShieldAlert class="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
           <div class="min-w-0 text-[11px] leading-relaxed text-amber-800">
-            <p class="font-medium">Agent 读取页面需要按站点逐个授权</p>
+            <p class="font-medium">Agent 操作页面需要按站点逐个授权</p>
             <p class="mt-1">
-              共享后可读取页面快照、控制台日志与截图；写入/点击能力尚未开放。
+              共享为「可读」后可读取快照、控制台日志与截图；「允许操作」还可点击、输入、
+              选择与执行脚本（需同时开启脚本执行）。
             </p>
           </div>
         </div>

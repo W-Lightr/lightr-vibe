@@ -50,9 +50,15 @@ function hideShown(): void {
   void browserService.setVisible(tabId, false).catch(() => {})
 }
 
-/** 一次 show 是否仍然有效（未切标签、未折叠、未卸载）。 */
+/** 一次 show 是否仍然有效（未切标签、未折叠、未挂起、未卸载）。 */
 function stillValid(target: string): boolean {
-  return !disposed && store.activeTabId === target && workspace.inspectorVisible && !!slot.value
+  return (
+    !disposed &&
+    !store.surfaceSuspended &&
+    store.activeTabId === target &&
+    workspace.inspectorVisible &&
+    !!slot.value
+  )
 }
 
 function schedule(): void {
@@ -65,7 +71,7 @@ function sync(): void {
   frame = 0
   const el = slot.value
   const tabId = store.activeTabId
-  if (!el || !tabId || !workspace.inspectorVisible) {
+  if (!el || !tabId || !workspace.inspectorVisible || store.surfaceSuspended) {
     hideShown()
     return
   }
@@ -133,6 +139,16 @@ watch(
 watch(() => workspace.rightWidth, schedule)
 watch(() => workspace.leftWidth, schedule)
 watch(() => workspace.sidebarVisible, schedule)
+// 确认卡 / 工具栏弹层出现或消失：立即隐藏原生表面，关闭后重新测量并恢复。
+watch(
+  () => store.surfaceSuspended,
+  (suspended) => {
+    if (!native) return
+    if (suspended) hideShown()
+    last = null
+    schedule()
+  },
+)
 watch(
   () => workspace.inspectorVisible,
   (visible) => {

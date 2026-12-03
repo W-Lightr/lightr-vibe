@@ -88,9 +88,12 @@ pub struct BrowserSettings {
     /// 标签在 `browser_open_tab` 返回前立即套用，弹窗不套用。
     #[serde(default)]
     pub default_agent_grant: GrantLevel,
-    /// 脚本执行占位：只持久化，不接任何执行路径（PRD R8）。
+    /// 脚本执行：页面主世界运行代码，默认关闭（design §6）。
     #[serde(default)]
     pub eval_enabled: bool,
+    /// 每次执行脚本前是否弹确认卡；默认关闭（design §6.6）。
+    #[serde(default)]
+    pub eval_approval_on: bool,
     /// `browser_snapshot` 未显式传 `maxChars` 时的默认预算。
     #[serde(default = "snapshot_default")]
     pub snapshot_max_chars: usize,
@@ -104,6 +107,7 @@ impl Default for BrowserSettings {
             tools_enabled: false,
             default_agent_grant: GrantLevel::None,
             eval_enabled: false,
+            eval_approval_on: false,
             snapshot_max_chars: snapshot_default(),
         }
     }

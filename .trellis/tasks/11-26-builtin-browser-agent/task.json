@@ -3,7 +3,7 @@
   "name": "builtin-browser-agent",
   "title": "内置浏览器与 Agent 控制",
   "description": "在 lightr-vibe 内嵌可被 Agent 读取与操作的浏览器：原生子 webview、隔离世界、授权模型、MCP 工具组。",
-  "status": "planning",
+  "status": "done",
   "dev_type": null,
   "scope": null,
   "package": null,
@@ -11,7 +11,7 @@
   "creator": "lightr",
   "assignee": "lightr",
   "createdAt": "2026-11-26",
-  "completedAt": null,
+  "completedAt": "2026-12-03",
   "branch": null,
   "base_branch": "main",
   "worktree_path": null,
@@ -25,6 +25,6 @@
   ],
   "parent": null,
   "relatedFiles": [],
-  "notes": "",
+  "notes": "子任务 browser-read-grant 与 browser-act-eval 均完成并归档；内置浏览器 + Agent 读/动作/eval 闭环。",
   "meta": {}
 }

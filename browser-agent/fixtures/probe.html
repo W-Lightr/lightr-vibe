@@ -3,15 +3,96 @@
   <head>
     <meta charset="utf-8" />
     <title>Lightr agent probe</title>
+    <style>
+      #stretched::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+      }
+    </style>
   </head>
   <body>
     <main>
       <h1>Agent probe</h1>
       <p>Fixture for the aria snapshot probe.</p>
-      <button id="save">Save changes</button>
-      <a id="details" href="#details">Details</a>
-      <label for="name">Name</label>
-      <input id="name" type="text" aria-label="Name" />
+
+      <section id="act">
+        <button id="count" onclick="this.dataset.n = Number(this.dataset.n || 0) + 1">
+          Count
+        </button>
+        <form
+          id="form"
+          onsubmit="event.preventDefault(); this.dataset.submitted = document.getElementById('name').value"
+        >
+          <label for="name">Name</label>
+          <input id="name" type="text" aria-label="Name" />
+          <button type="submit" id="save">Save changes</button>
+        </form>
+        <label for="size">Size</label>
+        <select id="size" aria-label="Size">
+          <option value="s">Small</option>
+          <option value="m" selected>Medium</option>
+          <option value="l">Large</option>
+          <option value="x" disabled>Disabled</option>
+        </select>
+        <div id="note" contenteditable="true" role="textbox" aria-label="Note">draft</div>
+        <button id="hover" style="width: 80px; height: 24px" onmouseover="this.dataset.hovered = '1'">
+          Hover target
+        </button>
+        <button id="disabled" disabled>Disabled button</button>
+        <input id="readonly" readonly value="locked" aria-label="Locked" />
+        <button id="hideAfter">Hide after snapshot</button>
+        <div style="position: relative; height: 60px">
+          <button id="under">Under</button>
+          <div id="veil" style="position: absolute; inset: 0; background: rgba(0, 0, 0, 0.2)"></div>
+        </div>
+        <a id="details" href="#details">Details</a>
+      </section>
+
+      <section id="reach">
+        <article id="post" style="position: relative; background: #eee; height: 40px">
+          <h2
+            id="sronly"
+            style="
+              position: absolute;
+              width: 1px;
+              height: 1px;
+              margin: -1px;
+              overflow: hidden;
+              clip: rect(0, 0, 0, 0);
+              white-space: nowrap;
+            "
+          >
+            Posted by ada
+          </h2>
+          <p>post body</p>
+        </article>
+        <div id="blocker" style="position: relative; background: #eee; height: 40px">
+          <h2
+            id="clipped"
+            style="position: absolute; clip-path: inset(50%); width: 120px; height: 20px"
+          >
+            Clipped heading
+          </h2>
+        </div>
+        <div id="legacy" style="position: relative; background: #eee; height: 40px">
+          <h2 id="oldclip" style="position: absolute; clip: rect(0, 0, 0, 0); width: 120px; height: 20px">
+            Legacy clipped
+          </h2>
+        </div>
+        <div id="partly" style="position: relative; height: 60px">
+          <button id="peeking" style="clip-path: inset(0 0 30% 0); width: 120px; height: 40px">
+            Peeking
+          </button>
+        </div>
+        <div id="stretched" style="position: relative; height: 40px; background: #f6f6f6">
+          <a id="inside" href="#stretched-went">Stretched</a>
+        </div>
+        <h2 id="offleft" style="position: absolute; left: -9999px; width: 200px; height: 20px; overflow: hidden">
+          Parked off to the left
+        </h2>
+      </section>
+
       <ul>
         <li>Alpha</li>
         <li>Beta</li>

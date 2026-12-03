@@ -3,7 +3,7 @@
   "name": "browser-act-eval",
   "title": "浏览器动作与脚本",
   "description": "Agent 操作页面：ref/generation 动作引擎、五个动作工具、导航与开关标签、可信输入，以及 browser_eval 双门禁。",
-  "status": "in_progress",
+  "status": "done",
   "dev_type": null,
   "scope": null,
   "package": null,
@@ -11,7 +11,7 @@
   "creator": "lightr",
   "assignee": "lightr",
   "createdAt": "2026-11-26",
-  "completedAt": null,
+  "completedAt": "2026-12-03",
   "branch": "feat/skills-mcp-management",
   "base_branch": "main",
   "worktree_path": null,
@@ -21,6 +21,6 @@
   "children": [],
   "parent": "11-26-builtin-browser-agent",
   "relatedFiles": [],
-  "notes": "",
+  "notes": "A–G 核心路径人工验收全部通过，无阻断性缺陷。期间修复 companion_bridge::classify 漏工具导致的 unknown_tool、共享菜单被原生表面遮挡；按用户反馈把 eval 确认卡改为居中弹层。自动化门禁全绿（cargo test 349、browser-mcp 17、vue-tsc、pnpm build）。待提交后归档。",
   "meta": {}
 }

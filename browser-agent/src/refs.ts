@@ -9,6 +9,13 @@ export interface RefEntry {
   generation: string
 }
 
+/** Why a ref could not be resolved, for the agent's stale vocabulary. */
+export type RefMiss = 'generation' | 'refs-replaced' | 'element-gone'
+
+export type RefLookup =
+  | { ok: true; element: Element }
+  | { ok: false; reason: RefMiss }
+
 export class RefTable {
   private entries = new Map<string, RefEntry>()
 
@@ -20,15 +27,21 @@ export class RefTable {
   }
 
   /**
-   * Resolve a ref only against the snapshot generation it was issued for.
-   * `isConnected` filters elements removed by the page after the snapshot.
+   * Resolve a ref with the reason it failed, so the world can tell an older
+   * snapshot from an element that has left the page.
    */
-  resolve(generation: string, ref: string): Element | null {
+  lookup(generation: string, ref: string): RefLookup {
     const entry = this.entries.get(ref)
-    if (!entry) return null
-    if (entry.generation !== generation) return null
-    if (!entry.element.isConnected) return null
-    return entry.element
+    if (!entry) return { ok: false, reason: 'refs-replaced' }
+    if (entry.generation !== generation) return { ok: false, reason: 'generation' }
+    if (!entry.element.isConnected) return { ok: false, reason: 'element-gone' }
+    return { ok: true, element: entry.element }
+  }
+
+  /** Resolve a ref only against the snapshot generation it was issued for. */
+  resolve(generation: string, ref: string): Element | null {
+    const found = this.lookup(generation, ref)
+    return found.ok ? found.element : null
   }
 
   clear(): void {

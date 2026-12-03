@@ -6,9 +6,12 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, WebviewWindow};
 
+use super::act::{self, ActionOutcome, ActionRequest};
 use super::agent;
 use super::capture::{self, CaptureOptions, CaptureOutcome, CaptureTarget};
+use super::confirm::EvalGate;
 use super::console::{self, ConsoleOptions, ConsoleReadout};
+use super::eval::{self, EvalOutcome};
 use super::events;
 use super::listener;
 use super::policy;
@@ -189,6 +192,11 @@ pub async fn browser_close(app: AppHandle, tab_id: String) -> Result<(), Browser
 
 /// `browser_close` 的可复用核心。幂等：标签不存在也返回成功。
 pub fn close_core(app: &AppHandle, tab_id: &str) -> Result<(), BrowserCommandError> {
+    // 关闭标签时让挂在它上面的 eval 确认立刻按拒绝收尾（design §12）：
+    // 否则等待线程要站满 120 秒，期间还占着全局单槽。
+    if let Some(gate) = app.try_state::<EvalGate>() {
+        gate.abandon_tab(tab_id);
+    }
     let registry = app.state::<BrowserRegistry>();
     if let Some(tab) = registry.take(tab_id) {
         if let Some(surface) = tab.surface {
@@ -499,6 +507,51 @@ fn grant_sync(
     };
     events::emit_state(app, state.clone());
     Ok(state)
+}
+
+/// 对当前页面的一个 ref 执行动作（click / hover / type / press / select）。
+///
+/// 返回 `ActionOutcome` 而不是 `Result`：授权、stale、引擎失败都是业务结果，
+/// 由 MCP 层放进 `result` 内，前端可直接读字段。
+#[tauri::command]
+pub async fn browser_agent_act(
+    app: AppHandle,
+    tab_id: String,
+    generation: String,
+    r#ref: Option<String>,
+    action: ActionRequest,
+) -> ActionOutcome {
+    tauri::async_runtime::spawn_blocking(move || {
+        act::agent_act_core(&app, &tab_id, &generation, r#ref.as_deref(), action)
+    })
+    .await
+    .unwrap_or_else(|e| {
+        ActionOutcome::failure(
+            "browser_action_failed",
+            format!("动作任务失败：{e}"),
+            act::Fidelity::Synthetic,
+        )
+    })
+}
+
+/// 在页面主世界执行一段函数体代码。
+///
+/// 返回 `EvalOutcome` 而不是 `Result`：门禁、超时、确认、地址扣留都是业务
+/// 结果，由前端/MCP 直接读字段。
+#[tauri::command]
+pub async fn browser_agent_eval(app: AppHandle, tab_id: String, code: String) -> EvalOutcome {
+    tauri::async_runtime::spawn_blocking(move || eval::agent_eval_core(&app, &tab_id, &code))
+        .await
+        .unwrap_or_else(|e| {
+            EvalOutcome::failure("browser_action_failed", format!("脚本任务失败：{e}"), None)
+        })
+}
+
+/// 前端回答一次 eval 确认。未知/已超时的 requestId 静默成功。
+#[tauri::command]
+pub fn browser_eval_decide(app: AppHandle, request_id: String, accept: bool) {
+    let gate = app.state::<EvalGate>();
+    gate.decide(&request_id, accept);
 }
 
 /// 读取当前页面 aria 快照（YAML）。

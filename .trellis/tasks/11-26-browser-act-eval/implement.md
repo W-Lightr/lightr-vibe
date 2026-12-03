@@ -301,6 +301,17 @@ pnpm dev:tauri
 
 **Gate G6**：`pnpm build` 通过（`vue-tsc` 严格模式是唯一前端类型门）；上述 7 条手工路径全部通过；确认卡不在页面内容之上（原生表面确实隐藏）。
 
+### Phase 6 完成记录（2026-12-02）
+
+- 新增 `BrowserEvalConfirm.vue`（props `request`/`busy`，emit `decide`；基于 `expiresAt` 的 1 秒倒计时，归零只回答一次；代码区 `max-h` / `overflow-auto` / `font-mono`）。
+- `BrowserPanel.vue`：请求匹配当前标签时，卡片顶替工具栏与原生表面；切走右栏页签时不丢弃请求，回来仍能看到卡片。
+- `RightPanel.vue`：收到请求自动展开检查器并切到 `browser` 页签（`browser.enabled` 为假时不动），确保卡片有处渲染。
+- 设置页启用 `evalEnabled` 与 `evalApprovalOn`，补充主世界 / 同源数据 / CSP 非边界 / 默认不逐条确认的风险文案。
+- `BrowserAgentAccess.vue` 增加 6 个动作标签，菜单标题改为「Agent 活动」。
+- `pnpm build` 通过；`src/types`、`services`、`stores` 与 `browserMock` 双通道齐备。
+
+> 7 条手工路径中，卡片渲染、倒计时、拒绝/允许/超时/关标签的界面行为仍列入 Phase 8 人工复核（见 `acceptance.md`）。
+
 **回滚点 R6**：删除组件与订阅，eval 仍可经 MCP 在 `evalApprovalOn=false` 下使用。
 
 ---
@@ -330,6 +341,16 @@ pnpm dev:tauri
 ```
 
 **Gate G7**：单测全绿；Windows 上 `isTrusted` 实测为 true，且一次点击只触发一次计数（无双事件）。
+
+### Phase 7 完成记录（2026-12-02）
+
+- `surface.rs`：`PointerButton` / `PointerGesture` / `PointerDelivery`，`supports_trusted_input()`（Windows 子表面 true）与 `dispatch_pointer`。
+- `surface_child.rs` + `shim/windows.rs`：CDP `Input.dispatchMouseEvent`，Move → `mouseMoved`；Click → 移动后逐击 `mousePressed`/`mouseReleased`（`buttons` 抬起归零、`clickCount` 1..=3）；步骤串行，首步失败 `NotDelivered`，之后失败 `Partial`，发不出去则等超时按 `Partial`。
+- `act.rs`：`locate` → 复核 stale/grant → 投递（5 秒有界）；`Delivered` 直接 `fidelity=trusted` 不调世界 `act`；`NotDelivered` 再复核后合成并写「受信输入投递失败，已回退为合成事件」；`Partial`/超时 → `browser_action_failed`，不重试；标签不可见或非 Windows 直接合成。
+- 单测：`trusted_eligible` 矩阵、`is_pointer`、locate 脚本转义；`cargo test browser::act` 10/10。
+- `browser_tools_schema.json` 五处结果说明补充 `fidelity=trusted` 的可能。
+
+> Windows 真机 `isTrusted` 与「单次点击只 +1」的实测（Gate G7 后半）列入 Phase 8 人工复核（`acceptance.md` §2 AC9）。
 
 **回滚点 R7**：`supports_trusted_input()` 恒 `false`，自动全走合成；接口保留。
 
@@ -365,6 +386,14 @@ cd src-tauri
 cargo check
 cargo test
 ```
+
+### Phase 8 状态（2026-12-02）
+
+- 自动化门禁全部通过：`browser:agent:check`、`browser:agent:probe`、`pnpm build`、`cargo check --all-targets`、`cargo test`、`smoke:browser-mcp`、`smoke:ask-mcp`。
+- 新建手工夹具 `public/browser-agent/e2e.html`（与 probe 元素对齐，右侧实时显示计数/右键/双击/悬停/提交/焦点/选中值/滚动/最近事件/`isTrusted`）。
+- PRD AC1–AC14 的逐条结论、design §10 的 13 项契约核对、已知残留见 `.trellis/tasks/11-26-browser-act-eval/acceptance.md`。
+- 关标签与 eval 确认并发：`EvalGate::abandon_tab` 让等待中的确认立刻按拒绝收尾（15 秒冷却），不再占满 120 秒。
+- **未完成**：需要在真实 WebView2 上人工复核的界面项（AC1/AC3/AC5/AC7/AC8/AC9 及 G7 的 `isTrusted`）。因此 `task.json` 保持 `in_progress`，不归档。
 
 **Gate G8（最终 gate）**：全绿 + AC 清单逐条勾选 + 人工抽查无契约漂移（design §10 的 13 项核对表逐项确认）。通过后更新任务状态为 `done` 并提交。
 
@@ -403,3 +432,21 @@ cargo test
 - [ ] 未共享标签的任何工具返回都不含 title/url/origin。
 - [ ] 确认卡出现时原生表面确实隐藏，批准/拒绝/超时/关闭标签后都恢复。
 - [ ] `git diff` 不含父任务文档、不含子任务 1/2 的无关改动、不含调试残留。
+
+---
+
+## 追加修复（手工验收发现）
+
+**症状**：真实会话里 `browser_snapshot` 成功，但 `browser_click` / `browser_hover` / `browser_type` / `browser_press_key` / `browser_select_option` / `browser_eval` 一律返回 `unknown_tool`。
+
+**根因**：伴生进程 `tools/list` 直接返回 schema 里全部 13 个工具，所以 Agent 能看到并调用；但回连主进程时 `acp/companion_bridge.rs::classify` 的工具名白名单只列到 7 个读/导航工具，新增的 6 个工具在鉴权阶段就被判成 `Rejection::UnknownTool`，请求根本没进入 `browser::mcp::call_tool`。
+
+**修复**：`classify` 补齐 6 个工具名；新增回归测试 `classify_covers_every_browser_schema_tool`，直接解析 `browser_tools_schema.json` 断言每个工具都能分类为 `(Browser, Dispatch::Browser)`，防止两份清单再次漂移。
+
+**门禁**：`cargo test` 349 passed（+1），`lightr-browser-mcp` 17 passed。
+
+### 追加调整：「逐条确认」改为居中弹层
+
+- 背景：原实现让确认卡顶替工具栏与原生表面，用户反馈占满整个浏览器页面。
+- 现状：BrowserPanel 保留工具栏，确认卡通过遮罩层绝对定位居中浮在表面区上；BrowserEvalConfirm 从整页布局改为 max-w-md 白底圆角卡片，代码区 max-h-60 滚动。
+- 不变：surfaceSuspended 仍在请求期间隐藏原生表面（HTML 无法盖住子 webview），确认 / 拒绝 / 超时 / busy / 关标签的状态机与 confirm.rs 完全不动。

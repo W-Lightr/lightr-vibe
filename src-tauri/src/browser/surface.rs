@@ -6,6 +6,35 @@ use std::fmt;
 use super::surface_child::{ChildError, ChildHandle, SurfaceMetrics};
 use super::types::Bounds;
 
+/// 受信指针的鼠标键；与 `act::Button` 有意分开，surface 不依赖动作语义。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PointerButton {
+    Left,
+    Right,
+}
+
+/// 在视口 CSS 像素坐标上投递的一次真实指针手势（design §7.1）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PointerGesture {
+    Move { x: f64, y: f64 },
+    Click {
+        x: f64,
+        y: f64,
+        button: PointerButton,
+        /// 1 = 单击，2 = 双击（最多 3）。
+        count: u8,
+    },
+}
+
+/// `NotDelivered` 才允许调用方回退合成；`Partial` 表示页面可能已经看到部分
+/// 事件，再合成一次会变成双事件。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PointerDelivery {
+    Delivered,
+    NotDelivered,
+    Partial,
+}
+
 #[derive(Debug, Clone)]
 pub struct SurfaceError(pub String);
 
@@ -113,6 +142,36 @@ impl BrowserSurface {
     ) -> Result<(), SurfaceError> {
         match self {
             BrowserSurface::Child(handle) => Ok(handle.eval_raw_in_world(expression, callback)?),
+        }
+    }
+
+    /// 在页面默认主世界求值；只有 `browser_eval` 使用。
+    pub fn eval_in_page(
+        &self,
+        expression: &str,
+        callback: impl Fn(Result<String, String>) + Send + 'static,
+    ) -> Result<(), SurfaceError> {
+        match self {
+            BrowserSurface::Child(handle) => Ok(handle.eval_in_page(expression, callback)?),
+        }
+    }
+
+    /// 当前平台是否有真实的指针投递通道。只有 Windows 子 webview 有；
+    /// 关闭时动作一律走脚本合成。
+    pub fn supports_trusted_input(&self) -> bool {
+        match self {
+            BrowserSurface::Child(_) => cfg!(target_os = "windows"),
+        }
+    }
+
+    /// 投递真实指针；`done` 听到最终结果。
+    pub fn dispatch_pointer(
+        &self,
+        gesture: PointerGesture,
+        done: impl FnOnce(PointerDelivery) + Send + 'static,
+    ) -> Result<(), SurfaceError> {
+        match self {
+            BrowserSurface::Child(handle) => Ok(handle.dispatch_pointer(gesture, done)?),
         }
     }
 

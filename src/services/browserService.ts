@@ -6,8 +6,11 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import {
   BROWSER_ACTIVITY_EVENT,
+  BROWSER_EVAL_REQUEST_EVENT,
   BROWSER_SETTINGS_EVENT,
   BROWSER_STATE_EVENT,
+  type ActionOutcome,
+  type ActionRequest,
   type Bounds,
   type BrowserActivity,
   type BrowserSettings,
@@ -15,6 +18,8 @@ import {
   type BrowserTabState,
   type CaptureOutcome,
   type ConsoleReadout,
+  type EvalOutcome,
+  type EvalRequestEvent,
   type GrantLevel,
   type PageSnapshot,
   type TabKind,
@@ -156,6 +161,37 @@ export const browserService = {
   },
 
   /**
+   * 执行一次 Agent 动作。业务失败仍是正常返回（`ok:false` + slug），
+   * 只有命令本身不可用才 reject。
+   */
+  async agentAct(
+    tabId: string,
+    generation: string,
+    ref: string | undefined,
+    action: ActionRequest,
+  ): Promise<ActionOutcome> {
+    if (!isTauri()) return browserMock.agentAct(tabId, generation, ref, action)
+    return invoke<ActionOutcome>('browser_agent_act', {
+      tabId,
+      generation,
+      ref: ref ?? null,
+      action,
+    })
+  },
+
+  /** 在页面主世界执行函数体代码；门禁失败同样以 `EvalOutcome` 返回。 */
+  async agentEval(tabId: string, code: string): Promise<EvalOutcome> {
+    if (!isTauri()) return browserMock.agentEval(tabId, code)
+    return invoke<EvalOutcome>('browser_agent_eval', { tabId, code })
+  },
+
+  /** 回答一次逐条确认；未知/已超时的 requestId 静默成功。 */
+  async decideEval(requestId: string, accept: boolean): Promise<void> {
+    if (!isTauri()) return browserMock.decideEval(requestId, accept)
+    await invoke('browser_eval_decide', { requestId, accept })
+  },
+
+  /**
    * 订阅 `browser://state`，返回卸载函数。store 用模块级 initPromise 保证只订阅一次。
    */
   async onState(handler: (tab: BrowserTabState) => void): Promise<UnlistenFn> {
@@ -176,5 +212,11 @@ export const browserService = {
   async onActivity(handler: (activity: BrowserActivity) => void): Promise<UnlistenFn> {
     if (!isTauri()) return browserMock.onActivity(handler)
     return listen<BrowserActivity>(BROWSER_ACTIVITY_EVENT, (event) => handler(event.payload))
+  },
+
+  /** 订阅 eval 逐条确认请求；返回卸载函数。 */
+  async onEvalRequest(handler: (request: EvalRequestEvent) => void): Promise<UnlistenFn> {
+    if (!isTauri()) return browserMock.onEvalRequest(handler)
+    return listen<EvalRequestEvent>(BROWSER_EVAL_REQUEST_EVENT, (event) => handler(event.payload))
   },
 }

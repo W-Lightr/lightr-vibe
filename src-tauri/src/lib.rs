@@ -156,6 +156,12 @@ pub fn run() {
             #[cfg(target_os = "windows")]
             browser::commands::browser_agent_grant,
             #[cfg(target_os = "windows")]
+            browser::commands::browser_agent_act,
+            #[cfg(target_os = "windows")]
+            browser::commands::browser_agent_eval,
+            #[cfg(target_os = "windows")]
+            browser::commands::browser_eval_decide,
+            #[cfg(target_os = "windows")]
             browser::commands::browser_agent_snapshot,
             #[cfg(target_os = "windows")]
             browser::commands::browser_agent_console,
@@ -174,6 +180,7 @@ pub fn run() {
                 use tauri::Manager;
                 browser::init_main_thread();
                 app.manage(browser::registry::BrowserRegistry::default());
+                app.manage(browser::confirm::EvalGate::new());
             }
             // 自动化调度引擎：拿独占锁 -> boot 恢复 -> spawn 主循环。
             // 拿不到锁时不驱动（CRUD 仍可用），见 design 5.1/5.2。

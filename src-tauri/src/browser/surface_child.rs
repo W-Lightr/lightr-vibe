@@ -19,6 +19,7 @@ use tauri_runtime_wry::wry::WebContext;
 use tauri_runtime_wry::wry::{self, dpi, NewWindowResponse, PageLoadEvent, Rect, WebViewBuilder};
 
 use super::shim::windows as shim;
+use super::surface::{PointerDelivery, PointerGesture};
 use super::{hooks, policy, profile};
 
 thread_local! {
@@ -295,6 +296,17 @@ impl ChildHandle {
             .map_err(ChildError::Op)
     }
 
+    /// 在页面默认主世界求值（`browser_eval`）。不经过隔离世界。
+    pub fn eval_in_page(
+        &self,
+        expression: &str,
+        callback: impl Fn(Result<String, String>) + Send + 'static,
+    ) -> Result<(), ChildError> {
+        let expression = expression.to_string();
+        self.with(move |wv| shim::eval_in_page(wv, &expression, callback))?
+            .map_err(ChildError::Op)
+    }
+
     /// 不套 JSON 信封，直接求值（安装脚本包）。
     pub fn eval_raw_in_world(
         &self,
@@ -303,6 +315,16 @@ impl ChildHandle {
     ) -> Result<(), ChildError> {
         let expression = expression.to_string();
         self.with(move |wv| shim::eval_raw_in_world(wv, &expression, callback))?
+            .map_err(ChildError::Op)
+    }
+
+    /// 投递真实指针事件（`browser_agent_act` 的受信路径）。
+    pub fn dispatch_pointer(
+        &self,
+        gesture: PointerGesture,
+        done: impl FnOnce(PointerDelivery) + Send + 'static,
+    ) -> Result<(), ChildError> {
+        self.with(move |wv| shim::dispatch_pointer(wv, gesture, done))?
             .map_err(ChildError::Op)
     }
 

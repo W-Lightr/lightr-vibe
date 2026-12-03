@@ -71,6 +71,17 @@ watch(
 onMounted(() => {
   void browser.initialize()
 })
+
+// eval 逐条确认：确认卡住在浏览器页签内，必须先把右栏和页签切过去，
+// 否则卡片无处渲染而原生表面仍可见。设置未开启浏览器时保持原页签。
+watch(
+  () => browser.pendingEvalRequest,
+  (request) => {
+    if (!request || !browser.enabled) return
+    workspace.inspectorVisible = true
+    workspace.rightTab = 'browser'
+  },
+)
 </script>
 
 <template>

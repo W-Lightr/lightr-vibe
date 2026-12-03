@@ -18,22 +18,28 @@
 //! - `mcp`           — 伴生 MCP 适配层：参数解析、core 路由与结果渲染
 //! - `read`          — 读取公共前缀：唯一 grant 检查点与隔离世界求值桥
 //! - `snapshot`      — 懒安装脚本包、aria 快照、宿主保护截断
+//! - `act`           — Agent 动作：宿主陈旧检查 + 隔离世界 `act` / 受信指针
+//! - `eval`          — `browser_eval`：双门禁、确认、主世界执行与结果扣留
+//! - `confirm`       — eval 逐条确认的全局单槽（120 秒超时、15 秒冷却）
 //! - `console`       — 每文档 200 行 console ring buffer
 //! - `capture`       — 视口/元素截图、裁剪缩放与体积重试
 //! - `activity`      — `browser://activity` 审计事件
 //! - `settings`      — `browser.json` 读写
 //! - `surface`       — `Send + Clone` 的表面句柄
 //! - `surface_child` — 主线程原生子 webview、`run_on_main`、生命周期
-//! - `shim`          — 平台能力（当前只有 Windows / WebView2 的 CDP 隔离世界）
+//! - `shim`          — 平台能力（Windows / WebView2 的 CDP 隔离世界、主世界求值、真实指针）
 //! - `hooks`         — 页面加载、标题、导航、console 的宿主侧处理
-//! - `events`        — `browser://state` / `browser://activity` / `browser://settings` 扇出
+//! - `events`        — `state` / `activity` / `settings` / `eval-request` 事件扇出
 //! - `commands`      — Tauri 命令
 
 pub mod activity;
+pub mod act;
 pub mod agent;
 pub mod capture;
 pub mod commands;
+pub mod confirm;
 pub mod console;
+pub mod eval;
 pub mod events;
 pub mod hooks;
 pub mod listener;

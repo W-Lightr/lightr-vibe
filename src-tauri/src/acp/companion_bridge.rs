@@ -141,7 +141,7 @@ pub fn unregister_tokens(conn_id: &str) {
 enum Dispatch {
     /// ask 业务：传给 `acp::handle_ask_tool` 的规范 kind（ask/delegate/status/cancel）。
     Ask(&'static str),
-    /// 浏览器工具：4C 接入 `browser::mcp::call_tool`；4B 仅识别用于 token 隔离。
+    /// 浏览器工具：交给 `browser::mcp::call_tool` 分派（读/导航/动作/eval）。
     Browser,
 }
 
@@ -170,7 +170,13 @@ fn classify(wire_kind: &str) -> Option<(CompanionKind, Dispatch)> {
         | "browser_screenshot"
         | "browser_open_tab"
         | "browser_navigate"
-        | "browser_close_tab" => Some((CompanionKind::Browser, Dispatch::Browser)),
+        | "browser_close_tab"
+        | "browser_click"
+        | "browser_hover"
+        | "browser_type"
+        | "browser_press_key"
+        | "browser_select_option"
+        | "browser_eval" => Some((CompanionKind::Browser, Dispatch::Browser)),
         _ => None,
     }
 }
@@ -429,6 +435,28 @@ mod tests {
             authorize(&map, "c1", "browser_console_messages", &browser),
             Ok(Dispatch::Browser)
         );
+    }
+
+    /// 回归：`classify` 的工具名清单必须与伴生进程暴露的 schema 完全一致。
+    /// 曾经漏掉动作工具与 eval，导致 `tools/list` 有 13 个工具，但真正调用时
+    /// 在鉴权阶段就被判成 `unknown_tool`。
+    #[test]
+    fn classify_covers_every_browser_schema_tool() {
+        let schema: Value = serde_json::from_str(include_str!("browser_tools_schema.json"))
+            .expect("browser_tools_schema.json is valid JSON");
+        let tools = schema
+            .get("tools")
+            .and_then(Value::as_array)
+            .expect("schema has tools array");
+        assert_eq!(tools.len(), 13, "schema 工具数量与 MCP 约定一致");
+        for tool in tools {
+            let name = tool.get("name").and_then(Value::as_str).unwrap();
+            assert_eq!(
+                classify(name),
+                Some((CompanionKind::Browser, Dispatch::Browser)),
+                "{name} 必须被 companion_bridge 识别为浏览器工具"
+            );
+        }
     }
 
     #[test]

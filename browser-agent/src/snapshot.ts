@@ -6,6 +6,7 @@ export const DEFAULT_MAX_CHARS = 40000
 
 export interface SnapshotInput {
   token: string
+  sequence: number
   epoch: number
   maxChars: number
 }
@@ -57,7 +58,7 @@ export function truncateByLine(text: string, maxChars: number): { text: string; 
 export function takeSnapshot(input: SnapshotInput): SnapshotOutput {
   const href = location.href
   const root = document.body ?? document.documentElement
-  const generation = formatGeneration(input.token, input.epoch)
+  const generation = formatGeneration(input.token, input.sequence, input.epoch)
   const aria = generateAriaTree(root, input.epoch)
   const full = renderAriaTree(aria, { ref: true })
   const cut = truncateByLine(full, input.maxChars)

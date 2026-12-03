@@ -17,8 +17,14 @@ $dummyArgs = '--socket 127.0.0.1:9 --token smoke --conn-id smoke'
 
 $initializeRequest = '{"jsonrpc":"2.0","id":"smoke-init","method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"smoke","version":"0.0.0"}}}'
 $toolsListRequest = '{"jsonrpc":"2.0","id":"smoke-tools-list","method":"tools/list","params":{}}'
-$unknownToolRequest = '{"jsonrpc":"2.0","id":"smoke-unknown-tool","method":"tools/call","params":{"name":"browser_click","arguments":{"tabId":"tab-1"}}}'
+$unknownToolRequest = '{"jsonrpc":"2.0","id":"smoke-unknown-tool","method":"tools/call","params":{"name":"browser_unknown","arguments":{}}}'
 $unpairedRefRequest = '{"jsonrpc":"2.0","id":"smoke-unpaired-ref","method":"tools/call","params":{"name":"browser_screenshot","arguments":{"tabId":"tab-1","ref":"18"}}}'
+$clickMissingGenerationRequest = '{"jsonrpc":"2.0","id":"smoke-click-missing-generation","method":"tools/call","params":{"name":"browser_click","arguments":{"tabId":"tab-1","ref":"s0e1"}}}'
+$typeMissingTextRequest = '{"jsonrpc":"2.0","id":"smoke-type-missing-text","method":"tools/call","params":{"name":"browser_type","arguments":{"tabId":"tab-1","generation":"g","ref":"s0e1"}}}'
+$pressMissingKeyRequest = '{"jsonrpc":"2.0","id":"smoke-press-missing-key","method":"tools/call","params":{"name":"browser_press_key","arguments":{"tabId":"tab-1","generation":"g"}}}'
+$selectEmptyValuesRequest = '{"jsonrpc":"2.0","id":"smoke-select-empty-values","method":"tools/call","params":{"name":"browser_select_option","arguments":{"tabId":"tab-1","generation":"g","ref":"s0e1","values":[]}}}'
+$evalMissingCodeRequest = '{"jsonrpc":"2.0","id":"smoke-eval-missing-code","method":"tools/call","params":{"name":"browser_eval","arguments":{"tabId":"tab-1"}}}'
+$evalBlankCodeRequest = '{"jsonrpc":"2.0","id":"smoke-eval-blank-code","method":"tools/call","params":{"name":"browser_eval","arguments":{"tabId":"tab-1","code":"   "}}}'
 $bridgeFailureRequest = '{"jsonrpc":"2.0","id":"smoke-bridge-failure","method":"tools/call","params":{"name":"browser_snapshot","arguments":{"tabId":"tab-1"}}}'
 $openTabMissingUrlRequest = '{"jsonrpc":"2.0","id":"smoke-open-missing-url","method":"tools/call","params":{"name":"browser_open_tab","arguments":{}}}'
 $longUrl = ('x' * 2049)
@@ -33,7 +39,13 @@ $expectedTools = @(
   'browser_screenshot',
   'browser_open_tab',
   'browser_navigate',
-  'browser_close_tab'
+  'browser_close_tab',
+  'browser_click',
+  'browser_hover',
+  'browser_type',
+  'browser_press_key',
+  'browser_select_option',
+  'browser_eval'
 )
 
 # MCP stdio is UTF-8 by spec. Windows PowerShell 5.1 decodes child stdout with
@@ -115,8 +127,8 @@ if ($init.result.serverInfo.name -ne 'lightr-browser') {
 # --- b. tools/list enabled -------------------------------------------------
 $list = Invoke-Companion -ToolsEnabled 'true' -Payload $toolsListRequest
 $names = @($list.result.tools | ForEach-Object { $_.name })
-if ($names.Count -ne 7) {
-  throw "tools/list (enabled) returned $($names.Count) tools, expected 7: $($names -join ', ')"
+if ($names.Count -ne 13) {
+  throw "tools/list (enabled) returned $($names.Count) tools, expected 13: $($names -join ', ')"
 }
 $missing = @($expectedTools | Where-Object { $_ -notin $names })
 if ($missing.Count -gt 0) {
@@ -185,5 +197,20 @@ if ($closeMissingId.error.code -ne -32602) {
   throw "browser_close_tab without tabId returned error code $($closeMissingId.error.code), expected -32602"
 }
 
+# --- k. action tools require generation / ref / text / key / values ------
+foreach ($case in @(
+  @{ Name = 'browser_click without generation'; Payload = $clickMissingGenerationRequest },
+  @{ Name = 'browser_type without text'; Payload = $typeMissingTextRequest },
+  @{ Name = 'browser_press_key without key'; Payload = $pressMissingKeyRequest },
+  @{ Name = 'browser_select_option with no values'; Payload = $selectEmptyValuesRequest },
+  @{ Name = 'browser_eval without code'; Payload = $evalMissingCodeRequest },
+  @{ Name = 'browser_eval with blank code'; Payload = $evalBlankCodeRequest }
+)) {
+  $result = Invoke-Companion -ToolsEnabled 'true' -Payload $case.Payload
+  if ($result.error.code -ne -32602) {
+    throw "$($case.Name) returned error code $($result.error.code), expected -32602"
+  }
+}
+
 Write-Host "Companion browser MCP smoke passed ($Configuration): $companion"
-Write-Host "  initialize / tools-list enabled($($names.Count)) / tools-list disabled(0) / unknown tool(-32602) / unpaired ref(-32602) / nav params(-32602) / bridge failure(isError)"
+Write-Host "  initialize / tools-list enabled($($names.Count)) / tools-list disabled(0) / unknown tool(-32602) / unpaired ref(-32602) / nav params(-32602) / action params(-32602) / bridge failure(isError)"

@@ -17,8 +17,10 @@ export interface BrowserSettings {
   toolsEnabled: boolean
   /** 用户新开标签首次提交可授权 origin 时套用的默认级别。 */
   defaultAgentGrant: GrantLevel
-  /** 脚本执行占位：只持久化，不接任何执行路径。 */
+  /** 脚本执行：页面主世界执行代码，默认关闭。 */
   evalEnabled: boolean
+  /** 每次执行脚本前是否弹确认卡；默认关闭（design §6.6）。 */
+  evalApprovalOn: boolean
   /** 快照未显式传 maxChars 时的默认预算。 */
   snapshotMaxChars: number
 }
@@ -30,6 +32,7 @@ export const DEFAULT_BROWSER_SETTINGS: BrowserSettings = {
   toolsEnabled: false,
   defaultAgentGrant: 'none',
   evalEnabled: false,
+  evalApprovalOn: false,
   snapshotMaxChars: 40000,
 }
 
