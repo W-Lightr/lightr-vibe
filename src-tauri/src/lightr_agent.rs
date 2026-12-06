@@ -187,9 +187,6 @@ pub fn write_settings(settings: &LightrAgentSettings) -> Result<(), String> {
 /// 运行时配置目录：`<GOOSE_PATH_ROOT>/config/lightr-runtime/`。
 /// goose 只扫描 `config/` 下的已知项（config.yaml / skills / prompts），该子目录不会干扰。
 const RUNTIME_DIR: &str = "lightr-runtime";
-/// 记录该会话当前选中的模型，便于设置变更时按同一模型重算限制（goose 忽略此键）。
-const RUNTIME_MODEL_KEY: &str = "LIGHTR_MODEL";
-
 /// 会话 id 只含 `[A-Za-z0-9-_]`（`ses-xxxx`）；防御性地替换其他字符，避免路径穿越。
 fn safe_conn_id(conn_id: &str) -> String {
     let mut out: String = conn_id
@@ -215,16 +212,58 @@ pub fn runtime_config_path(root: &Path, conn_id: &str) -> PathBuf {
         .join(format!("{}.json", safe_conn_id(conn_id)))
 }
 
-/// 写入某连接的运行时配置（原子写），返回文件路径。
-///
-/// 文件内容是 JSON（YAML 子集），goose 的 `Config::load()` 每次 `get_param` 都会
-/// 重新读取 `GOOSE_ADDITIONAL_CONFIG_FILES` → 改写后下一 turn 即生效。
-/// 未登记的模型不写限制键，保持 goose 自己的解析/默认值。
-pub fn write_runtime_config(
+/// 每会话运行时配置键：切换 UI 执行模式时同步给 goose。
+/// `auto` → `auto`；`confirm` / `plan` → `approve`（前端负责进一步窄化 plan 放行范围）。
+const RUNTIME_GOOSE_MODE_KEY: &str = "GOOSE_MODE";
+
+/// 记录该会话当前选中的模型，便于设置变更时按同一模型重算限制（goose 忽略此键）。
+const RUNTIME_MODEL_KEY: &str = "LIGHTR_MODEL";
+
+/// UI 执行模式 → goose 权限模式（Context7 goose 权限文档：auto / approve）。
+pub fn goose_mode_for_execution_mode(mode: &str) -> &'static str {
+    match mode {
+        "confirm" | "plan" => "approve",
+        _ => "auto",
+    }
+}
+
+/// Tauri command：把 UI 执行模式同步到所有活跃内置会话的运行时配置。
+#[tauri::command]
+pub fn lightr_set_approval_mode(mode: String) -> Result<(), String> {
+    let mut error: Option<String> = None;
+    for conn_id in crate::acp::lightr_agent_conn_ids() {
+        if let Err(e) = set_approval_mode_for(&conn_id, &mode) {
+            eprintln!("[lightr-agent] 同步执行模式失败 {conn_id}: {e}");
+            error.get_or_insert(e);
+        }
+    }
+    match error {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
+
+/// Tauri command：同步指定会话（建连时连接尚未进入活跃列表，需按 connId 写）。
+#[tauri::command]
+pub fn lightr_set_approval_mode_for_session(
+    conn_id: String,
+    mode: String,
+) -> Result<(), String> {
+    set_approval_mode_for(&conn_id, &mode)
+}
+
+fn goose_mode_from_value(value: &serde_json::Value) -> Option<&str> {
+    value
+        .get(RUNTIME_GOOSE_MODE_KEY)
+        .and_then(serde_json::Value::as_str)
+}
+
+fn write_runtime_config_parts(
     root: &Path,
     conn_id: &str,
     settings: &LightrAgentSettings,
     model: &str,
+    goose_mode: &str,
 ) -> Result<PathBuf, String> {
     let path = runtime_config_path(root, conn_id);
     let model = model.trim();
@@ -235,6 +274,11 @@ pub fn write_runtime_config(
             serde_json::Value::String(model.to_string()),
         );
     }
+    // goose 权限模式：经 GOOSE_ADDITIONAL_CONFIG_FILES 注入，每次读配置都会重载。
+    value.insert(
+        RUNTIME_GOOSE_MODE_KEY.to_string(),
+        serde_json::Value::String(goose_mode.to_string()),
+    );
     if let Some(limit) = settings.context_window_for(model) {
         value.insert(
             "GOOSE_CONTEXT_LIMIT".to_string(),
@@ -262,28 +306,83 @@ pub fn write_runtime_config(
     Ok(path)
 }
 
-/// 按当前设置 + 指定模型重写某连接的运行时配置（会话中途切模型时调用）。
+/// 写入某连接的运行时配置（原子写），返回文件路径。
+///
+/// 文件内容是 JSON（YAML 子集），goose 的 `Config::load()` 每次 `get_param` 都会
+/// 重新读取 `GOOSE_ADDITIONAL_CONFIG_FILES` → 改写后下一 turn 即生效。
+/// 未登记的模型不写限制键，保持 goose 自己的解析/默认值。
+pub fn write_runtime_config(
+    root: &Path,
+    conn_id: &str,
+    settings: &LightrAgentSettings,
+    model: &str,
+) -> Result<PathBuf, String> {
+    write_runtime_config_parts(root, conn_id, settings, model, "auto")
+}
+
+/// 按当前设置 + 指定模型重写某连接的运行时配置（新会话/重连时调用）。
 pub fn write_runtime_config_for(conn_id: &str, model: &str) -> Result<(), String> {
     let root = goose_root_dir()?;
     write_runtime_config(&root, conn_id, &read_settings(), model).map(|_| ())
 }
 
-/// 按最新设置重写某连接的运行时配置；模型沿用文件里记录的上次选择。
+/// 切模型时保留该会话已有权限模式，避免把 confirm 重置回 auto。
+pub fn write_runtime_config_for_preserving_mode(
+    conn_id: &str,
+    model: &str,
+) -> Result<(), String> {
+    let root = goose_root_dir()?;
+    let (_, goose_mode) = runtime_config_state(&root, conn_id);
+    write_runtime_config_parts(
+        &root,
+        conn_id,
+        &read_settings(),
+        model,
+        goose_mode.as_deref().unwrap_or("auto"),
+    )
+    .map(|_| ())
+}
+
+/// 读取已有运行时配置快照：模型 + goose 权限模式；文件缺失/损坏 → 空值。
+fn runtime_config_state(root: &Path, conn_id: &str) -> (String, Option<String>) {
+    let path = runtime_config_path(root, conn_id);
+    let value = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+    let Some(value) = value else {
+        return (String::new(), None);
+    };
+    let model = value
+        .get(RUNTIME_MODEL_KEY)
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    (model, goose_mode_from_value(&value).map(str::to_string))
+}
+
+/// 按最新设置重写某连接的运行时配置；模型/权限模式沿用文件里记录的上次选择。
 /// 供设置页保存后刷新“已打开的会话”使用（没有记录模型时只清空限制键）。
 pub fn refresh_runtime_config(conn_id: &str) -> Result<(), String> {
     let root = goose_root_dir()?;
-    let path = runtime_config_path(&root, conn_id);
-    let model = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-        .and_then(|value| {
-            value
-                .get(RUNTIME_MODEL_KEY)
-                .and_then(|model| model.as_str())
-                .map(str::to_string)
-        })
-        .unwrap_or_default();
-    write_runtime_config(&root, conn_id, &read_settings(), &model).map(|_| ())
+    let (model, goose_mode) = runtime_config_state(&root, conn_id);
+    write_runtime_config_parts(
+        &root,
+        conn_id,
+        &read_settings(),
+        &model,
+        goose_mode.as_deref().unwrap_or("auto"),
+    )
+    .map(|_| ())
+}
+
+/// 把 UI 执行模式同步到指定会话的运行时配置（goose 下次读配置即生效）。
+pub fn set_approval_mode_for(conn_id: &str, execution_mode: &str) -> Result<(), String> {
+    let root = goose_root_dir()?;
+    let (model, _) = runtime_config_state(&root, conn_id);
+    let goose_mode = goose_mode_for_execution_mode(execution_mode);
+    write_runtime_config_parts(&root, conn_id, &read_settings(), &model, goose_mode)?;
+
+    Ok(())
 }
 
 /// 把设置里的 provider 映射到 goose 各 provider 真正读取的环境变量。
@@ -401,8 +500,8 @@ fn apply_env_from(
         }
     }
 
-    // 窗口 / 输出上限不再走进程级环境变量（进程启动后无法修改），改走每会话运行时
-    // 配置文件：goose 每次读取配置都会重新加载，会话中途切模型也能即时生效。
+    // 窗口 / 输出上限与 goose 权限模式不再走进程级环境变量，改走每会话运行时
+    // 配置文件：goose 每次读取配置都会重新加载，会话中途切模型/执行模式也能即时生效。
     // 同时清掉可能从父进程继承的同名变量，保证文件是唯一来源。
     cmd.env_remove("GOOSE_CONTEXT_LIMIT");
     cmd.env_remove("GOOSE_MAX_TOKENS");
@@ -736,6 +835,35 @@ mod tests {
                 ))
             })
             .collect()
+    }
+
+    #[test]
+    fn goose_mode_maps_execution_modes() {
+        assert_eq!(goose_mode_for_execution_mode("auto"), "auto");
+        assert_eq!(goose_mode_for_execution_mode("confirm"), "approve");
+        assert_eq!(goose_mode_for_execution_mode("plan"), "approve");
+        assert_eq!(goose_mode_for_execution_mode("unknown"), "auto");
+    }
+
+    #[test]
+    fn write_runtime_config_includes_goose_mode() {
+        let root = std::env::temp_dir().join(format!(
+            "lightr-vibe-mode-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        let settings = LightrAgentSettings {
+            model: "coder390".into(),
+            ..LightrAgentSettings::default()
+        };
+        let path =
+            write_runtime_config_parts(&root, "ses-mode", &settings, "coder390", "approve").unwrap();
+        let json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        assert_eq!(json["GOOSE_MODE"], "approve");
+        assert_eq!(json["LIGHTR_MODEL"], "coder390");
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

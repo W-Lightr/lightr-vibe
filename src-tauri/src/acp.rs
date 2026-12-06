@@ -475,18 +475,22 @@ fn conns() -> &'static Mutex<HashMap<String, Arc<AcpConn>>> {
 /// 设置页保存后调用：按新配置重写所有内置引擎连接的运行时文件。
 /// goose 每次读取配置都会重新加载该文件，因此窗口/输出上限无需重启进程即可生效。
 pub fn refresh_lightr_runtime_configs() {
-    let ids: Vec<String> = conns()
-        .lock()
-        .unwrap()
-        .iter()
-        .filter(|(_, conn)| conn.engine == AgentType::LightrAgent)
-        .map(|(id, _)| id.clone())
-        .collect();
-    for id in ids {
+    for id in lightr_agent_conn_ids() {
         if let Err(error) = crate::lightr_agent::refresh_runtime_config(&id) {
             eprintln!("[lightr-agent] 刷新会话运行时配置失败 {id}: {error}");
         }
     }
+}
+
+/// 所有活跃内置引擎会话的连接 id（过滤死亡连接），供运行时配置同步使用。
+pub fn lightr_agent_conn_ids() -> Vec<String> {
+    conns()
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(_, conn)| conn.engine == AgentType::LightrAgent && !conn.dead.load(Ordering::SeqCst))
+        .map(|(id, _)| id.clone())
+        .collect()
 }
 
 /// 取指定会话的连接（不存在或已死亡返回 None）
@@ -1270,7 +1274,9 @@ fn sync_lightr_runtime_model(conn: &AcpConn, value: &Value) {
     let Some(model) = config_model_value(config_options_slice(value)) else {
         return;
     };
-    if let Err(error) = crate::lightr_agent::write_runtime_config_for(&conn.conn_id, model) {
+    if let Err(error) =
+        crate::lightr_agent::write_runtime_config_for_preserving_mode(&conn.conn_id, model)
+    {
         eprintln!(
             "[lightr-agent] 同步会话模型运行时配置失败 {}: {}",
             conn.conn_id, error
@@ -3317,7 +3323,9 @@ pub async fn acp_set_config(
         // 与下一 turn 的上下文解析（窗口）时会重新读取，无需重启进程。
         if conn.engine == AgentType::LightrAgent && config_id == "model" {
             if let Some(model) = value.as_str() {
-                if let Err(error) = crate::lightr_agent::write_runtime_config_for(&conn_id, model) {
+                if let Err(error) =
+                    crate::lightr_agent::write_runtime_config_for_preserving_mode(&conn_id, model)
+                {
                     eprintln!(
                         "[lightr-agent] 切换模型时写入运行时配置失败 {}: {}",
                         conn_id, error

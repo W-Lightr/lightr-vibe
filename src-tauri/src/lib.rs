@@ -104,6 +104,8 @@ pub fn run() {
             // 内置 Lightr Agent（goose-acp）：provider 设置读写 + 上游模型列表
             lightr_agent::lightr_agent_settings_get,
             lightr_agent::lightr_agent_settings_set,
+            lightr_agent::lightr_set_approval_mode,
+            lightr_agent::lightr_set_approval_mode_for_session,
             lightr_agent::lightr_agent_skills_dir,
             lightr_agent::lightr_agent_models_fetch,
             // 技能管理（task 11-25-skills-mcp-management Step 2）
