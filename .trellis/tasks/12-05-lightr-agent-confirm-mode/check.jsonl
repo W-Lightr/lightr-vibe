@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/frontend/index.md", "reason": "质量检查总览：本任务跨 Rust 配置、前端监听与 Tauri 桥接。"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "验证命令、类型安全与禁止模式，决定检查清单。"}
+{"file": ".trellis/spec/frontend/tauri-bridge.md", "reason": "核对新 command 的 Rust/TS 契约、错误语义与双通道约定。"}
+{"file": ".trellis/tasks/archive/2026-11/11-23-builtin-goose-acp/research/goose-acp-research.md", "reason": "核对内置引擎边界：不声明 fs/terminal、自带工具与运行时配置目录。"}
