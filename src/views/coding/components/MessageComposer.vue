@@ -70,7 +70,7 @@ const { pending: pendingQuestions } = useAcpQuestion()
 const questionQueue = computed(() =>
   pendingQuestions.value.filter((e) => e.connId === props.sessionId),
 )
-const { send, stop, setModel, setConfigOption, reconnect, reconnecting, ensureConnected, closeConnection, resolveContextWindow } =
+const { send, stop, setModel, setConfigOption, syncAcpMode, reconnect, reconnecting, ensureConnected, closeConnection, resolveContextWindow } =
   useConversation()
 const { healthOf, acpConnectingSessionIds, acpLiveSessionIds, refreshAcpStatus } = useAcpHealth()
 const message = useMessage()
@@ -282,14 +282,14 @@ async function onRefreshModels() {
 
 const modeOptions = EXECUTION_MODES.map((m) => ({ label: m.label, value: m.value }))
 
-/** 执行模式切换：内置 goose 需要同时改 ACP 会话级 mode（用现有 setConfigOption）。
- * 只在当前会话为内置引擎且已建连时调用；失败不阻断 UI 切换。 */
+/** 执行模式切换：同步到当前会话的 ACP mode（全引擎通用）。
+ * 按各引擎 configOptions 自适应选择值；失败静默，不阻断 UI 切换。 */
 watch(
   () => workspace.executionMode,
   (mode) => {
     const cur = session.value
-    if (cur?.engineId === 'lightr_agent' && cur.acpSessionId) {
-      void setConfigOption(props.sessionId, 'mode', mode === 'auto' ? 'auto' : 'approve').catch(() => undefined)
+    if (cur?.acpSessionId) {
+      void syncAcpMode(props.sessionId, cur.acpSessionId, mode).catch(() => undefined)
     }
   },
 )

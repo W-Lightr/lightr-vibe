@@ -103,3 +103,13 @@ workspace.executionMode (Pinia store)
 - 内置引擎 `setConfig('model', ...)` 成功后再次同步 mode（防止切模型回包重置）。
 - 用户切换执行模式时，在 `MessageComposer.vue` 里对当前内置会话调用 `setConfigOption('mode', ...)`。
 - 旧的文件写入与保留逻辑保留为启动期兜底，但不再作为让用户确认生效的主路径。
+
+## 全引擎 ACP mode 同步（用户实测 Claude/OpenCode 不生效后）
+
+用户实测 Claude / OpenCode 选择“需确认”后工具仍直接执行。根因：ACP mode 同步只限 `lightr_agent`，其他引擎未收到 `session/set_config_option(mode)`，自身保持自动权限模式，不发 `session/request_permission`。
+
+修正：
+- `syncAcpMode` 改为全引擎通用；通过 `configOptions.mode.options` 自适应选择 mode 值。
+- `auto` 优先 `auto/bypassPermissions/agent-full-access/full...`；`confirm/plan` 优先 `approve/default/read-only/agent/...`，排除自动放行类值。
+- `session/new` / `session/load` / 切模型后同步；UI 执行模式切换时对当前已建连会话同步。
+- 找不到合适 mode 值时不盲发，保留前端对已到达权限请求的处理。

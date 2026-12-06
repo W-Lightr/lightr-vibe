@@ -2634,3 +2634,15 @@ if revoked {
 - **Cause**: goose returns `mode` in `configOptions.currentValue`. Existing code copies it into `Session.mode` only, but goose also uses this per-session mode. If it is `auto`, UI `confirm` state is out of sync unless execution mode is explicitly synchronized after `session/new` / `session/load`.
 - **Fix**: after `session/new` / `session/load`, re-sync `workspace.executionMode` to built-in sessions using `setApprovalModeForSession` after model replay; do not derive UI execution mode from ACP response. Keep ACP `mode` as display-only metadata.
 - **Test**: connect a built-in session in `confirm` mode, force `session/new`, assert runtime config remains `GOOSE_MODE=approve`.
+
+## Scenario: Execution-mode to ACP mode sync (all engines)
+
+- **Trigger**: UI execution mode must be applied as engine session mode; otherwise Claude/OpenCode/Others can stay in their default auto mode and not emit `session/request_permission`.
+- **Contract**: `syncAcpMode(sessionId, acpSessionId, mode)` reads `session.configOptions` `mode` option and calls `acpService.setConfig(sessionId, acpSessionId, modeId, value)`.
+- **Value selection**: derive from the engine's advertised `mode.options`. For `auto`, prefer auto/full/bypass values. For `confirm`, prefer `default` / `approve` / `ask` / `permission` values, treat OpenCode-style `ask` as the primary approval mode, and explicitly exclude `plan`; for `plan`, prefer `plan` then read-only/agent-like values. Never hardcode engine-specific values unless options are missing and engine is `lightr_agent`.
+- **Call sites**: after `session/new`, after `session/load`, after successful `set_model`, and when UI execution mode changes for the current connected session.
+- **Fallback**: if no suitable option is found, no set_config is sent; frontend `useAcpPermission` still handles permission requests that actually arrive.
+
+### Diagnostic logging for ACP mode sync
+
+When debugging mode-permission issues, log a single structured `console.debug('[acp-mode] sync', ...)` at the sync boundary containing `sessionId`, `engineId`, `uiMode`, `modeId`, `current`, `available` values, and selected `wanted`. Log the `setConfig` result or warning on failure. Remove or downgrade these logs only after the engine-specific mode matrix is proven.

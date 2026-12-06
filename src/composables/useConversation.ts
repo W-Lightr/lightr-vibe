@@ -760,30 +760,83 @@ function ensureAcpSession(sessionId: string): Promise<string> {
   return task
 }
 
-/** UI 执行模式 → goose ACP mode。confirm/plan 都走 approve，由前端权限策略细化。 */
-function gooseAcpModeForExecutionMode(mode: ExecutionMode): string {
-  return mode === 'auto' ? 'auto' : 'approve'
+/** UI 执行模式 → ACP mode 值（按各引擎 configOptions.mode.options 自适应）。
+ * 找不到明确匹配时返回 null，避免向不支持该值的引擎盲发 set_config_option。 */
+function acpModeForExecutionMode(
+  option: AcpConfigOption | undefined,
+  engineId: string | undefined,
+  mode: ExecutionMode,
+): string | null {
+  const values = collectOptionValues(option?.options).filter(Boolean)
+  if (!values.length) {
+    // 内置 goose 的 mode 项在 probe 中可能缺失；沿用协议约定。
+    return engineId === 'lightr_agent' ? (mode === 'auto' ? 'auto' : 'approve') : null
+  }
+  if (mode === 'auto') {
+    const preferred = values.find((v) => /^(auto|autoaccept|bypasspermissions|agent-full-access|fullaccess|permissive|allowall)$/i.test(v))
+      ?? values.find((v) => /auto|full|bypass|permissive/i.test(v))
+    return preferred ?? null
+  }
+  if (mode === 'plan') {
+    const preferred = values.find((v) => /^(plan|planning|read-only|readonly|agent)$/i.test(v))
+      ?? values.find((v) => /plan|read.only|agent/i.test(v))
+      ?? values.find((v) => !/auto|bypass|full|permissive|allowall/i.test(v))
+    return preferred ?? null
+  }
+  // 部分引擎（如 OpenCode）没有 default/approve，用独立 “ask” 表示每次询问。
+  const askValue = values.find((v) => /^(ask|ask-user|askuser|ask-on-write|askonwrite)$/i.test(v))
+    ?? values.find((v) => /ask/i.test(v) && !/ask.*question|question.*ask/i.test(v))
+  if (askValue) return askValue
+  // confirm（需确认）：OpenCode 实际 ACP mode 可能使用 build / plan 等状态；
+  // 需确认应离开 build/autoaccept，优先选明确询问模式，其次选择非 build/plan 的受限模式。
+  const preferred = values.find((v) => /^(prompt|default|approve|approval|ask|permission|confirm)$/i.test(v))
+    ?? values.find((v) => /prompt|approve|permission|confirm|ask/i.test(v) && !/ask.*question|question.*ask/i.test(v))
+    ?? values.find((v) => /^(view|read|read-only|readonly|safe|restricted)$/i.test(v))
+    ?? values.find((v) => !/^(build|auto|autoaccept|bypasspermissions|full|permissive|allowall|plan)$/i.test(v))
+    ?? null
+  return preferred ?? null
 }
 
-/** 把 UI 执行模式同步为 goose 会话级 ACP mode（触发 session/request_permission 的关键）。 */
-async function syncLightrAcpMode(sessionId: string, acpSessionId: string, mode: ExecutionMode): Promise<void> {
+/** 将 UI 执行模式同步为会话级 ACP mode（触发 session/request_permission 的关键）。 */
+async function syncAcpMode(sessionId: string, acpSessionId: string, mode: ExecutionMode): Promise<void> {
+  console.info('[acp-mode] enter', { sessionId, acpSessionId, mode })
   const session = useSessionStore().get(sessionId)
-  if (!session) return
+  if (!session) {
+    console.warn('[acp-mode] no session', sessionId)
+    return
+  }
   const modeOpt = session.configOptions?.find((o) => o.id === 'mode' || o.category === 'mode')
-  const wanted = gooseAcpModeForExecutionMode(mode)
-  // 没有 mode 项也要按 goose 约定直接尝试 mode id。
+  const values = collectOptionValues(modeOpt?.options)
+  const wanted = acpModeForExecutionMode(modeOpt, session.engineId, mode)
+  console.info(
+    '[acp-mode] sync',
+    JSON.stringify({
+      sessionId,
+      engineId: session.engineId,
+      uiMode: mode,
+      modeId: modeOpt?.id ?? 'mode',
+      current: modeOpt?.currentValue,
+      available: values,
+      wanted,
+    }),
+  )
+  if (!wanted) return
   if (modeOpt && modeOpt.currentValue === wanted) return
   const modeId = modeOpt?.id ?? 'mode'
   try {
     const opts = await acpService.setConfig(sessionId, acpSessionId, modeId, wanted)
+    console.info('[acp-mode] setConfig result', sessionId, wanted, opts)
     if (opts) {
       const applied = opts.find((o) => o.id === 'mode' || o.category === 'mode')
       if (applied && typeof applied.currentValue === 'string') session.mode = applied.currentValue
+      const nextOpt = session.configOptions?.find((o) => o.id === 'mode' || o.category === 'mode')
+      if (nextOpt) session.configOptions = opts
     }
     const opt = session.configOptions?.find((o) => o.id === modeId)
     if (opt) opt.currentValue = wanted
-  } catch {
-    // 静默：模式同步失败不阻断建连/切模型；权限仍按前端策略答复实际到达的请求。
+  } catch (err) {
+    console.warn('[acp-mode] setConfig failed', sessionId, wanted, err)
+    // 静默给用户：模式同步失败不阻断建连/切模型；权限仍按前端策略答复实际到达的请求。
   }
 }
 
@@ -827,9 +880,7 @@ async function ensureAcpSessionInner(sessionId: string): Promise<string> {
         // 内置引擎：断连期间改过模型时，按当前选择覆盖 load 恢复的模型
         await replayPreferredModel(session, sessionId, loaded.sessionId)
         // goose 的 ACP mode 是会话级真实状态；load 后必须按 UI 执行模式对齐。
-        if (session.engineId === 'lightr_agent') {
-          await syncLightrAcpMode(sessionId, loaded.sessionId, useWorkspaceStore().executionMode)
-        }
+        await syncAcpMode(sessionId, loaded.sessionId, useWorkspaceStore().executionMode)
       }
       liveAcpSessions.add(sessionId)
       syncLiveSessions()
@@ -874,9 +925,7 @@ async function ensureAcpSessionInner(sessionId: string): Promise<string> {
     // session/new 每次都把 effort 重置为 default → 回放用户选择（失败绝不断言建连失败）
     await replayPreferredEffort(session, sessionId, created.sessionId)
     // session/new 会建立 goose 会话级 mode；随后按 UI 执行模式对齐。
-    if (session.engineId === 'lightr_agent') {
-      await syncLightrAcpMode(sessionId, created.sessionId, useWorkspaceStore().executionMode)
-    }
+    await syncAcpMode(sessionId, created.sessionId, useWorkspaceStore().executionMode)
   }
   liveAcpSessions.add(sessionId)
   syncLiveSessions()
@@ -1322,8 +1371,8 @@ export function useConversation() {
       const opts = await acpService.setConfig(sessionId, session.acpSessionId, configId, value)
       if (configId === 'model') session.model = value
       // goose 的 set_model 回包可能带回 mode；切模型后再按 UI 执行模式对齐一次。
-      if (configId === 'model' && session.engineId === 'lightr_agent') {
-        await syncLightrAcpMode(sessionId, session.acpSessionId, useWorkspaceStore().executionMode)
+      if (configId === 'model') {
+        await syncAcpMode(sessionId, session.acpSessionId, useWorkspaceStore().executionMode)
       }
       if (opts) {
         if (isEffort) {
@@ -1466,7 +1515,7 @@ export function useConversation() {
     void send(sessionId, content)
   }
 
-  return { send, stop, closeConnection, regenerate, editAndResend, setModel, setConfigOption, fork, reconnect, reconnecting, ensureConnected, resolveContextWindow, clearQueue }
+  return { send, stop, closeConnection, regenerate, editAndResend, setModel, setConfigOption, syncAcpMode, fork, reconnect, reconnecting, ensureConnected, resolveContextWindow, clearQueue }
 }
 
 /** ACP update 类型收窄辅助（组件/测试可复用） */
