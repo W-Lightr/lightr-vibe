@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/frontend/index.md", "reason": "前端 spec 总览：本任务涉及 Vue 组件、composable、Pinia store 与 Tauri 桥接，需按现有规范实施。"}
+{"file": ".trellis/spec/frontend/tauri-bridge.md", "reason": "新增 lightr_set_approval_mode Tauri command 与 TS 侧 invoke 封装，遵循现有桥接契约。"}
+{"file": ".trellis/spec/frontend/hook-guidelines.md", "reason": "在 composable/component 中同步执行模式到内置引擎，遵循现有异步与订阅模式。"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "executionMode 来自 Pinia workspace store，读取/监听方式需符合现有约定。"}
+{"file": ".trellis/tasks/archive/2026-11/11-23-builtin-goose-acp/research/goose-acp-research.md", "reason": "内置 goose-acp 的事实基础：目录隔离、自带 developer 工具、ACP 握手约束。"}

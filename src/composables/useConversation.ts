@@ -18,7 +18,7 @@ import type {
   AcpUpdate,
   AcpUpdateEvent,
 } from '../types/acp'
-import type { MessageErrorKind, ToolCall } from '../types/session'
+import type { ExecutionMode, MessageErrorKind, ToolCall } from '../types/session'
 import type { EngineWire } from '../types/engine'
 import { DEFAULT_ENGINE_WIRE } from '../types/engine'
 import { acpService } from '../services/acpService'
@@ -760,6 +760,33 @@ function ensureAcpSession(sessionId: string): Promise<string> {
   return task
 }
 
+/** UI 执行模式 → goose ACP mode。confirm/plan 都走 approve，由前端权限策略细化。 */
+function gooseAcpModeForExecutionMode(mode: ExecutionMode): string {
+  return mode === 'auto' ? 'auto' : 'approve'
+}
+
+/** 把 UI 执行模式同步为 goose 会话级 ACP mode（触发 session/request_permission 的关键）。 */
+async function syncLightrAcpMode(sessionId: string, acpSessionId: string, mode: ExecutionMode): Promise<void> {
+  const session = useSessionStore().get(sessionId)
+  if (!session) return
+  const modeOpt = session.configOptions?.find((o) => o.id === 'mode' || o.category === 'mode')
+  const wanted = gooseAcpModeForExecutionMode(mode)
+  // 没有 mode 项也要按 goose 约定直接尝试 mode id。
+  if (modeOpt && modeOpt.currentValue === wanted) return
+  const modeId = modeOpt?.id ?? 'mode'
+  try {
+    const opts = await acpService.setConfig(sessionId, acpSessionId, modeId, wanted)
+    if (opts) {
+      const applied = opts.find((o) => o.id === 'mode' || o.category === 'mode')
+      if (applied && typeof applied.currentValue === 'string') session.mode = applied.currentValue
+    }
+    const opt = session.configOptions?.find((o) => o.id === modeId)
+    if (opt) opt.currentValue = wanted
+  } catch {
+    // 静默：模式同步失败不阻断建连/切模型；权限仍按前端策略答复实际到达的请求。
+  }
+}
+
 async function ensureAcpSessionInner(sessionId: string): Promise<string> {
   const sessionStore = useSessionStore()
   const session = sessionStore.get(sessionId)
@@ -799,6 +826,10 @@ async function ensureAcpSessionInner(sessionId: string): Promise<string> {
         await replayPreferredEffort(session, sessionId, loaded.sessionId)
         // 内置引擎：断连期间改过模型时，按当前选择覆盖 load 恢复的模型
         await replayPreferredModel(session, sessionId, loaded.sessionId)
+        // goose 的 ACP mode 是会话级真实状态；load 后必须按 UI 执行模式对齐。
+        if (session.engineId === 'lightr_agent') {
+          await syncLightrAcpMode(sessionId, loaded.sessionId, useWorkspaceStore().executionMode)
+        }
       }
       liveAcpSessions.add(sessionId)
       syncLiveSessions()
@@ -842,6 +873,10 @@ async function ensureAcpSessionInner(sessionId: string): Promise<string> {
     if (modeOpt && typeof modeOpt.currentValue === 'string') session.mode = modeOpt.currentValue
     // session/new 每次都把 effort 重置为 default → 回放用户选择（失败绝不断言建连失败）
     await replayPreferredEffort(session, sessionId, created.sessionId)
+    // session/new 会建立 goose 会话级 mode；随后按 UI 执行模式对齐。
+    if (session.engineId === 'lightr_agent') {
+      await syncLightrAcpMode(sessionId, created.sessionId, useWorkspaceStore().executionMode)
+    }
   }
   liveAcpSessions.add(sessionId)
   syncLiveSessions()
@@ -1286,6 +1321,10 @@ export function useConversation() {
     try {
       const opts = await acpService.setConfig(sessionId, session.acpSessionId, configId, value)
       if (configId === 'model') session.model = value
+      // goose 的 set_model 回包可能带回 mode；切模型后再按 UI 执行模式对齐一次。
+      if (configId === 'model' && session.engineId === 'lightr_agent') {
+        await syncLightrAcpMode(sessionId, session.acpSessionId, useWorkspaceStore().executionMode)
+      }
       if (opts) {
         if (isEffort) {
           // effort 回包只含被改项 → 合并（不能整体替换，否则丢 model/mode 项）

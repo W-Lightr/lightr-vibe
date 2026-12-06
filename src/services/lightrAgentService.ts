@@ -3,6 +3,7 @@
 
 import { invoke } from '@tauri-apps/api/core'
 import type { LightrAgentSettings, LightrRemoteModel } from '../types/lightrAgent'
+import type { ExecutionMode } from '../types/session'
 import { isTauri } from '../utils/isTauri'
 import { mockFetchModels, mockGetSettings, mockSetSettings } from './lightrAgentMock'
 
@@ -30,5 +31,17 @@ export const lightrAgentService = {
   async skillsDir(): Promise<string> {
     if (!isTauri()) return '~/.lightr-vibe/lightr-vibe/skills (mock)'
     return invoke<string>('lightr_agent_skills_dir')
+  },
+
+  /** 同步 UI 执行模式到所有活跃内置引擎会话（goose GOOSE_MODE）。 */
+  async setApprovalMode(mode: ExecutionMode): Promise<void> {
+    if (!isTauri()) return
+    await invoke('lightr_set_approval_mode', { mode })
+  },
+
+  /** 同步指定内置会话的执行模式：建连时连接尚未登记完成，需显式传 connId。 */
+  async setApprovalModeForSession(connId: string, mode: ExecutionMode): Promise<void> {
+    if (!isTauri()) return
+    await invoke('lightr_set_approval_mode_for_session', { connId, mode })
   },
 }

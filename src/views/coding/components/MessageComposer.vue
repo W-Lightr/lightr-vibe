@@ -282,6 +282,18 @@ async function onRefreshModels() {
 
 const modeOptions = EXECUTION_MODES.map((m) => ({ label: m.label, value: m.value }))
 
+/** 执行模式切换：内置 goose 需要同时改 ACP 会话级 mode（用现有 setConfigOption）。
+ * 只在当前会话为内置引擎且已建连时调用；失败不阻断 UI 切换。 */
+watch(
+  () => workspace.executionMode,
+  (mode) => {
+    const cur = session.value
+    if (cur?.engineId === 'lightr_agent' && cur.acpSessionId) {
+      void setConfigOption(props.sessionId, 'mode', mode === 'auto' ? 'auto' : 'approve').catch(() => undefined)
+    }
+  },
+)
+
 /** 上下文用量百分比（tokenUsage.total 占 contextWindow 的比例，0 时显示 0%）
  * —— total=usage_update.used（上下文占用）；状态栏环取整、弹层内一位小数 */
 const contextPct = computed(() => Math.round(contextPercent.value))

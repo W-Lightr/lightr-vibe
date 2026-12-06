@@ -126,6 +126,65 @@ saveApiKey(provider.key)
 
 ---
 
+## Scenario: Built-in Lightr Agent approval-mode sync (task 12-05-lightr-agent-confirm-mode)
+
+### 1. Scope / Trigger
+- Trigger: UI execution mode (`auto` / `confirm` / `plan`) must be forwarded to the built-in goose-acp engine; without this, goose stays in `GOOSE_MODE=auto` and never emits ACP `session/request_permission`.
+
+### 2. Signatures
+```rust
+#[tauri::command]
+pub fn lightr_set_approval_mode(mode: String) -> Result<(), String>
+#[tauri::command]
+pub fn lightr_set_approval_mode_for_session(conn_id: String, mode: String) -> Result<(), String>
+```
+TS service:
+```ts
+lightrAgentService.setApprovalMode(mode: ExecutionMode): Promise<void>
+lightrAgentService.setApprovalModeForSession(connId: string, mode: ExecutionMode): Promise<void>
+```
+
+### 3. Contracts
+- UI mode mapping: `auto` -> `GOOSE_MODE=auto`; `confirm` and `plan` -> `GOOSE_MODE=approve`.
+- `plan` narrowing (read-only allow / others reject) remains in `useAcpPermission.ts`; goose only supplies the permission request.
+- Command payload is camelCase-compatible: Rust `mode` -> TS `{ mode }`; session-scoped command uses `conn_id` -> `{ connId, mode }`.
+- New/reconnected sessions call the session-scoped command right after `acpService.connect`, because the connection is not yet returned by `lightr_agent_conn_ids()` at that point. The global command covers live mode changes for already-registered connections.
+- Mode is written to `<GOOSE_PATH_ROOT>/config/lightr-runtime/<connId>.json`, injected through `GOOSE_ADDITIONAL_CONFIG_FILES`. Existing keys (`LIGHTR_MODEL`, `GOOSE_CONTEXT_LIMIT`, `GOOSE_MAX_TOKENS`) must be preserved.
+- Scope: all active `AgentType::LightrAgent` connections; non-built-in engines are no-ops. Automation connections keep Rust-side auto-approval.
+
+### 4. Validation & Error Matrix
+| Condition | Behavior |
+|---|---|
+| Browser dev (`isTauri()` false) | `setApprovalMode` no-op; no invoke. |
+| No active built-in connection | Command returns `Ok(())`; future connection syncs on `acpService.connect`. |
+| Config write fails for one connection | Log locally, continue others, return first error to TS; TS caller catches and does not block UI mode switch. |
+| Settings save refreshes runtime config | Existing `GOOSE_MODE` is preserved with `LIGHTR_MODEL` when rewriting limits. |
+| Unknown execution mode string | Maps to `auto` (safe default). |
+
+### 5. Good/Base/Bad Cases
+- Good: mode watcher -> service -> command -> per-connection runtime config -> goose permission prompt -> existing `PermissionCard`.
+- Base: new/reconnected built-in session syncs mode immediately after `acpService.connect` by using `workspace.executionMode`.
+- Bad: changing only frontend `workspace.executionMode`; goose never sends `session/request_permission`, so no approval card appears.
+
+### 6. Tests Required
+- Rust unit: `goose_mode_for_execution_mode("auto")` = `auto`; `confirm` / `plan` = `approve`; unknown = `auto`.
+- Rust unit: written runtime config contains `GOOSE_MODE` plus existing model/limit keys.
+- Frontend build: `pnpm build` (vue-tsc + vite).
+- Manual: built-in engine + `confirm` prompts before write/shell tools; auto mode does not prompt; other engines unaffected.
+
+### 7. Wrong vs Correct
+#### Wrong
+```ts
+// Only mutating UI state: goose keeps auto-approving tools.
+workspace.executionMode = 'confirm'
+```
+#### Correct
+```ts
+watch(() => workspace.executionMode, (mode) => {
+  void lightrAgentService.setApprovalMode(mode).catch(() => undefined)
+}, { immediate: true })
+```
+
 ## Filesystem commands (`src-tauri/src/fs.rs`, task 10-08-real-folder-projects)
 
 Signatures (camelCase results, `Result<_, String>` with fixed error strings):
@@ -2561,3 +2620,17 @@ if revoked {
 > MCP 契约要求 `browser_blocked`。重映射只放在 `browser::mcp` 边界，不要改
 > `policy.rs`（否则会改变 UI 命令的既有 slug 与测试）。
 
+
+### Gotcha: model sync must preserve GOOSE_MODE
+
+- **Symptom**: `confirm` mode writes `GOOSE_MODE=approve`, then `session/new` / `session/load` model sync rewrites the runtime config with `auto`; tools execute without approval.
+- **Cause**: `sync_lightr_runtime_model` and `acp_set_config` called `write_runtime_config_for`, whose legacy wrapper hardcodes `GOOSE_MODE=auto`.
+- **Fix**: all model-sync paths must use `write_runtime_config_for_preserving_mode`, which reads the existing mode from `<connId>.json` before rewriting.
+- **Test**: set runtime config to `approve`, sync a new model, assert `GOOSE_MODE` remains `approve`.
+
+### Gotcha: ACP `mode` currentValue must not silently override UI execution mode
+
+- **Symptom**: dialog model dropdown changes no effect / mode seems ignored; `GOOSE_MODE` observed back to `auto` after connection initialization.
+- **Cause**: goose returns `mode` in `configOptions.currentValue`. Existing code copies it into `Session.mode` only, but goose also uses this per-session mode. If it is `auto`, UI `confirm` state is out of sync unless execution mode is explicitly synchronized after `session/new` / `session/load`.
+- **Fix**: after `session/new` / `session/load`, re-sync `workspace.executionMode` to built-in sessions using `setApprovalModeForSession` after model replay; do not derive UI execution mode from ACP response. Keep ACP `mode` as display-only metadata.
+- **Test**: connect a built-in session in `confirm` mode, force `session/new`, assert runtime config remains `GOOSE_MODE=approve`.
