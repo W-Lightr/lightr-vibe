@@ -1,13 +1,12 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { MessageSquarePlus } from 'lucide-vue-next'
 import TopBar from './components/TopBar.vue'
 import SidebarPanel from './components/SidebarPanel.vue'
 import WorkspaceHeader from './components/WorkspaceHeader.vue'
+import WorkspaceHome from './components/WorkspaceHome.vue'
 import ConversationView from './components/ConversationView.vue'
 import MessageComposer from './components/MessageComposer.vue'
 import RightPanel from './components/RightPanel.vue'
-import NewSessionDialog from './components/NewSessionDialog.vue'
 import EditorLoading from './components/EditorLoading.vue'
 import TerminalLoading from './components/TerminalLoading.vue'
 import AsyncPanelError from './components/AsyncPanelError.vue'
@@ -15,9 +14,6 @@ import { loadFileEditor, loadTerminal, prefetchFileEditor, scheduleIdle } from '
 import { useBrowserStore } from '../../stores/browser'
 import { useWorkspaceStore } from '../../stores/workspace'
 import { useSessionStore } from '../../stores/session'
-import { useProjectStore } from '../../stores/project'
-import type { EngineWire } from '../../types/engine'
-import type { NewSessionTarget } from '../../types/session'
 
 // 编辑器（Monaco）与终端（xterm）合计数 MB，且首次进入并不渲染：
 // 必须走异步组件，不能出现在工作区首屏 chunk 的静态依赖里。
@@ -39,7 +35,6 @@ const TerminalPanel = defineAsyncComponent({
 const workspace = useWorkspaceStore()
 const browser = useBrowserStore()
 const sessionStore = useSessionStore()
-const projectStore = useProjectStore()
 
 const activeTab = computed(() => workspace.activeTab)
 const activeSession = computed(() => sessionStore.get(workspace.activeSessionId))
@@ -77,32 +72,6 @@ watch(
 
 // 底部终端抽屉（顶栏终端按钮切换）
 const terminalVisible = ref(false)
-
-function createSession() {
-  // 新会话：弹窗选引擎 + 文件夹（PRD R2），确认后创建草稿
-  newDialogOpen.value = true
-}
-
-/** 弹窗确认：按所选引擎 + 目标创建草稿会话（延迟入列，PRD D3） */
-const newDialogOpen = ref(false)
-function onDialogConfirm(payload: { engineId: EngineWire; target: NewSessionTarget }) {
-  if (payload.target.kind === 'tmp') {
-    const session = sessionStore.createDraft(workspace.selectedModel, {
-      kind: 'tmp',
-      engineId: payload.engineId,
-    })
-    workspace.openSession(session.id)
-    return
-  }
-  const project = projectStore.get(payload.target.projectId)
-  const session = sessionStore.createDraft(workspace.selectedModel, {
-    kind: 'folder',
-    projectId: payload.target.projectId,
-    cwd: project?.rootPath,
-    engineId: payload.engineId,
-  })
-  workspace.openSession(session.id)
-}
 
 // ---- 三栏拖拽调宽（自绘分隔条；开合动画由 CSS 宽度过渡承担）----
 const dragging = ref<null | 'left' | 'right'>(null)
@@ -259,19 +228,8 @@ onBeforeUnmount(() => {
           <!-- 文件编辑标签 -->
           <FileEditorView v-else-if="activeTab?.kind === 'file'" :key="activeTab.id" :tab="activeTab" />
 
-          <!-- 无打开标签：空白引导 -->
-          <div v-else class="flex flex-1 flex-col items-center justify-center gap-4 text-neutral-500">
-            <span class="flex h-12 w-12 items-center justify-center rounded-xl border border-line-subtle bg-surface-raised shadow-elev-1">
-              <MessageSquarePlus class="h-5 w-5 text-neutral-500" />
-            </span>
-            <p class="text-title-sm font-medium text-neutral-700">没有打开的标签</p>
-            <button
-              class="cursor-pointer rounded-lg border border-line bg-surface-raised px-4 py-2 text-body-sm text-neutral-700 shadow-elev-1 transition-colors hover:bg-surface-hover"
-              @click="createSession"
-            >
-              新建会话
-            </button>
-          </div>
+          <!-- 无打开标签：空白工作台（问候 + 目标 + 输入框），在这里直接开工 -->
+          <WorkspaceHome v-else />
         </main>
 
         <!-- 右侧面板：置于标签条下方（内部）；开合宽度过渡动画 -->
@@ -289,12 +247,5 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </div>
-
-    <!-- 新建会话弹窗（选引擎，PRD R5） -->
-    <NewSessionDialog
-      :open="newDialogOpen"
-      @close="newDialogOpen = false"
-      @confirm="onDialogConfirm"
-    />
   </div>
 </template>

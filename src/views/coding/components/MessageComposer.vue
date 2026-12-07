@@ -48,6 +48,7 @@ import {
 } from '../../../composables/useConversation'
 import type { AcpConfigOption, AcpConfigOptionGroup, AcpConfigOptionValue } from '../../../types/acp'
 import { formatTokens } from '../../../utils/time'
+import { modelLogo, shortModelName } from '../../../utils/modelIcons'
 
 const props = defineProps<{
   sessionId: string
@@ -161,44 +162,11 @@ const modelOptions = computed<FlatOption[]>(() => {
 /** 思考强度列表（扁平取 name/value） */
 const effortOptions = computed<FlatOption[]>(() => flattenOptions(effortConfig.value))
 
-/** 模型短名：取 value 末段（去掉 provider 前缀），无则原样 */
-function shortName(value: string): string {
-  const idx = value.lastIndexOf('/')
-  return idx >= 0 ? value.slice(idx + 1) : value
-}
-
-/** 模型品牌图标：按名称/值关键字匹配 public/logos/<brand>.svg（LobeHub 图标集），
- * 全部未命中返回 null（回退 lucide 通用图标）。关键字顺序即优先级。 */
-const LOGO_RULES: { keys: string[]; file: string }[] = [
-  { keys: ['claude', 'anthropic'], file: 'anthropic' },
-  { keys: ['qwen', 'qwq', 'tongyi', '通义'], file: 'qwen' },
-  { keys: ['gemini', 'gemma', 'google', 'gemma'], file: 'google' },
-  { keys: ['deepseek'], file: 'deepseek' },
-  { keys: ['moonshot', 'kimi'], file: 'moonshotai' },
-  { keys: ['mistral', 'mixtral'], file: 'mistralai' },
-  { keys: ['grok', 'xai'], file: 'xai' },
-  { keys: ['nvidia'], file: 'nvidia' },
-  { keys: ['perplexity'], file: 'perplexity' },
-  { keys: ['zhipu', 'glm', 'chatglm'], file: 'zhipu' },
-  { keys: ['ollama'], file: 'ollama' },
-  { keys: ['llama', 'meta'], file: 'meta' },
-  { keys: ['gpt', 'openai', 'o1', 'o3', 'o4', 'chatgpt'], file: 'openai' },
-]
-
-/** 命中品牌 → `/logos/<file>.svg`；未命中 → null */
-function modelLogo(value: string, label?: string): string | null {
-  const key = `${value} ${label ?? ''}`.toLowerCase()
-  for (const rule of LOGO_RULES) {
-    if (rule.keys.some((k) => key.includes(k))) return `/logos/${rule.file}.svg`
-  }
-  return null
-}
-
 /** 当前模型值：会话已建连用 session.model，否则用全局默认 */
 const currentModel = computed(() => session.value?.model ?? workspace.selectedModel)
 const currentModelLabel = computed(() => {
   const hit = modelOptions.value.find((m) => m.value === currentModel.value)
-  return shortName(hit?.label ?? currentModel.value)
+  return shortModelName(hit?.label ?? currentModel.value)
 })
 
 /** chip 图标：按当前模型名关键字匹配品牌 logo */

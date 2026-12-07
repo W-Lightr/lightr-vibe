@@ -212,8 +212,9 @@ export function useAcpHealth() {
 // 语义对齐 codeg 的 per-agent selectors cache：进程内缓存探针结果，
 // 会话打开即可渲染真实模型列表，无需等首次发送。
 const modelOptionsCache = new Map<string, AcpConfigOption[]>()
-/** 并发探针守卫：连点「重新获取模型」不扇出多个子进程 */
-let probeInFlight: Promise<AcpConfigOption[] | null> | null = null
+/** 并发探针守卫（按引擎键）：连点「重新获取模型」不扇出多个子进程；
+ *  不同引擎各一条，互不串用（空白首页切引擎会并行探针） */
+const probeInFlight = new Map<string, Promise<AcpConfigOption[] | null>>()
 
 /** 读取指定引擎已缓存的配置项（无则 null） */
 export function getCachedModelOptions(engineId: string): AcpConfigOption[] | null {
@@ -221,36 +222,54 @@ export function getCachedModelOptions(engineId: string): AcpConfigOption[] | nul
 }
 
 /**
+ * 探针指定引擎的配置项（无会话场景：空白首页切引擎即取对应模型清单）。
+ * 结果按引擎键写缓存；同一引擎并发调用共享同一 in-flight promise。
+ */
+export async function probeModelOptions(
+  engineId: EngineWire,
+  cwd?: string,
+): Promise<AcpConfigOption[] | null> {
+  const pending = probeInFlight.get(engineId)
+  if (pending) return pending
+  const task = (async () => {
+    try {
+      const options = await acpService.probeOptions(cwd, engineId)
+      if (options && options.length) {
+        modelOptionsCache.set(engineId, options)
+        return options
+      }
+      return null
+    } finally {
+      probeInFlight.delete(engineId)
+    }
+  })()
+  probeInFlight.set(engineId, task)
+  return task
+}
+
+/**
  * 真实探针刷新模型列表：调 acp_probe_options（或 mock）→ 按引擎键写缓存；
  * 传入 sessionId 时同步应用到该会话的 configOptions（下拉即时更新）。
- * 并发调用共享同一 in-flight promise。
+ * `engineIdOverride` 供无会话的空白首页按当前选择的引擎探针；
+ * `adoptModel=false` 表示只补列表、不把探针的默认模型写回会话（保留草稿里的用户选择）。
+ * 同一引擎并发调用共享同一 in-flight promise。
  */
 export async function refreshModelOptions(
   sessionId?: string,
+  engineIdOverride?: EngineWire,
+  opts?: { adoptModel?: boolean },
 ): Promise<AcpConfigOption[] | null> {
   // 会话绑定的引擎决定探针目标与缓存键；无会话时回退默认引擎（含探针自身回退）
   const session = sessionId ? useSessionStore().get(sessionId) : null
-  const engineId = session?.engineId ?? DEFAULT_ENGINE_WIRE
-  if (!probeInFlight) {
-    probeInFlight = (async () => {
-      try {
-        const options = await acpService.probeOptions(session?.cwd, engineId)
-        if (options && options.length) {
-          modelOptionsCache.set(engineId, options)
-          return options
-        }
-        return null
-      } finally {
-        probeInFlight = null
-      }
-    })()
-  }
-  const options = await probeInFlight
+  const engineId = engineIdOverride ?? session?.engineId ?? DEFAULT_ENGINE_WIRE
+  const options = await probeModelOptions(engineId, session?.cwd)
   if (options && sessionId && session) {
     session.configOptions = options
     // 同步 session.model 到探针返回的模型 currentValue（下拉显示一致）
-    const modelOpt = options.find((o) => o.id === 'model' || o.category === 'model')
-    if (typeof modelOpt?.currentValue === 'string') session.model = modelOpt.currentValue
+    if (opts?.adoptModel !== false) {
+      const modelOpt = options.find((o) => o.id === 'model' || o.category === 'model')
+      if (typeof modelOpt?.currentValue === 'string') session.model = modelOpt.currentValue
+    }
   }
   return options
 }
@@ -268,13 +287,13 @@ export async function ensureModelOptions(sessionId: string): Promise<void> {
   if (hasModel) return
   const cached = getCachedModelOptions(session.engineId)
   if (cached) {
+    // 只补列表，不改 session.model：未建连时它是用户在草稿里选定的模型，
+    // 建连时由 ensureAcpSessionInner 按 wanted 对齐（采纳探针默认值会吞掉选择）
     session.configOptions = cached
-    const modelOpt = cached.find((o) => o.id === 'model' || o.category === 'model')
-    if (typeof modelOpt?.currentValue === 'string') session.model = modelOpt.currentValue
     return
   }
   try {
-    await refreshModelOptions(sessionId)
+    await refreshModelOptions(sessionId, undefined, { adoptModel: false })
   } catch {
     // 后台便利探针：失败静默（模型下拉继续用 MODELS 兜底）
   }
