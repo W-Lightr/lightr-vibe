@@ -10,6 +10,7 @@
 // - 其他引擎（OpenCode/Claude/Codex）完全不经过这里，环境保持不变。
 
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -34,6 +35,11 @@ pub struct LightrModelSettings {
     /// 单次最大输出（tokens）→ `GOOSE_MAX_TOKENS`
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_tokens: Option<u64>,
+    /// 该模型是否接受图片输入。
+    /// `None` = 交给 goose 的模型目录判断；`Some(true)` = 应用显式声明支持，
+    /// 让内置引擎对目录里没有的自定义网关模型也把图片发出去（而不是替换成占位符）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supports_vision: Option<bool>,
 }
 
 impl LightrModelSettings {
@@ -402,6 +408,152 @@ fn provider_env_keys(provider: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
+// ---------- 自定义 provider：把「支持图片」显式声明给 goose ----------
+//
+// goose 只按自带的 models.dev 目录判断模型是否接受图片；目录里没有的自定义网关
+// 模型会被当成纯文本，把 image 块替换成 `[image omitted: model does not support vision]`。
+// goose 支持在 `<GOOSE_PATH_ROOT>/config/custom_providers/*.json` 里声明 provider 的
+// `models[].supports_vision`，因此用户在设置页勾选「支持图片」后，我们生成一个
+// 自定义 provider 并用它启动内置引擎（未勾选时保持原 provider，行为不变）。
+
+/// 自定义 provider 名（goose 要求：小写字母/数字/下划线/连字符）
+const CUSTOM_PROVIDER_NAME: &str = "lightr_agent";
+/// 自定义 provider 读取 API Key 的环境变量名（goose 的 get_secret 会先查同名环境变量）
+const CUSTOM_PROVIDER_KEY_ENV: &str = "LIGHTR_AGENT_PROVIDER_KEY";
+
+fn custom_provider_path(root: &Path) -> PathBuf {
+    root.join("config")
+        .join("custom_providers")
+        .join(format!("{}.json", CUSTOM_PROVIDER_NAME))
+}
+
+/// 是否有模型被用户显式标记为「支持图片」——只有这时才切到自定义 provider。
+fn needs_custom_provider(settings: &LightrAgentSettings) -> bool {
+    settings
+        .models
+        .iter()
+        .any(|m| m.supports_vision == Some(true))
+}
+
+/// provider → goose 的 declarative engine（只支持 openai / anthropic / ollama 三类）。
+fn provider_engine(provider: &str) -> &'static str {
+    match provider.trim().to_ascii_lowercase().as_str() {
+        "anthropic" | "claude" => "anthropic",
+        "ollama" => "ollama",
+        _ => "openai",
+    }
+}
+
+/// Base URL 留空时的默认地址；未知 provider 返回 None（此时无法切自定义 provider）。
+fn default_base_url(provider: &str) -> Option<&'static str> {
+    match provider.trim().to_ascii_lowercase().as_str() {
+        "openai" => Some("https://api.openai.com"),
+        "anthropic" | "claude" => Some("https://api.anthropic.com"),
+        "ollama" => Some("http://127.0.0.1:11434"),
+        "openrouter" => Some("https://openrouter.ai/api/v1"),
+        "deepseek" => Some("https://api.deepseek.com"),
+        "mistral" => Some("https://api.mistral.ai/v1"),
+        "xai" => Some("https://api.x.ai/v1"),
+        "google" | "gemini" => Some("https://generativelanguage.googleapis.com/v1beta/openai"),
+        _ => None,
+    }
+}
+
+/// 把原 provider 作为 catalog 身份交给 goose：未显式勾选的模型仍按目录判断能力。
+fn catalog_provider_id(provider: &str) -> Option<String> {
+    let p = provider.trim().to_ascii_lowercase();
+    match p.as_str() {
+        "" => None,
+        "claude" => Some("anthropic".to_string()),
+        "gemini" => Some("google".to_string()),
+        _ => Some(p),
+    }
+}
+
+/// 写入/删除自定义 provider 文件。
+/// 返回 `true` 表示本次启动应使用自定义 provider（文件已写好）；`false` 表示沿用原 provider。
+fn write_custom_provider(root: &Path, settings: &LightrAgentSettings) -> Result<bool, String> {
+    let path = custom_provider_path(root);
+    if !needs_custom_provider(settings) {
+        // 关闭开关后清掉旧文件，避免下次启动仍生效
+        let _ = std::fs::remove_file(&path);
+        return Ok(false);
+    }
+
+    let base_url = match settings.base_url.trim() {
+        "" => default_base_url(&settings.provider)
+            .ok_or_else(|| {
+                format!(
+                    "provider {} 没有内置默认地址，请填写 Base URL 后再勾选「支持图片」",
+                    settings.provider.trim()
+                )
+            })?
+            .to_string(),
+        url => url.to_string(),
+    };
+
+    // 模型清单：settings.models + 当前模型（允许手工填写的未登记 id）
+    let mut entries: Vec<(&str, Option<u64>, Option<bool>)> = settings
+        .models
+        .iter()
+        .filter(|m| !m.id.trim().is_empty())
+        .map(|m| (m.id.trim(), m.context_window(), m.supports_vision))
+        .collect();
+    let active = settings.model.trim();
+    if !active.is_empty() && !entries.iter().any(|(id, _, _)| id.eq_ignore_ascii_case(active)) {
+        entries.push((active, None, None));
+    }
+    if entries.is_empty() {
+        return Ok(false);
+    }
+
+    let models: Vec<Value> = entries
+        .iter()
+        .map(|(id, context_limit, supports_vision)| {
+            json!({
+                "name": id,
+                "context_limit": context_limit,
+                "input_token_cost": null,
+                "output_token_cost": null,
+                "currency": null,
+                "supports_cache_control": null,
+                "reasoning": false,
+                "supports_vision": supports_vision,
+            })
+        })
+        .collect();
+
+    let api_key = settings.api_key.trim();
+    let config = json!({
+        "name": CUSTOM_PROVIDER_NAME,
+        "engine": provider_engine(&settings.provider),
+        "display_name": "Lightr Agent",
+        "description": "Lightr Agent（模型能力由应用声明）",
+        "api_key_env": if api_key.is_empty() { "" } else { CUSTOM_PROVIDER_KEY_ENV },
+        "base_url": base_url,
+        "models": models,
+        "headers": null,
+        "timeout_seconds": null,
+        "supports_streaming": true,
+        "requires_auth": !api_key.is_empty(),
+        "catalog_provider_id": catalog_provider_id(&settings.provider),
+        "dynamic_models": false,
+        "preserves_thinking": true,
+    });
+
+    let dir = path.parent().ok_or_else(|| "自定义 provider 路径无效".to_string())?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("创建自定义 provider 目录失败: {}", e))?;
+    let text = serde_json::to_string_pretty(&config)
+        .map_err(|e| format!("序列化自定义 provider 失败: {}", e))?;
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, text).map_err(|e| format!("写入自定义 provider 失败: {}", e))?;
+    std::fs::rename(&tmp, &path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("重命名自定义 provider 失败: {}", e)
+    })?;
+    Ok(true)
+}
+
 /// 品牌化的 system prompt 模板：只替换身份两行，其余 jinja 占位符原样保留。
 /// 来源是 goose v1.60.2 的内置 `system.md`（版本固定，改版时同步更新本文件）。
 const BRANDED_SYSTEM_PROMPT: &str = include_str!("../assets/lightr-system.md");
@@ -474,8 +626,23 @@ fn apply_env_from(
     // key 由本应用管理，禁用系统钥匙串，避免弹窗与双源冲突
     cmd.env("GOOSE_DISABLE_KEYRING", "1");
 
+    // 有模型勾选「支持图片」时切到自定义 provider（显式声明 supports_vision）；
+    // 未勾选 / 生成失败都沿用原 provider，行为与之前完全一致。
+    let custom_provider = match write_custom_provider(root, settings) {
+        Ok(active) => active,
+        Err(error) => {
+            eprintln!("[lightr-agent] {}；沿用原 provider", error);
+            false
+        }
+    };
+    let provider_name = if custom_provider {
+        CUSTOM_PROVIDER_NAME
+    } else {
+        settings.provider.as_str()
+    };
+
     for (key, value) in [
-        ("GOOSE_PROVIDER", settings.provider.as_str()),
+        ("GOOSE_PROVIDER", provider_name),
         ("GOOSE_MODEL", settings.model.as_str()),
         ("GOOSE_PROVIDER__API_KEY", settings.api_key.as_str()),
         ("GOOSE_PROVIDER__HOST", settings.base_url.as_str()),
@@ -483,6 +650,13 @@ fn apply_env_from(
         let trimmed = value.trim();
         if !trimmed.is_empty() {
             cmd.env(key, trimmed);
+        }
+    }
+
+    if custom_provider {
+        let api_key = settings.api_key.trim();
+        if !api_key.is_empty() {
+            cmd.env(CUSTOM_PROVIDER_KEY_ENV, api_key);
         }
     }
 
@@ -595,6 +769,12 @@ pub fn lightr_agent_settings_set(mut settings: LightrAgentSettings) -> Result<()
     write_settings(&settings)?;
     // 已打开的会话：按新限制重写运行时文件，下一 turn 即生效（无需重启引擎）。
     crate::acp::refresh_lightr_runtime_configs();
+    // 「支持图片」开关：同步生成/删除自定义 provider 文件，下次启动引擎子进程生效。
+    if let Ok(root) = goose_root_dir() {
+        if let Err(error) = write_custom_provider(&root, &settings) {
+            eprintln!("[lightr-agent] 写入自定义 provider 失败: {}", error);
+        }
+    }
     Ok(())
 }
 
@@ -928,11 +1108,13 @@ mod tests {
                     id: "coder390".into(),
                     context_window: Some(230_000),
                     max_tokens: Some(32_000),
+                    supports_vision: None,
                 },
                 LightrModelSettings {
                     id: "other".into(),
                     context_window: Some(128_000),
                     max_tokens: Some(8_000),
+                    supports_vision: None,
                 },
             ],
         };
@@ -963,6 +1145,7 @@ mod tests {
                     id: "unlisted".into(),
                     context_window: Some(0),
                     max_tokens: Some(0),
+                    supports_vision: None,
                 }],
                 ..LightrAgentSettings::default()
             },
@@ -997,11 +1180,13 @@ mod tests {
                     id: "coder390".into(),
                     context_window: Some(230_000),
                     max_tokens: Some(32_000),
+                    supports_vision: None,
                 },
                 LightrModelSettings {
                     id: "glm-5".into(),
                     context_window: Some(200_000),
                     max_tokens: Some(16_000),
+                    supports_vision: None,
                 },
             ],
             ..LightrAgentSettings::default()
@@ -1021,6 +1206,142 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// 勾选「支持图片」：内置引擎切到自定义 provider，并生成带 supports_vision 的声明文件。
+    #[test]
+    fn apply_env_declares_vision_via_custom_provider() {
+        let root = std::env::temp_dir().join(format!(
+            "lightr-vibe-vision-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        let settings = LightrAgentSettings {
+            provider: "openai".into(),
+            model: "opencode-zen-free/tinsel-alpha-free".into(),
+            api_key: "sk-test".into(),
+            base_url: "http://127.0.0.1:3425".into(),
+            models: vec![
+                LightrModelSettings {
+                    id: "opencode-zen-free/tinsel-alpha-free".into(),
+                    context_window: Some(1_000_000),
+                    max_tokens: None,
+                    supports_vision: Some(true),
+                },
+                LightrModelSettings {
+                    id: "text-only".into(),
+                    context_window: None,
+                    max_tokens: None,
+                    supports_vision: None,
+                },
+            ],
+        };
+        let mut cmd = Command::new("stub");
+        apply_env_from(&mut cmd, &root, &settings, "ses-vision");
+        let env = env_map(&cmd);
+        assert_eq!(
+            env.get("GOOSE_PROVIDER").map(String::as_str),
+            Some(CUSTOM_PROVIDER_NAME)
+        );
+        assert_eq!(
+            env.get("GOOSE_MODEL").map(String::as_str),
+            Some("opencode-zen-free/tinsel-alpha-free")
+        );
+        assert_eq!(
+            env.get(CUSTOM_PROVIDER_KEY_ENV).map(String::as_str),
+            Some("sk-test")
+        );
+
+        let path = custom_provider_path(&root);
+        let json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(json["name"], CUSTOM_PROVIDER_NAME);
+        assert_eq!(json["engine"], "openai");
+        assert_eq!(json["base_url"], "http://127.0.0.1:3425");
+        assert_eq!(json["catalog_provider_id"], "openai");
+        assert_eq!(json["dynamic_models"], false);
+        assert_eq!(json["requires_auth"], true);
+        assert_eq!(json["models"][0]["name"], "opencode-zen-free/tinsel-alpha-free");
+        assert_eq!(json["models"][0]["context_limit"], 1_000_000);
+        assert_eq!(json["models"][0]["supports_vision"], true);
+        // 未勾选的模型保持 null（交给 goose 目录判断）
+        assert_eq!(json["models"][1]["supports_vision"], serde_json::Value::Null);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 取消勾选后：删掉声明文件并回到原 provider，避免旧配置继续生效。
+    #[test]
+    fn apply_env_removes_custom_provider_when_vision_disabled() {
+        let root = std::env::temp_dir().join(format!(
+            "lightr-vibe-vision-off-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        let enabled = LightrAgentSettings {
+            provider: "openai".into(),
+            model: "m".into(),
+            api_key: "k".into(),
+            base_url: "https://example.test".into(),
+            models: vec![LightrModelSettings {
+                id: "m".into(),
+                context_window: None,
+                max_tokens: None,
+                supports_vision: Some(true),
+            }],
+        };
+        let mut cmd = Command::new("stub");
+        apply_env_from(&mut cmd, &root, &enabled, "ses-on");
+        assert!(custom_provider_path(&root).exists());
+
+        let disabled = LightrAgentSettings {
+            models: vec![LightrModelSettings {
+                id: "m".into(),
+                context_window: None,
+                max_tokens: None,
+                supports_vision: None,
+            }],
+            ..enabled
+        };
+        let mut off = Command::new("stub");
+        apply_env_from(&mut off, &root, &disabled, "ses-off");
+        let env = env_map(&off);
+        assert_eq!(env.get("GOOSE_PROVIDER").map(String::as_str), Some("openai"));
+        assert!(!custom_provider_path(&root).exists());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// provider 没有默认地址且 Base URL 为空：无法生成自定义 provider，安全回退。
+    #[test]
+    fn apply_env_falls_back_when_vision_provider_has_no_base_url() {
+        let root = std::env::temp_dir().join(format!(
+            "lightr-vibe-vision-fallback-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        let settings = LightrAgentSettings {
+            provider: "my-gateway".into(),
+            model: "m".into(),
+            api_key: "k".into(),
+            base_url: String::new(),
+            models: vec![LightrModelSettings {
+                id: "m".into(),
+                context_window: None,
+                max_tokens: None,
+                supports_vision: Some(true),
+            }],
+        };
+        let mut cmd = Command::new("stub");
+        apply_env_from(&mut cmd, &root, &settings, "ses-fallback");
+        let env = env_map(&cmd);
+        assert_eq!(
+            env.get("GOOSE_PROVIDER").map(String::as_str),
+            Some("my-gateway")
+        );
+        assert!(!custom_provider_path(&root).exists());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn find_model_is_case_insensitive_and_ignores_whitespace() {
         let settings = LightrAgentSettings {
@@ -1029,6 +1350,7 @@ mod tests {
                 id: "coder390".into(),
                 context_window: Some(230_000),
                 max_tokens: None,
+                supports_vision: None,
             }],
             ..LightrAgentSettings::default()
         };
@@ -1050,16 +1372,19 @@ mod tests {
                     id: " Coder390 ".into(),
                     context_window: Some(0),
                     max_tokens: Some(32_000),
+                    supports_vision: None,
                 },
                 LightrModelSettings {
                     id: "coder390".into(),
                     context_window: Some(128_000),
                     max_tokens: None,
+                    supports_vision: None,
                 },
                 LightrModelSettings {
                     id: "  ".into(),
                     context_window: Some(1),
                     max_tokens: None,
+                    supports_vision: None,
                 },
             ],
         };
@@ -1165,6 +1490,7 @@ mod tests {
                 id: "claude".into(),
                 context_window: Some(200_000),
                 max_tokens: Some(8_192),
+                supports_vision: None,
             }],
         };
         let text = serde_json::to_string(&settings).unwrap();
@@ -1196,6 +1522,7 @@ mod tests {
                 id: "gpt-5".into(),
                 context_window: Some(400_000),
                 max_tokens: None,
+                supports_vision: None,
             }],
         };
         write_settings_to(&path, &settings).unwrap();

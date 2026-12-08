@@ -11,7 +11,7 @@ let mockSettings: LightrAgentSettings = {
   baseUrl: 'https://api.lightr.cn',
   models: [
     { id: 'coder390', contextWindow: 230000, maxTokens: 32000 },
-    { id: 'glm-5', contextWindow: 200000, maxTokens: 16000 },
+    { id: 'glm-5', contextWindow: 200000, maxTokens: 16000, supportsVision: true },
   ],
 }
 

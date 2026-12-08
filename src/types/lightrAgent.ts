@@ -9,6 +9,9 @@ export interface LightrModelSettings {
   contextWindow?: number | null
   /** 单次最大输出（tokens） */
   maxTokens?: number | null
+  /** 该模型是否接受图片输入。null/缺省 = 交给 goose 的模型目录判断；
+   *  true = 显式声明支持（自定义网关模型不在目录里时用） */
+  supportsVision?: boolean | null
 }
 
 export interface LightrAgentSettings {

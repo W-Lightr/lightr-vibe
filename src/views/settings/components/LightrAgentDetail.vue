@@ -11,6 +11,7 @@ import {
   Eye,
   EyeOff,
   FolderOpen,
+  Image as ImageIcon,
   Info,
   LoaderCircle,
   Plus,
@@ -73,6 +74,20 @@ const PROVIDER_PRESETS = [
 /** 联想选项（NAutoComplete 仍允许输入任意自定义值） */
 const providerOptions = PROVIDER_PRESETS.map((preset) => ({ label: preset, value: preset }))
 
+/** 这些 provider 即使 Base URL 留空，Rust 侧也有默认地址可切自定义 provider */
+const PROVIDERS_WITH_DEFAULT_BASE = new Set([
+  'openai',
+  'anthropic',
+  'claude',
+  'ollama',
+  'openrouter',
+  'deepseek',
+  'mistral',
+  'xai',
+  'google',
+  'gemini',
+])
+
 // ---------- 模型列表编辑 ----------
 
 const manualId = ref('')
@@ -119,7 +134,7 @@ function addManual() {
     message.info(`模型 ${id} 已在列表中`)
     return
   }
-  const row: LightrModelSettings = { id, contextWindow: null, maxTokens: null }
+  const row: LightrModelSettings = { id, contextWindow: null, maxTokens: null, supportsVision: null }
   settings.value.models.push(row)
   if (!settings.value.model.trim()) settings.value.model = id
   manualId.value = ''
@@ -180,6 +195,7 @@ function applyPicked() {
       id,
       contextWindow: toPositiveInt(remote?.contextWindow),
       maxTokens: toPositiveInt(remote?.maxTokens),
+      supportsVision: null,
     })
     if (!settings.value.model.trim()) settings.value.model = id
   }
@@ -198,12 +214,13 @@ function normalizeLoaded(value: LightrAgentSettings): LightrAgentSettings {
           id: (m?.id ?? '').trim(),
           contextWindow: toPositiveInt(m?.contextWindow),
           maxTokens: toPositiveInt(m?.maxTokens),
+          supportsVision: m?.supportsVision === true ? true : null,
         }))
         .filter((m) => m.id !== '')
     : []
   const model = (value.model ?? '').trim()
   if (model && !models.some((m) => m.id.toLowerCase() === model.toLowerCase())) {
-    models.push({ id: model, contextWindow: null, maxTokens: null })
+    models.push({ id: model, contextWindow: null, maxTokens: null, supportsVision: null })
   }
   return {
     provider: value.provider ?? '',
@@ -257,6 +274,7 @@ async function save() {
       id,
       contextWindow: toPositiveInt(row.contextWindow) ?? undefined,
       maxTokens: toPositiveInt(row.maxTokens) ?? undefined,
+      supportsVision: row.supportsVision === true ? true : undefined,
     })
   }
   // 当前模型必须在列表里（否则窗口/输出配置无处绑定）
@@ -265,6 +283,17 @@ async function save() {
     if (models.length > 0) model = models[0].id
   }
   if (!model && models.length > 0) model = models[0].id
+
+  // 勾了「支持图片」但 provider 没有默认地址：无法生成自定义 provider，先拦下
+  const visionEnabled = models.some((m) => m.supportsVision === true)
+  if (
+    visionEnabled &&
+    !settings.value.baseUrl.trim() &&
+    !PROVIDERS_WITH_DEFAULT_BASE.has(settings.value.provider.trim().toLowerCase())
+  ) {
+    message.warning('勾选了「支持图片」时，provider 需要能确定地址，请先填写 Base URL')
+    return
+  }
 
   saving.value = true
   try {
@@ -277,7 +306,7 @@ async function save() {
     })
     settings.value.model = model
     settings.value.models = models
-    message.success('已保存；上下文窗口与输出上限会同步到已打开的会话')
+    message.success('已保存；窗口/输出上限会同步到已打开的会话，「支持图片」在新建会话或重连后生效')
   } catch (e) {
     message.error(`保存失败：${e instanceof Error ? e.message : String(e)}`)
   } finally {
@@ -447,12 +476,13 @@ onMounted(load)
           >
             <!-- 表头 -->
             <div
-              class="grid grid-cols-[44px_minmax(0,1fr)_96px_96px_28px] items-center gap-2 border-b border-line bg-surface-panel px-2 py-1.5 text-micro text-neutral-500"
+              class="grid grid-cols-[44px_minmax(0,1fr)_96px_96px_52px_28px] items-center gap-2 border-b border-line bg-surface-panel px-2 py-1.5 text-micro text-neutral-500"
             >
               <span class="text-center">当前</span>
               <span>模型</span>
               <span class="pr-1 text-right">上下文窗口</span>
               <span class="pr-1 text-right">最大输出</span>
+              <span class="text-center" title="该模型是否接受图片输入">图片</span>
               <span></span>
             </div>
 
@@ -460,7 +490,7 @@ onMounted(load)
             <div
               v-for="(row, index) in settings.models"
               :key="index"
-              class="group grid grid-cols-[44px_minmax(0,1fr)_96px_96px_28px] items-center gap-2 border-b border-neutral-100 px-2 py-1.5 transition-colors last:border-b-0"
+              class="group grid grid-cols-[44px_minmax(0,1fr)_96px_96px_52px_28px] items-center gap-2 border-b border-neutral-100 px-2 py-1.5 transition-colors last:border-b-0"
               :class="isActive(row.id) ? 'bg-blue-50/50' : 'hover:bg-surface-panel'"
             >
               <button
@@ -518,6 +548,24 @@ onMounted(load)
               />
 
               <button
+                class="mx-auto flex h-7 w-7 cursor-pointer items-center justify-center rounded-md transition-colors"
+                :class="
+                  row.supportsVision === true
+                    ? 'text-blue-500 hover:bg-blue-50'
+                    : 'text-neutral-300 hover:bg-surface-hover hover:text-neutral-500'
+                "
+                :aria-pressed="row.supportsVision === true"
+                :title="
+                  row.supportsVision === true
+                    ? '已声明支持图片输入（点击取消）'
+                    : '声明该模型支持图片输入；自定义网关模型不在 goose 目录里时需要手动勾选'
+                "
+                @click="row.supportsVision = row.supportsVision === true ? null : true"
+              >
+                <ImageIcon class="h-4 w-4" />
+              </button>
+
+              <button
                 class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-neutral-300 transition-colors hover:bg-red-50 hover:text-red-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400/40"
                 title="移除该模型"
                 @click="removeModel(index)"
@@ -556,6 +604,7 @@ onMounted(load)
 
           <p class="text-caption leading-4 text-neutral-500">
             窗口用于上下文用量与自动压缩；输出上限用于单次回复。留空跟随上游默认（未知模型回退 128K）。
+            「图片」列用于自定义网关模型：goose 目录里没有的模型默认按纯文本处理，勾选后才会把图片发给模型（需模型本身支持视觉）。
           </p>
         </div>
 
