@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/frontend/tauri-bridge.md", "reason": "Rust command 契约、事件、双通道服务与错误串约定"}
+{"file": ".trellis/spec/frontend/directory-structure.md", "reason": "前端模块放置与命名"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "Pinia setup store 边界"}
+{"file": ".trellis/spec/frontend/ui-style.md", "reason": "视觉语言与 naive-ui 用法"}

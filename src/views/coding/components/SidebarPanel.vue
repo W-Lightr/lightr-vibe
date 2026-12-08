@@ -11,6 +11,7 @@ import {
   Ellipsis,
   Zap,
   ListTodo,
+  BookOpen,
   GitBranch,
   Infinity as InfinityIcon,
   FolderOpen,
@@ -157,7 +158,7 @@ function onFolderMenuSelect(key: string | number) {
 }
 
 // 侧栏内导航选中项（chat 之外的菜单为占位状态）
-type NavKey = 'chat' | 'automation' | 'todos' | 'repo' | 'canvas'
+type NavKey = 'chat' | 'automation' | 'todos' | 'knowledge' | 'repo' | 'canvas'
 const activeNav = ref<NavKey>('chat')
 
 /**
@@ -188,6 +189,7 @@ async function openSettings(): Promise<void> {
 function navKeyForPath(path: string): NavKey {
   if (path.startsWith('/automations')) return 'automation'
   if (path.startsWith('/tasks')) return 'todos'
+  if (path.startsWith('/knowledge')) return 'knowledge'
   return 'chat'
 }
 watch(
@@ -202,6 +204,7 @@ watch(
 const navItems: { key: NavKey; label: string; icon: typeof Zap; to?: string }[] = [
   { key: 'automation', label: '自动化', icon: Zap, to: '/automations' },
   { key: 'todos', label: '待办任务', icon: ListTodo, to: '/tasks' },
+  { key: 'knowledge', label: '知识库', icon: BookOpen, to: '/knowledge' },
   { key: 'repo', label: '仓库面板', icon: GitBranch },
   { key: 'canvas', label: '无限画布', icon: InfinityIcon },
 ]

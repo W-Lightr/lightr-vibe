@@ -28,6 +28,12 @@ path = "src/bin/lightr_ask_mcp.rs"
 name = "lightr-browser-mcp"
 path = "src/bin/lightr_browser_mcp.rs"
 
+# 伴生 MCP 知识库进程（task 12-08-knowledge-base）：只读/写 wiki 页的工具组，
+# 经回环 socket 回调主进程的 knowledge::mcp。独立 bin（std + serde_json，不链接 tauri）。
+[[bin]]
+name = "lightr-kb-mcp"
+path = "src/bin/lightr_kb_mcp.rs"
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -43,6 +49,9 @@ serde_json = "1"
 reqwest = { version = "0.13", default-features = false, features = ["json", "native-tls", "charset", "system-proxy"] }
 tauri-plugin-shell = "2.4.0"
 tauri-plugin-dialog = "2"
+# 知识库（task 12-08-knowledge-base）：frontmatter 的 YAML 解析/序列化 + 原始文件内容 hash。
+yaml-rust2 = "0.13.2"
+sha2 = "0.11.3"
 
 # 内置浏览器（task 11-26-browser-surface）：直接通过 tauri-runtime-wry 重导出的
 # wry 建子 webview，避免 Tauri `add_child` 让主窗口失去 WebviewWindow 身份。

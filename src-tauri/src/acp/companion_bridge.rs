@@ -19,6 +19,8 @@ use tauri::AppHandle;
 pub enum CompanionKind {
     Ask,
     Browser,
+    /// 知识库加工会话：`kb_write_page` / `kb_filter_by_tags` / `kb_list_available_tags`。
+    Knowledge,
 }
 
 impl CompanionKind {
@@ -26,6 +28,7 @@ impl CompanionKind {
         match self {
             Self::Ask => "ask",
             Self::Browser => "browser",
+            Self::Knowledge => "knowledge",
         }
     }
 }
@@ -103,7 +106,11 @@ fn make_token(salt: &str, kind: CompanionKind, conn_id: &str) -> String {
 }
 
 fn register_into(map: &mut TokenMap, conn_id: &str, salt: &str) {
-    for kind in [CompanionKind::Ask, CompanionKind::Browser] {
+    for kind in [
+        CompanionKind::Ask,
+        CompanionKind::Browser,
+        CompanionKind::Knowledge,
+    ] {
         // 同一 connId 重复登记覆盖旧值（重连场景）。
         map.insert((conn_id.to_string(), kind), make_token(salt, kind, conn_id));
     }
@@ -116,6 +123,7 @@ fn token_in(map: &TokenMap, conn_id: &str, kind: CompanionKind) -> Option<String
 fn unregister_from(map: &mut TokenMap, conn_id: &str) {
     map.remove(&(conn_id.to_string(), CompanionKind::Ask));
     map.remove(&(conn_id.to_string(), CompanionKind::Browser));
+    map.remove(&(conn_id.to_string(), CompanionKind::Knowledge));
 }
 
 /// 为会话登记 Ask 与 Browser 两个 token（spawn 时调用）。
@@ -143,6 +151,8 @@ enum Dispatch {
     Ask(&'static str),
     /// 浏览器工具：交给 `browser::mcp::call_tool` 分派（读/导航/动作/eval）。
     Browser,
+    /// 知识库工具：交给 `knowledge::mcp::call_tool` 分派。
+    Knowledge,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -177,6 +187,9 @@ fn classify(wire_kind: &str) -> Option<(CompanionKind, Dispatch)> {
         | "browser_press_key"
         | "browser_select_option"
         | "browser_eval" => Some((CompanionKind::Browser, Dispatch::Browser)),
+        "kb_write_page" | "kb_filter_by_tags" | "kb_list_available_tags" => {
+            Some((CompanionKind::Knowledge, Dispatch::Knowledge))
+        }
         _ => None,
     }
 }
@@ -310,6 +323,10 @@ pub fn handle_connection(stream: TcpStream, app: &AppHandle) {
             let payload = browser_call(app, wire_kind, &arguments);
             write_line(&stream, &payload);
         }
+        Ok(Dispatch::Knowledge) => {
+            let result = crate::knowledge::mcp::call_tool(wire_kind, &arguments);
+            write_line(&stream, &json!({ "ok": true, "result": result }));
+        }
         Err(rejection) => write_line(&stream, &rejection_payload(rejection)),
     }
 }
@@ -340,21 +357,26 @@ mod tests {
         let map = token_map();
         let ask = token_in(&map, "c1", CompanionKind::Ask).expect("ask token");
         let browser = token_in(&map, "c1", CompanionKind::Browser).expect("browser token");
+        let knowledge = token_in(&map, "c1", CompanionKind::Knowledge).expect("knowledge token");
         assert_ne!(ask, browser);
+        assert_ne!(ask, knowledge);
         assert_eq!(ask, make_token(SALT, CompanionKind::Ask, "c1"));
         assert_eq!(browser, make_token(SALT, CompanionKind::Browser, "c1"));
+        assert_eq!(knowledge, make_token(SALT, CompanionKind::Knowledge, "c1"));
         assert!(ask.contains(":ask:"));
         assert!(browser.contains(":browser:"));
+        assert!(knowledge.contains(":knowledge:"));
         // 未登记的 connId 查不到
         assert_eq!(token_in(&map, "c2", CompanionKind::Ask), None);
     }
 
     #[test]
-    fn unregister_tokens_removes_both_kinds() {
+    fn unregister_tokens_removes_all_kinds() {
         let mut map = token_map();
         unregister_from(&mut map, "c1");
         assert_eq!(token_in(&map, "c1", CompanionKind::Ask), None);
         assert_eq!(token_in(&map, "c1", CompanionKind::Browser), None);
+        assert_eq!(token_in(&map, "c1", CompanionKind::Knowledge), None);
         assert!(map.is_empty());
 
         // 重复注销幂等
@@ -374,7 +396,7 @@ mod tests {
             token_in(&map, "c1", CompanionKind::Ask).as_deref(),
             Some(make_token(SALT, CompanionKind::Ask, "c1").as_str())
         );
-        assert_eq!(map.len(), 2);
+        assert_eq!(map.len(), 3);
     }
 
     #[test]
