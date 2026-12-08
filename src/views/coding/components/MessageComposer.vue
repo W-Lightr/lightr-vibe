@@ -5,7 +5,6 @@ import {
   Plus,
   ArrowUp,
   Square,
-  Paperclip,
   X,
   Shield,
   ChevronDown,
@@ -47,8 +46,11 @@ import {
   sessionNoticeState,
 } from '../../../composables/useConversation'
 import type { AcpConfigOption, AcpConfigOptionGroup, AcpConfigOptionValue } from '../../../types/acp'
+import type { MessageImage } from '../../../types/session'
 import { formatTokens } from '../../../utils/time'
 import { modelLogo, shortModelName } from '../../../utils/modelIcons'
+import { filesToMessageImages, imageFilesFromClipboard } from '../../../utils/imageAttachments'
+import ImageLightbox from './ImageLightbox.vue'
 
 const props = defineProps<{
   sessionId: string
@@ -78,13 +80,16 @@ const message = useMessage()
 
 // 草稿输入从模块级暂存恢复（跨会话切换保留未发送文字，延迟入列 PRD R5）
 const draft = ref(getDraftInput(props.sessionId))
-const attachments = ref<string[]>([])
+/** 待发送图片（粘贴/选择后在这里预览；发送时随消息一起走） */
+const images = ref<MessageImage[]>([])
+/** 点预览图看大图（发送前也能放大确认） */
+const previewImage = ref<MessageImage | null>(null)
 const textareaEl = ref<HTMLTextAreaElement | null>(null)
 const fileInputEl = ref<HTMLInputElement | null>(null)
 
 const generating = computed(() => workspace.isGenerating(props.sessionId))
-// 生成中也能点：发送会落到队列（design §5）。仅「草稿为空」时禁用。
-const canSend = computed(() => draft.value.trim().length > 0)
+// 生成中也能点：发送会落到队列（design §5）。草稿与图片都为空时才禁用。
+const canSend = computed(() => draft.value.trim().length > 0 || images.value.length > 0)
 const session = computed(() => sessionStore.get(props.sessionId))
 
 /** 模型配置项（session/new configOptions）——无则用 MODELS 静态兜底 */
@@ -411,8 +416,8 @@ watch(
   () => props.sessionId,
   (newId, oldId) => {
     // 延迟入列（PRD R5）：切走时若旧会话仍是草稿且输入为空 → 丢弃草稿 + 杀进程。
-    // 先读旧 draft 判空，再切换到新会话输入，避免误判。
-    const oldWasEmpty = draft.value.trim() === ''
+    // 先读旧 draft 判空，再切换到新会话输入，避免误判；有图片也算「有内容」。
+    const oldWasEmpty = draft.value.trim() === '' && images.value.length === 0
     if (oldId) {
       setDraftInput(oldId, draft.value)
       if (oldWasEmpty && sessionStore.isDraft(oldId)) {
@@ -422,7 +427,8 @@ watch(
       }
     }
     draft.value = getDraftInput(newId)
-    attachments.value = []
+    images.value = []
+    previewImage.value = null
     popoverOpen.value = false
     panel.value = 'root'
     modelSearch.value = ''
@@ -461,15 +467,16 @@ onMounted(() => {
 function submit() {
   if (props.passive) return
   const text = draft.value.trim()
-  if (!text) return
+  const pendingImages = images.value
+  if (!text && !pendingImages.length) return
   draft.value = ''
-  attachments.value = []
+  images.value = []
   nextTick(autoResize)
 
   // FIFO 路由（design §5）：队列非空时，即使用户此刻空闲，新消息也必须排到队尾，
   // 否则会插到已排队的消息之前。生成中同理（send 会返回 'would-queue'）。
   if (shouldQueueDirectSend(false, getQueueLength(props.sessionId))) {
-    enqueue(props.sessionId, text)
+    enqueue(props.sessionId, text, { images: pendingImages })
     message.info('已加入发送队列')
     return
   }
@@ -477,15 +484,16 @@ function submit() {
   // 直发前先请求一次消费：若这一拍 turn 恰好在收尾，它的兜底 flush 会先于
   // 「直发失败再入队」跑完；提前请求保证入队后一定会有人来取（useMessageQueue 注释）。
   requestFlush(props.sessionId)
-  void send(props.sessionId, text).then((r) => {
+  void send(props.sessionId, text, { images: pendingImages }).then((r) => {
     if (r !== 'would-queue') return
     // 竞态兜底：判定时还没在生成，真正 send 时已有 turn 在跑（另一入口触发）。
     // 不丢消息，补进队尾。
-    if (enqueue(props.sessionId, text)) message.info('已加入发送队列')
+    if (enqueue(props.sessionId, text, { images: pendingImages })) message.info('已加入发送队列')
   }).catch(() => {
     // send 自身已把失败写进错误卡（catch 分支）；这里只兜「连队列都进不去」的
     // 极端情况，不能让用户以为消息发出去了 —— 同一条消息回填到草稿框。
     if (!draft.value.trim()) draft.value = text
+    if (!images.value.length) images.value = pendingImages
   })
 }
 
@@ -496,10 +504,40 @@ function onKeydown(e: KeyboardEvent) {
   }
 }
 
+/** 读图并追加到待发送列表（失败单张跳过，全失败给一次提示） */
+async function addImages(files: File[]) {
+  const picked = await filesToMessageImages(files)
+  if (!picked.length) {
+    message.warning('图片读取失败，请重试')
+    return
+  }
+  images.value.push(...picked)
+  nextTick(autoResize)
+}
+
+/** 粘贴：剪贴板里有图片就当作附件（不再把图片的 HTML 文本贴进输入框） */
+function onPaste(e: ClipboardEvent) {
+  const files = imageFilesFromClipboard(e.clipboardData)
+  if (!files.length) return
+  e.preventDefault()
+  void addImages(files)
+}
+
+function removeImage(index: number) {
+  images.value.splice(index, 1)
+  nextTick(autoResize)
+}
+
 function pickFiles(e: Event) {
   const input = e.target as HTMLInputElement
-  for (const f of input.files ?? []) attachments.value.push(f.name)
+  const files = Array.from(input.files ?? [])
   input.value = ''
+  const imgs = files.filter((f) => f.type.startsWith('image/'))
+  if (!imgs.length) {
+    message.warning('目前只支持图片附件')
+    return
+  }
+  void addImages(imgs)
 }
 </script>
 
@@ -552,22 +590,26 @@ function pickFiles(e: Event) {
       <div
         class="rounded-xl border border-line bg-surface-raised shadow-elev-2 transition-colors focus-within:border-blue-400 focus-within:shadow-[0_0_0_3px_rgba(59,130,246,0.12)]"
       >
-        <!-- 附件 chips -->
-        <div v-if="attachments.length" class="flex flex-wrap gap-1.5 px-4 pt-3">
-          <span
-            v-for="(name, i) in attachments"
-            :key="`${name}-${i}`"
-            class="flex items-center gap-1 rounded-md border border-line bg-surface-panel px-2 py-0.5 text-body-sm text-neutral-700"
-          >
-            <Paperclip class="h-3 w-3 text-neutral-500" />
-            <span class="max-w-40 truncate">{{ name }}</span>
+        <!-- 待发送图片：粘贴/选择后的小预览；点图放大，右上角移除 -->
+        <div v-if="images.length" class="flex flex-wrap gap-2 px-4 pt-3">
+          <div v-for="(img, i) in images" :key="img.id" class="relative">
             <button
-              class="cursor-pointer text-neutral-500 hover:text-neutral-700"
-              @click="attachments.splice(i, 1)"
+              type="button"
+              class="block cursor-zoom-in overflow-hidden rounded-lg border border-line bg-surface-panel"
+              :title="`预览 ${img.name}`"
+              @click="previewImage = img"
+            >
+              <img :src="img.dataUrl" :alt="img.name" class="h-16 w-16 object-cover" />
+            </button>
+            <button
+              type="button"
+              class="absolute -top-1.5 -right-1.5 flex h-5 w-5 cursor-pointer items-center justify-center rounded-full border border-line bg-surface-raised text-neutral-500 shadow-elev-1 transition-colors hover:text-neutral-800"
+              :title="`移除 ${img.name}`"
+              @click="removeImage(i)"
             >
               <X class="h-3 w-3" />
             </button>
-          </span>
+          </div>
         </div>
 
         <!-- 多行输入 -->
@@ -578,15 +620,16 @@ function pickFiles(e: Event) {
           placeholder="与 Agent 协作"
           class="block max-h-[200px] min-h-[52px] w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-body-lg leading-relaxed text-neutral-800 outline-none placeholder:text-neutral-500"
           @keydown="onKeydown"
+          @paste="onPaste"
         />
 
         <!-- 底部工具栏 -->
         <div class="flex items-center gap-2 px-3 pb-2.5 pt-1">
-          <input ref="fileInputEl" type="file" multiple class="hidden" @change="pickFiles" />
-          <!-- 添加附件 -->
+          <input ref="fileInputEl" type="file" accept="image/*" multiple class="hidden" @change="pickFiles" />
+          <!-- 添加图片 -->
           <button
             class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-neutral-500 hover:bg-surface-hover"
-            title="添加附件"
+            title="添加图片（也可直接粘贴）"
             @click="fileInputEl?.click()"
           >
             <Plus class="h-4 w-4" />
@@ -945,6 +988,9 @@ function pickFiles(e: Event) {
         子代理正在独立执行；可在上方处理它的授权或提问。
       </p>
     </div>
+
+    <!-- 待发送图片的大图预览 -->
+    <ImageLightbox :image="previewImage" @close="previewImage = null" />
   </div>
 </template>
 

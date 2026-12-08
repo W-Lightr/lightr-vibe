@@ -20,8 +20,14 @@ const editing = ref(false)
 const editText = ref('')
 const editEl = ref<HTMLTextAreaElement | null>(null)
 
-/** 队列行只显示单行摘要：多行提示词在队列里占好几屏反而看不清顺序 */
-const summary = computed(() => props.item.content.replace(/\s+/g, ' ').trim())
+/** 队列行只显示单行摘要：多行提示词在队列里占好几屏反而看不清顺序。
+ *  纯图片消息没有文字，用「N 张图片」占位。 */
+const summary = computed(() => {
+  const text = props.item.content.replace(/\s+/g, ' ').trim()
+  if (text) return text
+  const count = props.item.images?.length ?? 0
+  return count ? `[${count} 张图片]` : ''
+})
 
 function startEdit() {
   if (!props.editable) return
@@ -39,8 +45,9 @@ function commitEdit() {
   // 就会二次 emit（同一条消息改两遍），且取消按钮的 click 也会先被 blur 提交掉。
   editing.value = false
   const text = editText.value.trim()
-  // 空内容不提交：与 enqueue 的守卫一致，避免 flush 时白跑一轮
-  if (text) emit('edit', props.item.id, text)
+  // 空内容不提交：与 enqueue 的守卫一致，避免 flush 时白跑一轮；
+  // 带图片的消息允许把文字清空。
+  if (text || props.item.images?.length) emit('edit', props.item.id, text)
 }
 
 function cancelEdit() {

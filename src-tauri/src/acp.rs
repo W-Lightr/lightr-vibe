@@ -8,7 +8,7 @@
 // 错误串约定：`acp:<code> <message>` / `acp-dead: ...` / `timeout:<秒>s <method>`，
 // 前端按前缀分支（tauri-bridge spec §2）。
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, BufWriter, Write};
@@ -687,10 +687,32 @@ fn handle_state_update(conn: &AcpConn, session_id: &str, update: &Value) {
 /// - v1：`session/prompt` 的响应就是 turn 结束（300s 活动性超时）。
 /// - v2：响应只表示消息已插入（固定 30s ack），turn 结束以该会话 idle
 ///   `state_update` 为准；等到 idle 后返回 stopReason/usage。
-fn send_prompt(conn: &AcpConn, session_id: &str, text: &str) -> Result<PromptResult, String> {
+fn send_prompt(
+    conn: &AcpConn,
+    session_id: &str,
+    text: &str,
+    images: &[PromptImage],
+) -> Result<PromptResult, String> {
+    // 图片按 ACP ContentBlock `{type:"image", mimeType, data}` 追加在文本之后；
+    // 只贴图不打字时不发空 text 块（部分 agent 会把空文本当成一条空消息）。
+    let mut blocks: Vec<Value> = Vec::with_capacity(images.len() + 1);
+    if !text.is_empty() {
+        blocks.push(json!({ "type": "text", "text": text }));
+    }
+    for img in images {
+        blocks.push(json!({
+            "type": "image",
+            "mimeType": img.mime_type,
+            "data": img.data,
+        }));
+    }
+    // 协议要求 prompt 非空：发送门禁已挡住「无文字无图」，这里只做兜底
+    if blocks.is_empty() {
+        blocks.push(json!({ "type": "text", "text": "" }));
+    }
     let params = json!({
         "sessionId": session_id,
-        "prompt": [{ "type": "text", "text": text }]
+        "prompt": blocks
     });
     if conn.protocol() != AcpProtocol::V2 {
         let result = rpc_call(conn, "session/prompt", params)?;
@@ -1538,6 +1560,15 @@ pub struct ProbeResult {
 pub struct PromptResult {
     pub stop_reason: String,
     pub usage: Value,
+}
+
+/// prompt 里的一张图片（ACP ContentBlock `{type:"image"}`）。
+/// `data` 为纯 base64（前端已去掉 `data:` 前缀）；`mime_type` 形如 `image/png`。
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PromptImage {
+    pub mime_type: String,
+    pub data: String,
 }
 
 /// 内置引擎对客户端统一使用注册表显示名（避免把底层 vendor 名，如 `goose`，透出到 UI）。
@@ -2890,7 +2921,7 @@ pub(crate) fn run_delegated_child(
         let created = rpc_call(&conn, "session/new", new_params)?;
         let session = parse_session_result(&created, None)?;
         *conn.acp_session_id.lock().unwrap() = Some(session.session_id.clone());
-        let result = send_prompt(&conn, &session.session_id, &prompt)?;
+        let result = send_prompt(&conn, &session.session_id, &prompt, &[])?;
         Ok(result.stop_reason)
     })();
     match outcome {
@@ -3188,11 +3219,17 @@ pub async fn acp_prompt(
     conn_id: String,
     session_id: String,
     text: String,
+    images: Option<Vec<PromptImage>>,
 ) -> Result<PromptResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let conn = require_conn(&conn_id)?;
         touch_activity(&conn);
-        let result = send_prompt(&conn, &session_id, &text)?;
+        let result = send_prompt(
+            &conn,
+            &session_id,
+            &text,
+            images.as_deref().unwrap_or(&[]),
+        )?;
         touch_activity(&conn);
         Ok(result)
     })
@@ -3594,7 +3631,7 @@ pub(crate) fn run_automation_turn(
     // 每轮开始清空 summary 槽，避免上一轮残留
     *conn.last_assistant_text.lock().unwrap() = None;
 
-    let prompt_result = send_prompt(&conn, &session.session_id, &prompt);
+    let prompt_result = send_prompt(&conn, &session.session_id, &prompt, &[]);
     touch_activity(&conn);
 
     match prompt_result {

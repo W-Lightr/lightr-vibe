@@ -10,6 +10,7 @@ import type {
   AcpConfigOption,
   AcpConfigRejectedEvent,
   AcpPermissionEvent,
+  AcpPromptImage,
   AcpPromptResult,
   AcpQuestionEvent,
   AcpSessionResult,
@@ -132,10 +133,21 @@ export const acpService = {
   },
 
   /** 发送 prompt（长请求：流式内容走 acp://update 事件，turn 结束才 resolve）。
-   * connId = 本地会话 id（定位进程）；sessionId = agent-side id（方法参数）。 */
-  async prompt(connId: string, sessionId: string, text: string): Promise<AcpPromptResult> {
-    if (!isTauri()) return acpMock.prompt(connId, sessionId, text)
-    return invoke<AcpPromptResult>('acp_prompt', { connId, sessionId, text })
+   * connId = 本地会话 id（定位进程）；sessionId = agent-side id（方法参数）。
+   * images 为 ACP ContentBlock 图片块（纯 base64）；无图时不传，保持旧调用形状。 */
+  async prompt(
+    connId: string,
+    sessionId: string,
+    text: string,
+    images?: AcpPromptImage[],
+  ): Promise<AcpPromptResult> {
+    if (!isTauri()) return acpMock.prompt(connId, sessionId, text, images)
+    return invoke<AcpPromptResult>('acp_prompt', {
+      connId,
+      sessionId,
+      text,
+      images: images?.length ? images : null,
+    })
   },
 
   /** 停止：session/cancel notification（无响应；pending permission 由 Rust 回 cancelled） */

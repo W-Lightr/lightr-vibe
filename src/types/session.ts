@@ -48,12 +48,27 @@ export interface TokenUsage {
   cachedWrite: number
 }
 
+/** 用户消息里的图片附件（粘贴截图 / 选择图片文件）。
+ *  dataUrl 直接内联在消息 JSON 里：消息落盘即带图，重开标签无需额外读文件；
+ *  过大的图片在入列前会被压缩（见 utils/imageAttachments.ts）。 */
+export interface MessageImage {
+  id: string
+  /** 文件名（粘贴的截图没有文件名时给默认名） */
+  name: string
+  /** image/png / image/jpeg …（与 dataUrl 的前缀一致） */
+  mime: string
+  /** data:image/png;base64,... */
+  dataUrl: string
+}
+
 export interface Message {
   id: string
   sessionId: string
   role: MessageRole
   type: MessageType
   content: string
+  /** 用户消息附带的图片（按选择顺序）；无图缺省 */
+  images?: MessageImage[]
   status: MessageStatus
   createdAt: number
   /** 同一次问答轮次的关联 ID（用户消息 / 执行过程 / 助手回复共享） */

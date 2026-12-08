@@ -18,7 +18,7 @@ import type {
   AcpUpdate,
   AcpUpdateEvent,
 } from '../types/acp'
-import type { ExecutionMode, MessageErrorKind, ToolCall } from '../types/session'
+import type { ExecutionMode, MessageErrorKind, MessageImage, ToolCall } from '../types/session'
 import type { EngineWire } from '../types/engine'
 import { DEFAULT_ENGINE_WIRE } from '../types/engine'
 import { acpService } from '../services/acpService'
@@ -35,6 +35,7 @@ import { isTauri } from '../utils/isTauri'
 import { openSettingsWindow } from '../utils/settingsWindow'
 import { tmpSessionDirSync } from '../utils/appData'
 import { hasRetryMeta, parseRetryState } from '../utils/sessionUpdateMeta'
+import { toPromptImages } from '../utils/imageAttachments'
 import { noticeToast, type NoticeToast } from '../utils/sessionNotice'
 
 /** 本进程内已建立连接的本地会话 id 集合（connId = 本地会话 id，design §8.3 每会话一进程）。
@@ -1012,8 +1013,13 @@ export function useConversation() {
    *  `result !== 'would-queue'` 判定会把「被丢弃的消息」当成「已发出」。 */
   type SendResult = 'sent' | 'would-queue' | 'rejected'
 
-  async function send(sessionId: string, content: string, opts?: { fromFlush?: boolean }): Promise<SendResult> {
-    if (!content.trim()) return 'rejected'
+  async function send(
+    sessionId: string,
+    content: string,
+    opts?: { fromFlush?: boolean; images?: MessageImage[] },
+  ): Promise<SendResult> {
+    const images = opts?.images?.length ? opts.images : undefined
+    if (!content.trim() && !images) return 'rejected'
     // 生成中：不在这里丢弃也不偷偷入队 —— 底层函数替调用方做决定会让调用方拿到
     // 「已发送」的假象。明确返回 'would-queue'，由输入框决定入队（design §4.1）。
     // fromFlush 是队列自己的自动发送，它已经过了门禁，必须直发。
@@ -1035,15 +1041,23 @@ export function useConversation() {
     let settledOk = true
     let settledErrorKind: MessageErrorKind | undefined
     let settledErrorText: string | undefined
-    sessionStore.pushMessage(sessionId, { role: 'user', type: 'text', content, status: 'done', turnId })
-    sessionStore.applyAutoTitle(sessionId, content)
+    sessionStore.pushMessage(sessionId, {
+      role: 'user',
+      type: 'text',
+      content,
+      images,
+      status: 'done',
+      turnId,
+    })
+    // 只贴图不打字时用「图片消息」占位标题，避免侧栏标题变空
+    sessionStore.applyAutoTitle(sessionId, content.trim() || '图片消息')
     sessionStore.setStatus(sessionId, 'generating')
     workspace.setGenerating(sessionId, true)
     turns.set(sessionId, { turnId })
 
     try {
       const acpSessionId = await ensureAcpSession(sessionId)
-      const result = await acpService.prompt(sessionId, acpSessionId, content)
+      const result = await acpService.prompt(sessionId, acpSessionId, content, toPromptImages(images))
       // turn 结束：流式消息收尾（cancelled → stopped；其余 → done）
       const finalStatus = result.stopReason === 'cancelled' ? 'stopped' : 'done'
       const session = sessionStore.get(sessionId)
@@ -1222,7 +1236,7 @@ export function useConversation() {
     try {
       // 只有 'sent' 算成功：'would-queue'（又被拒）与 'rejected'（门禁未通过，
       // 消息根本没发出）都必须回队首，否则就是「从队列取出后静默丢弃」。
-      const result = await send(sessionId, item.content, { fromFlush: true })
+      const result = await send(sessionId, item.content, { fromFlush: true, images: item.images })
       ok = result === 'sent'
       rejected = result === 'rejected'
     } catch {
@@ -1511,16 +1525,18 @@ export function useConversation() {
     const turnId = target.turnId
     const userMsg = [...session.messages].reverse().find((m) => m.turnId === turnId && m.role === 'user')
     session.messages = session.messages.filter((m) => m.turnId !== turnId)
-    if (userMsg) void send(sessionId, userMsg.content)
+    if (userMsg) void send(sessionId, userMsg.content, { images: userMsg.images })
   }
 
   /** 编辑用户消息并重发：删除该消息及其后的全部对话，再以新内容重新发送。
    *  先过 passGate 再截断 —— 引擎不可用时保留原对话与草稿；生成中 / 队列未清空
    *  时不响应（与 regenerate 同一门禁）。 */
   async function editAndResend(sessionId: string, userMessageId: string, content: string) {
-    if (!content.trim()) return
     const session = sessionStore.get(sessionId)
     if (!session) return
+    // 编辑只改文字：原消息的图片跟着一起重发（否则改一个字就丢图）
+    const originalImages = session.messages.find((m) => m.id === userMessageId)?.images
+    if (!content.trim() && !originalImages?.length) return
     if (workspace.isGenerating(sessionId)) return
     if (getQueueLength(sessionId) > 0) return
     const engineId = session.engineId ?? DEFAULT_ENGINE_WIRE
@@ -1530,8 +1546,9 @@ export function useConversation() {
     if (!latest || workspace.isGenerating(sessionId) || getQueueLength(sessionId) > 0) return
     const index = latest.messages.findIndex((m) => m.id === userMessageId && m.role === 'user')
     if (index < 0) return
+    const images = latest.messages[index].images
     latest.messages = latest.messages.slice(0, index)
-    void send(sessionId, content)
+    void send(sessionId, content, { images })
   }
 
   return { send, stop, closeConnection, regenerate, editAndResend, setModel, setConfigOption, syncAcpMode, fork, reconnect, reconnecting, ensureConnected, resolveContextWindow, clearQueue }

@@ -10,7 +10,8 @@
  */
 import { computed, nextTick, ref } from 'vue'
 import { Check, Copy, Pencil, X } from 'lucide-vue-next'
-import type { Message } from '../../../types/session'
+import type { Message, MessageImage } from '../../../types/session'
+import ImageLightbox from './ImageLightbox.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -62,7 +63,7 @@ function cancelEdit() {
 
 function submitEdit() {
   const content = draft.value.trim()
-  if (!content) return
+  if (!content && !props.message.images?.length) return
   // 不在这里关闭编辑态：父组件成功截断后本组件会卸载；
   // 若发送被门禁拒绝，编辑框保持打开，草稿不丢。
   emit('edit-resend', content)
@@ -80,13 +81,33 @@ function onInput(e: Event) {
 
 const actionBtn =
   'flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-surface-hover hover:text-neutral-700'
+
+/** 点缩略图看大图（大图层由 ImageLightbox 负责 Esc / 遮罩关闭） */
+const previewImage = ref<MessageImage | null>(null)
+
+/** 单图给更大的预览，多图统一缩略图尺寸（参考：附件在气泡上方，右对齐） */
+const thumbClass = computed(() => (props.message.images?.length === 1 ? 'h-36 w-36' : 'h-24 w-24'))
 </script>
 
 <template>
   <div v-if="isUser" class="group/msg mb-3 flex flex-col items-end">
-    <!-- 正常气泡 -->
+    <!-- 图片附件：气泡上方、右对齐；点开看大图。编辑态也保留，清楚哪些图会一起重发 -->
+    <div v-if="message.images?.length" class="mb-1.5 flex max-w-[75%] flex-wrap justify-end gap-1.5">
+      <button
+        v-for="img in message.images"
+        :key="img.id"
+        type="button"
+        class="cursor-zoom-in overflow-hidden rounded-lg border border-line bg-surface-panel shadow-elev-1 transition-shadow hover:shadow-elev-2"
+        :title="img.name"
+        @click="previewImage = img"
+      >
+        <img :src="img.dataUrl" :alt="img.name" :class="[thumbClass, 'block object-cover']" />
+      </button>
+    </div>
+
+    <!-- 正常气泡（只贴图不打字时不画空气泡） -->
     <div
-      v-if="!editing"
+      v-if="!editing && message.content.trim()"
       class="max-w-[75%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-neutral-100 px-4 py-3 text-body-lg leading-relaxed text-neutral-800 shadow-elev-1"
     >
       {{ message.content }}
@@ -115,6 +136,12 @@ const actionBtn =
         >
           发送后将删除此后的 {{ laterCount }} 条消息
         </span>
+        <span
+          v-else-if="message.images?.length"
+          class="min-w-0 flex-1 truncate text-caption text-neutral-500"
+        >
+          {{ message.images.length }} 张图片会一起重发
+        </span>
         <span v-else class="flex-1" />
         <button
           class="flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1.5 text-body-sm text-neutral-600 transition-colors hover:bg-surface-hover"
@@ -125,7 +152,7 @@ const actionBtn =
         </button>
         <button
           class="cursor-pointer rounded-lg bg-neutral-900 px-3 py-1.5 text-body-sm text-white transition-colors hover:bg-neutral-700 disabled:cursor-not-allowed disabled:opacity-40"
-          :disabled="!draft.trim()"
+          :disabled="!draft.trim() && !message.images?.length"
           title="保存并重新发送（Ctrl/⌘ + Enter）"
           @click="submitEdit"
         >
@@ -139,7 +166,7 @@ const actionBtn =
       v-if="!editing"
       class="mt-1 flex h-6 items-center gap-0.5 opacity-0 pointer-events-none transition-opacity group-hover/msg:pointer-events-auto group-hover/msg:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100"
     >
-      <button :class="actionBtn" title="复制消息" @click="copy">
+      <button v-if="message.content.trim()" :class="actionBtn" title="复制消息" @click="copy">
         <Check v-if="copied" class="h-3.5 w-3.5 text-green-600" />
         <Copy v-else class="h-3.5 w-3.5" />
       </button>
@@ -152,5 +179,8 @@ const actionBtn =
         <Pencil class="h-3.5 w-3.5" />
       </button>
     </div>
+
+    <!-- 大图预览：点遮罩 / Esc 关闭 -->
+    <ImageLightbox :image="previewImage" @close="previewImage = null" />
   </div>
 </template>

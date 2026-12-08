@@ -244,6 +244,12 @@ export interface AcpSessionResult {
   configOptions: AcpConfigOption[] | null
 }
 
+/** prompt 里的一张图片（ACP ContentBlock `{type:'image'}`）：data 为纯 base64，不含 data: 前缀 */
+export interface AcpPromptImage {
+  mimeType: string
+  data: string
+}
+
 export type AcpStopReason =
   | 'end_turn'
   | 'max_tokens'

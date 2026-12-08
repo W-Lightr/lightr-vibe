@@ -5,6 +5,7 @@
 import type {
   AcpConfigOption,
   AcpPermissionEvent,
+  AcpPromptImage,
   AcpPromptResult,
   AcpSessionResult,
   AcpStartResult,
@@ -166,12 +167,19 @@ export const acpMock = {
    * 否则 read_file（只读，plan 模式放行）——保证浏览器 dev 可演示权限三模式（AC8）。
    * connId = 本地会话 id（每会话一进程语义）；sessionId = agent-side id（消息归属）。
    */
-  async prompt(connId: string, sessionId: string, text: string): Promise<AcpPromptResult> {
+  async prompt(
+    connId: string,
+    sessionId: string,
+    text: string,
+    images?: AcpPromptImage[],
+  ): Promise<AcpPromptResult> {
     const controller = new AbortController()
     activeControllers.set(connId, controller)
     let outputTokens = 0
     let permissionTriggered = false
     const isWrite = text.includes('写')
+    // 只贴图不打字时给 mock 一个可读的回复种子（真实引擎拿到的是纯图片块）
+    const replySeed = text.trim() || (images?.length ? '（图片消息）' : '')
 
     // mock：手动触发「空回复」样例（输入含「空回复」）——不发任何 delta/工具/思考，
     // 直接 end_turn；供浏览器 dev 验证空回复失败推断（errorKind:'empty'，AC2/AC9）。
@@ -228,7 +236,7 @@ export const acpMock = {
     try {
       await conversationService.send({
         sessionId,
-        content: text,
+        content: replySeed,
         model: 'mock',
         signal: controller.signal,
         onDelta: (messageId, delta) => {

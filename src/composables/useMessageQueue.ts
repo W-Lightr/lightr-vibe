@@ -9,10 +9,13 @@
 
 import { reactive } from 'vue'
 import { createId } from '../utils/id'
+import type { MessageImage } from '../types/session'
 
 export interface QueuedMessage {
   id: string
   content: string
+  /** 随消息一起排队的图片（只有图片没有文字时 content 为空串） */
+  images?: MessageImage[]
   createdAt: number
 }
 
@@ -38,17 +41,23 @@ export function getQueueLength(sessionId: string): number {
 }
 
 /**
- * 尾部入队。空内容（trim 后）直接忽略并返回 null：
- * 队列里出现空串意味着 flush 时必然白跑一轮，还会被当成「发送成功」删掉。
+ * 尾部入队。空内容（trim 后）且没有图片直接忽略并返回 null：
+ * 队列里出现空消息意味着 flush 时必然白跑一轮，还会被当成「发送成功」删掉。
  */
 export function enqueue(
   sessionId: string,
   content: string,
-  createdAt = Date.now(),
+  opts: { images?: MessageImage[]; createdAt?: number } = {},
 ): QueuedMessage | null {
   const text = content.trim()
-  if (!text) return null
-  const item: QueuedMessage = { id: createId('quq'), content: text, createdAt }
+  const images = opts.images?.length ? opts.images : undefined
+  if (!text && !images) return null
+  const item: QueuedMessage = {
+    id: createId('quq'),
+    content: text,
+    images,
+    createdAt: opts.createdAt ?? Date.now(),
+  }
   stateOf(sessionId).items.push(item)
   return item
 }
@@ -118,11 +127,12 @@ export function moveToFront(sessionId: string, id: string): boolean {
  * 允许编辑成与原文相同的文本（不算失败）。
  */
 export function update(sessionId: string, id: string, content: string): boolean {
-  const text = content.trim()
-  if (!text) return false
   const items = queues.get(sessionId)?.items
   const item = items?.find((m) => m.id === id)
   if (!item) return false
+  const text = content.trim()
+  // 纯图片消息允许把文字清空；其余空内容仍视为非法
+  if (!text && !item.images?.length) return false
   item.content = text
   return true
 }
