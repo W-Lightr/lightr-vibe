@@ -64,6 +64,9 @@ added（剩余 current）→ deleted（剩余 live prior）。
 
 ## 5. 加工编排
 
+加工**统一使用应用默认引擎**（`engine::default_engine_wire()`）；设置页只选择该引擎的模型，
+不再单独维护加工引擎。模型列表由 ACP 探针（`acp_probe_options`）获取，与新建会话同源。
+
 ```
 poller tick
   → prepare_round(root, now)
@@ -135,12 +138,12 @@ lightr-kb-mcp --socket 127.0.0.1:<port> --token <secret> --conn-id <connId>
 ## 8. 前端
 
 - 路由 `/knowledge`，挂 `WorkspaceShell`，侧栏加入口。
+- 知识库页参考设计稿：标题下拉切换库 + 说明/Token 提示 + 刷新/网格列表切换/
+  添加资料（文件或文件夹）/搜索；空状态、拖拽导入、文件详情与 wiki 预览。
+- 设置页新增「知识库」分区：启用开关、自动整理间隔、加工模型（默认引擎 + 获取上游）、并发。
 - `src/types/knowledge.ts`：DTO 与命令入参。
 - `src/services/knowledgeService.ts`：`invoke` 封装 + `isTauri` 降级 mock。
 - `src/stores/knowledge.ts`：库/目录/状态/设置/加工态。
-- `src/views/knowledge/KnowledgeView.vue`：左侧库列表 + 中间文件树 + 右侧详情/设置。
-- 复用 naive-ui（`NButton/NSelect/NInput/NModal/NTag`）与现有 CSS 变量；
-  不做拖拽上传（P1），用文件选择对话框导入。
 
 ## 9. 关键取舍
 

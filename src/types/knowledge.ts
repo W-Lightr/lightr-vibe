@@ -30,9 +30,9 @@ export interface KnowledgeSettings {
   enabled: boolean
   /** 0 = 仅手动。 */
   pollIntervalMinutes: number
+  /** 默认引擎的模型 id。 */
   processingModelKey: string | null
   agentConcurrency: number
-  processingEngineId: string
 }
 
 export interface KnowledgeRoundResult {

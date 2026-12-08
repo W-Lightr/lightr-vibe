@@ -48,6 +48,7 @@ export type SettingsSectionId =
   | 'model-providers'
   | 'quick-messages'
   | 'browser'
+  | 'knowledge'
   | 'computer'
   | 'shortcuts'
   | 'version-control'

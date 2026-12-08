@@ -21,7 +21,6 @@ let settings: KnowledgeSettings = {
   pollIntervalMinutes: 5,
   processingModelKey: null,
   agentConcurrency: 3,
-  processingEngineId: 'lightr_agent',
 }
 
 const emptyRound = (): KnowledgeRoundResult => ({

@@ -11,6 +11,7 @@ import AgentManageView from './components/AgentManageView.vue'
 import SkillsManageView from './components/SkillsManageView.vue'
 import McpManageView from './components/McpManageView.vue'
 import BrowserSettingsView from './components/BrowserSettingsView.vue'
+import KnowledgeSettingsView from './components/KnowledgeSettingsView.vue'
 import WindowControls from '../coding/components/WindowControls.vue'
 import { getAppWindow } from '../../utils/window'
 import type { SettingsSectionId } from '../../types/settings'
@@ -74,6 +75,7 @@ function goBack() {
         <SkillsManageView v-else-if="activeSection === 'skills'" />
         <McpManageView v-else-if="activeSection === 'mcp'" />
         <BrowserSettingsView v-else-if="activeSection === 'browser'" />
+        <KnowledgeSettingsView v-else-if="activeSection === 'knowledge'" />
       </main>
     </div>
   </div>

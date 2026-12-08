@@ -1,45 +1,62 @@
 <script setup lang="ts">
-// 知识库页（/knowledge）：库列表 + 原始文件树 + 加工状态 + 设置。
-// 边界：只调 knowledgeStore；文件/目录对话框走 dialog 插件（浏览器 dev 禁用）。
-import { computed, onMounted, ref, watch } from 'vue'
+// 知识库页（/knowledge）：文件管理器式布局。
+// 参考设计：标题下拉切换知识库 + 说明/Token 提示 + 刷新/视图切换/添加资料/搜索。
+// 设置项统一放在「设置 → 知识库」，本页只做资料管理与整理触发。
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useMessage } from 'naive-ui'
 import {
   BookOpen,
+  Check,
+  ChevronDown,
   ChevronRight,
   Database,
   Eye,
   FileText,
+  FileUp,
   Folder,
   FolderOpen,
+  FolderPlus,
+  LayoutGrid,
+  List,
   Loader2,
   Plus,
   RefreshCw,
-  RotateCcw,
-  Settings2,
+  Search,
   Trash2,
   Upload,
+  WandSparkles,
+  X,
 } from 'lucide-vue-next'
 import WindowControls from '../coding/components/WindowControls.vue'
 import { useKnowledgeStore } from '../../stores/knowledge'
 import { canPickFolder } from '../../services/fsService'
-import type { KnowledgeNode, KnowledgeProcessStatus, KnowledgeSettings } from '../../types/knowledge'
+import { isTauri } from '../../utils/isTauri'
+import type { KnowledgeNode, KnowledgeProcessStatus } from '../../types/knowledge'
 
 const store = useKnowledgeStore()
 const message = useMessage()
 
 const canPick = canPickFolder()
 const busy = ref(false)
+const query = ref('')
+const viewMode = ref<'grid' | 'list'>('grid')
+
+const kbMenuOpen = ref(false)
+const addMenuOpen = ref(false)
+const emptyAddOpen = ref(false)
+const creatingKb = ref(false)
+const newKbName = ref('')
+
+const addOpen = ref(false)
+const pendingPaths = ref<string[]>([])
+const targetKb = ref('')
+const createInAdd = ref(false)
+const newNameInAdd = ref('')
+
 const selected = ref<KnowledgeNode | null>(null)
 const preview = ref<{ title: string; content: string } | null>(null)
-
-const draft = ref<KnowledgeSettings>({ ...store.settings })
-watch(
-  () => store.settings,
-  (value) => {
-    draft.value = { ...value }
-  },
-  { deep: true },
-)
+const dragOver = ref(false)
+let unlistenDrag: (() => void) | null = null
 
 const statusText: Record<KnowledgeProcessStatus, string> = {
   processed: '已加工',
@@ -55,11 +72,13 @@ const statusClass: Record<KnowledgeProcessStatus, string> = {
   unprocessed: 'bg-neutral-100 text-neutral-500',
 }
 
-const currentStatus = computed(() => (selected.value ? store.statusOf(selected.value) : null))
+const filteredNodes = computed(() => {
+  const keyword = query.value.trim().toLowerCase()
+  if (!keyword) return store.currentNodes
+  return store.currentNodes.filter((node) => node.name.toLowerCase().includes(keyword))
+})
 
-const hasModel = computed(
-  () => (draft.value.processingModelKey ?? '').trim().length > 0,
-)
+const selectedStatus = computed(() => (selected.value ? store.statusOf(selected.value) : null))
 
 function formatSize(size?: number): string {
   if (size == null) return ''
@@ -68,7 +87,14 @@ function formatSize(size?: number): string {
   return `${(size / 1024 / 1024).toFixed(1)} MB`
 }
 
+function closeMenus(): void {
+  kbMenuOpen.value = false
+  addMenuOpen.value = false
+  emptyAddOpen.value = false
+}
+
 async function openNode(node: KnowledgeNode): Promise<void> {
+  closeMenus()
   if (node.type === 'directory') {
     selected.value = null
     await store.enterDir(node.id)
@@ -77,31 +103,61 @@ async function openNode(node: KnowledgeNode): Promise<void> {
   selected.value = node
 }
 
+async function refresh(): Promise<void> {
+  await store.refresh()
+}
+
+function beginAdd(paths: string[]): void {
+  if (paths.length === 0) return
+  pendingPaths.value = paths
+  targetKb.value = store.activeBaseId
+  createInAdd.value = false
+  newNameInAdd.value = ''
+  addOpen.value = true
+  closeMenus()
+}
+
 async function pickFiles(): Promise<void> {
+  addMenuOpen.value = false
+  emptyAddOpen.value = false
   if (!canPick) return
   const { open } = await import('@tauri-apps/plugin-dialog')
   const picked = await open({ multiple: true })
   if (!Array.isArray(picked) || picked.length === 0) return
-  busy.value = true
-  try {
-    await store.addFiles(picked, false)
-    message.success(`已导入 ${picked.length} 个文件`)
-  } catch (e) {
-    message.error(e instanceof Error ? e.message : String(e))
-  } finally {
-    busy.value = false
-  }
+  beginAdd(picked)
 }
 
 async function pickFolder(): Promise<void> {
+  addMenuOpen.value = false
+  emptyAddOpen.value = false
   if (!canPick) return
   const { open } = await import('@tauri-apps/plugin-dialog')
   const picked = await open({ directory: true, multiple: false })
   if (typeof picked !== 'string') return
+  beginAdd([picked])
+}
+
+async function confirmAdd(): Promise<void> {
+  let kbId = targetKb.value
+  if (createInAdd.value) {
+    const name = newNameInAdd.value.trim()
+    if (!name) {
+      message.warning('请输入新知识库名称')
+      return
+    }
+    try {
+      await store.createBase(name)
+      kbId = name
+    } catch (e) {
+      message.error(e instanceof Error ? e.message : String(e))
+      return
+    }
+  }
   busy.value = true
   try {
-    await store.addFiles([picked], false)
-    message.success('已导入文件夹')
+    await store.addFiles(pendingPaths.value, false, kbId)
+    message.success(`已导入 ${pendingPaths.value.length} 个项目`)
+    addOpen.value = false
   } catch (e) {
     message.error(e instanceof Error ? e.message : String(e))
   } finally {
@@ -109,10 +165,40 @@ async function pickFolder(): Promise<void> {
   }
 }
 
-async function removeNode(node: KnowledgeNode): Promise<void> {
+async function createBaseFromMenu(): Promise<void> {
+  const name = newKbName.value.trim()
+  if (!name) return
   try {
-    await store.removeEntry(node.id)
-    if (selected.value?.id === node.id) selected.value = null
+    await store.createBase(name)
+    creatingKb.value = false
+    newKbName.value = ''
+    kbMenuOpen.value = false
+    await store.selectBase(name)
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : String(e))
+  }
+}
+
+async function renameCurrentBase(): Promise<void> {
+  const base = store.activeBase
+  if (!base || base.isDefault) return
+  const name = window.prompt('重命名知识库', base.name)
+  if (!name?.trim() || name.trim() === base.name) return
+  try {
+    await store.renameBase(base.id, name.trim())
+    message.success('已重命名')
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : String(e))
+  }
+}
+
+async function deleteCurrentBase(): Promise<void> {
+  const base = store.activeBase
+  if (!base || base.isDefault) return
+  if (!window.confirm(`删除知识库「${base.name}」？原始文件会一并删除。`)) return
+  try {
+    await store.deleteBase(base.id)
+    kbMenuOpen.value = false
     message.success('已删除')
   } catch (e) {
     message.error(e instanceof Error ? e.message : String(e))
@@ -126,9 +212,9 @@ async function scanNow(): Promise<void> {
     if (result.skipped) {
       message.info(
         result.reason === 'no-model'
-          ? '未配置加工模型，已跳过'
+          ? '未配置加工模型，请到「设置 → 知识库」选择模型'
           : result.reason === 'no-changes'
-            ? '没有需要加工的文件'
+            ? '没有需要整理的文件'
             : '本轮已跳过',
       )
     } else {
@@ -143,39 +229,6 @@ async function scanNow(): Promise<void> {
   }
 }
 
-async function retryFailed(): Promise<void> {
-  busy.value = true
-  try {
-    const result = await store.retryFailed()
-    message.success(result.skipped ? '没有可重试的文件' : '已重新整理失败文件')
-  } catch (e) {
-    message.error(e instanceof Error ? e.message : String(e))
-  } finally {
-    busy.value = false
-  }
-}
-
-async function saveSettings(): Promise<void> {
-  try {
-    await store.saveSettings({
-      ...draft.value,
-      processingModelKey: (draft.value.processingModelKey ?? '').trim() || null,
-    })
-    message.success('设置已保存')
-  } catch (e) {
-    message.error(e instanceof Error ? e.message : String(e))
-  }
-}
-
-async function clearWiki(): Promise<void> {
-  try {
-    await store.clearWiki()
-    message.success('已清空 wiki 产物')
-  } catch (e) {
-    message.error(e instanceof Error ? e.message : String(e))
-  }
-}
-
 async function viewWiki(): Promise<void> {
   if (!selected.value) return
   const content = await store.readWikiPage(selected.value.id)
@@ -186,290 +239,462 @@ async function viewWiki(): Promise<void> {
   preview.value = { title: selected.value.name, content }
 }
 
-async function createBase(): Promise<void> {
-  const name = window.prompt('新知识库名称')
-  if (!name?.trim()) return
+async function removeSelected(): Promise<void> {
+  if (!selected.value) return
+  if (!window.confirm(`删除「${selected.value.name}」？`)) return
   try {
-    await store.createBase(name.trim())
-    message.success('已创建')
-  } catch (e) {
-    message.error(e instanceof Error ? e.message : String(e))
-  }
-}
-
-async function deleteBase(): Promise<void> {
-  const base = store.activeBase
-  if (!base || base.isDefault) return
-  if (!window.confirm(`删除知识库「${base.name}」？原始文件会一并删除。`)) return
-  try {
-    await store.deleteBase(base.id)
+    await store.removeEntry(selected.value.id)
+    selected.value = null
     message.success('已删除')
   } catch (e) {
     message.error(e instanceof Error ? e.message : String(e))
   }
 }
 
-onMounted(() => {
+onMounted(async () => {
   void store.init()
+  if (!isTauri()) return
+  try {
+    const { getCurrentWebview } = await import('@tauri-apps/api/webview')
+    unlistenDrag = await getCurrentWebview().onDragDropEvent((event) => {
+      const payload = event.payload
+      if (payload.type === 'enter' || payload.type === 'over') {
+        dragOver.value = true
+        return
+      }
+      if (payload.type === 'drop') {
+        dragOver.value = false
+        const paths = 'paths' in payload ? payload.paths : []
+        beginAdd(paths)
+        return
+      }
+      dragOver.value = false
+    })
+  } catch {
+    // 拖拽能力不可用（旧 WebView/浏览器）时静默；仍可用「添加资料」。
+  }
+})
+
+onBeforeUnmount(() => {
+  unlistenDrag?.()
 })
 </script>
 
 <template>
   <div class="relative flex h-full flex-col bg-white">
-    <header class="flex h-12 shrink-0 items-center gap-2 border-b border-neutral-200 px-3">
-      <BookOpen class="h-4 w-4 text-neutral-500" />
-      <span class="text-body-lg font-medium text-neutral-900">知识库</span>
-      <span
-        v-if="store.processing"
-        class="ml-1 flex items-center gap-1 rounded-md bg-blue-50 px-1.5 py-px text-body-sm text-blue-700"
-      >
-        <Loader2 class="h-3 w-3 animate-spin" />
-        正在整理
-      </span>
-      <div class="ml-auto flex items-center gap-1.5">
-        <button
-          class="flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-body-sm text-neutral-700 hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-50"
-          :disabled="busy || store.processing"
-          @click="scanNow"
-        >
-          <RefreshCw class="h-3.5 w-3.5" />
-          立即整理
-        </button>
-        <button
-          class="flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-body-sm text-neutral-700 hover:bg-surface-hover disabled:opacity-50"
-          :disabled="busy || store.processing"
-          @click="retryFailed"
-        >
-          <RotateCcw class="h-3.5 w-3.5" />
-          重试失败
-        </button>
-      </div>
-      <WindowControls />
-    </header>
+    <!-- 顶部：标题下拉 + 说明 —— 刷新 / 视图 / 添加资料 / 搜索 / 窗口三键 -->
+    <header data-drag-region class="relative shrink-0 border-b border-line px-4 pt-3 pb-2">
+      <div class="flex items-start gap-3">
+        <div class="min-w-0 flex-1">
+          <button
+            class="flex max-w-full cursor-pointer items-center gap-1 rounded-md text-left"
+            data-no-drag
+            @click="kbMenuOpen = !kbMenuOpen; addMenuOpen = false"
+          >
+            <h1 class="truncate text-title font-semibold text-neutral-900">
+              {{ store.activeBase?.name ?? '知识库' }}
+            </h1>
+            <ChevronDown class="h-4 w-4 shrink-0 text-neutral-500" />
+            <span
+              v-if="store.processing"
+              class="ml-1 flex items-center gap-1 rounded-md bg-blue-50 px-1.5 py-px text-caption text-blue-700"
+            >
+              <Loader2 class="h-3 w-3 animate-spin" />
+              整理中
+            </span>
+          </button>
+          <p class="mt-1 text-body-sm text-neutral-500">
+            以熟悉的文件与目录结构管理资料，新增内容会自动完成整理
+          </p>
+          <p class="mt-0.5 text-caption text-neutral-400">
+            使用知识库会消耗大量的 Token，可在「设置 → 知识库」调整加工模型
+          </p>
+        </div>
 
-    <div class="flex min-h-0 flex-1">
-      <!-- 库列表 -->
-      <aside class="flex w-52 shrink-0 flex-col border-r border-neutral-200">
-        <div class="flex items-center justify-between px-3 pt-3 pb-1">
-          <span class="text-body-sm font-medium text-neutral-500">知识库</span>
+        <div class="flex shrink-0 items-center gap-1.5 pt-0.5" data-no-drag>
           <button
-            class="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-neutral-500 hover:bg-surface-hover"
-            title="新建知识库"
-            @click="createBase"
+            class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-neutral-500 hover:bg-surface-hover hover:text-neutral-800"
+            title="刷新"
+            @click="refresh"
           >
-            <Plus class="h-3.5 w-3.5" />
+            <RefreshCw class="h-3.5 w-3.5" />
+          </button>
+          <div class="flex items-center rounded-md border border-line p-0.5">
+            <button
+              class="flex h-6 w-6 cursor-pointer items-center justify-center rounded"
+              :class="viewMode === 'grid' ? 'bg-surface-active text-neutral-900' : 'text-neutral-500 hover:bg-surface-hover'"
+              title="网格视图"
+              @click="viewMode = 'grid'"
+            >
+              <LayoutGrid class="h-3.5 w-3.5" />
+            </button>
+            <button
+              class="flex h-6 w-6 cursor-pointer items-center justify-center rounded"
+              :class="viewMode === 'list' ? 'bg-surface-active text-neutral-900' : 'text-neutral-500 hover:bg-surface-hover'"
+              title="列表视图"
+              @click="viewMode = 'list'"
+            >
+              <List class="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          <button
+            class="flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-body-sm text-neutral-700 hover:bg-surface-hover disabled:opacity-40"
+            :disabled="busy || store.processing"
+            title="立即整理新增资料"
+            @click="scanNow"
+          >
+            <WandSparkles class="h-3.5 w-3.5" />
+            整理
+          </button>
+
+          <div class="relative">
+            <div class="flex h-7 items-center rounded-md border border-line">
+              <button
+                class="flex h-full cursor-pointer items-center gap-1 px-2 text-body-sm text-neutral-800 hover:bg-surface-hover"
+                :disabled="!canPick"
+                @click="addMenuOpen = !addMenuOpen; kbMenuOpen = false"
+              >
+                <FolderPlus class="h-3.5 w-3.5" />
+                添加资料
+              </button>
+              <button
+                class="flex h-full cursor-pointer items-center border-l border-line px-1 text-neutral-500 hover:bg-surface-hover"
+                :disabled="!canPick"
+                @click="addMenuOpen = !addMenuOpen; kbMenuOpen = false"
+              >
+                <ChevronDown class="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <div
+              v-if="addMenuOpen"
+              class="absolute top-full right-0 z-30 mt-1 w-36 overflow-hidden rounded-lg border border-line bg-white py-1 shadow-lg"
+            >
+              <button class="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-body-sm text-neutral-700 hover:bg-surface-hover" @click="pickFiles">
+                <FileUp class="h-3.5 w-3.5" />
+                导入文件
+              </button>
+              <button class="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-body-sm text-neutral-700 hover:bg-surface-hover" @click="pickFolder">
+                <FolderOpen class="h-3.5 w-3.5" />
+                导入文件夹
+              </button>
+            </div>
+          </div>
+
+          <div class="flex h-7 w-48 items-center gap-1.5 rounded-md bg-surface-hover px-2">
+            <Search class="h-3.5 w-3.5 shrink-0 text-neutral-400" />
+            <input
+              v-model="query"
+              placeholder="搜索"
+              class="min-w-0 flex-1 bg-transparent text-body-sm text-neutral-800 outline-none placeholder:text-neutral-400"
+            />
+            <button v-if="query" class="cursor-pointer text-neutral-400 hover:text-neutral-700" @click="query = ''">
+              <X class="h-3 w-3" />
+            </button>
+          </div>
+
+          <WindowControls />
+        </div>
+      </div>
+
+      <!-- 知识库切换菜单 -->
+      <div
+        v-if="kbMenuOpen"
+        class="absolute top-full left-4 z-30 mt-1 w-64 overflow-hidden rounded-lg border border-line bg-white py-1 shadow-lg"
+        data-no-drag
+      >
+        <button
+          v-for="base in store.bases"
+          :key="base.id"
+          class="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-body text-neutral-700 hover:bg-surface-hover"
+          @click="store.selectBase(base.id); kbMenuOpen = false"
+        >
+          <Database class="h-3.5 w-3.5 shrink-0 text-neutral-400" />
+          <span class="min-w-0 flex-1 truncate">{{ base.name }}</span>
+          <Check v-if="base.id === store.activeBaseId" class="h-3.5 w-3.5 text-blue-600" />
+        </button>
+
+        <div class="my-1 h-px bg-line" />
+
+        <div v-if="creatingKb" class="flex items-center gap-1 px-2 py-1">
+          <input
+            v-model="newKbName"
+            autofocus
+            placeholder="知识库名称"
+            class="h-7 min-w-0 flex-1 rounded border border-line px-2 text-body-sm outline-none focus:border-blue-400"
+            @keydown.enter="createBaseFromMenu"
+          />
+          <button class="h-7 cursor-pointer rounded bg-neutral-900 px-2 text-body-sm text-white" @click="createBaseFromMenu">
+            创建
           </button>
         </div>
-        <div class="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
-          <button
-            v-for="base in store.bases"
-            :key="base.id"
-            class="flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-body text-neutral-700 hover:bg-surface-hover"
-            :class="base.id === store.activeBaseId && 'bg-surface-active font-medium text-neutral-900'"
-            @click="store.selectBase(base.id)"
-          >
-            <Database class="h-3.5 w-3.5 text-neutral-500" />
-            <span class="truncate">{{ base.name }}</span>
+        <button
+          v-else
+          class="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-body-sm text-neutral-700 hover:bg-surface-hover"
+          @click="creatingKb = true"
+        >
+          <Plus class="h-3.5 w-3.5" />
+          新建知识库
+        </button>
+
+        <template v-if="store.activeBase && !store.activeBase.isDefault">
+          <div class="my-1 h-px bg-line" />
+          <button class="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-body-sm text-neutral-700 hover:bg-surface-hover" @click="renameCurrentBase">
+            <BookOpen class="h-3.5 w-3.5" />
+            重命名当前库
           </button>
-        </div>
-        <div v-if="store.activeBase && !store.activeBase.isDefault" class="border-t border-neutral-100 p-2">
-          <button
-            class="flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-md px-2 text-body-sm text-rose-600 hover:bg-rose-50"
-            @click="deleteBase"
-          >
+          <button class="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-body-sm text-rose-600 hover:bg-rose-50" @click="deleteCurrentBase">
             <Trash2 class="h-3.5 w-3.5" />
             删除当前库
           </button>
-        </div>
-      </aside>
+        </template>
+      </div>
+    </header>
 
-      <!-- 文件区 -->
-      <main class="flex min-w-0 flex-1 flex-col">
-        <div class="flex h-10 shrink-0 items-center gap-1 border-b border-neutral-100 px-3 text-body-sm text-neutral-500">
-          <button class="cursor-pointer hover:text-neutral-900" @click="store.goTo(-1)">全部文件</button>
-          <template v-for="(part, index) in store.breadcrumb" :key="part">
-            <ChevronRight class="h-3 w-3 text-neutral-300" />
-            <button class="cursor-pointer hover:text-neutral-900" @click="store.goTo(index)">{{ part }}</button>
-          </template>
-          <div class="ml-auto flex items-center gap-1.5">
-            <button
-              class="flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-neutral-700 hover:bg-surface-hover disabled:opacity-40"
-              :disabled="!canPick || busy"
-              @click="pickFiles"
-            >
-              <Upload class="h-3.5 w-3.5" />
+    <!-- 面包屑 -->
+    <div v-if="store.breadcrumb.length > 0" class="flex h-9 shrink-0 items-center gap-1 border-b border-line px-4 text-body-sm text-neutral-500">
+      <button class="cursor-pointer hover:text-neutral-900" @click="store.goTo(-1)">全部文件</button>
+      <template v-for="(part, index) in store.breadcrumb" :key="part">
+        <ChevronRight class="h-3 w-3 text-neutral-300" />
+        <button class="cursor-pointer hover:text-neutral-900" @click="store.goTo(index)">{{ part }}</button>
+      </template>
+      <span class="flex-1" />
+      <button
+        class="flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-body-sm text-neutral-600 hover:bg-surface-hover"
+        :disabled="busy || store.processing"
+        @click="scanNow"
+      >
+        <RefreshCw class="h-3.5 w-3.5" />
+        立即整理
+      </button>
+    </div>
+
+    <!-- 内容 -->
+    <main class="relative min-h-0 flex-1 overflow-y-auto">
+      <div v-if="store.loading" class="flex h-40 items-center justify-center text-body text-neutral-400">
+        <Loader2 class="mr-2 h-4 w-4 animate-spin" />
+        加载中…
+      </div>
+
+      <!-- 空状态（参考设计图） -->
+      <div
+        v-else-if="store.currentNodes.length === 0"
+        class="flex h-full flex-col items-center justify-center px-6 text-center"
+      >
+        <div class="flex h-16 w-16 items-center justify-center rounded-2xl bg-surface-hover">
+          <FolderOpen class="h-7 w-7 text-neutral-500" />
+        </div>
+        <p class="mt-4 text-title-sm font-semibold text-neutral-900">这个知识库还是空的</p>
+        <p class="mt-1 text-body text-neutral-500">拖入文件或文件夹，Lightr 会自动分析内容并整理归类</p>
+        <div class="relative mt-4">
+          <button
+            class="flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-line px-3 text-body-sm text-neutral-800 hover:bg-surface-hover disabled:opacity-40"
+            :disabled="!canPick"
+            @click="emptyAddOpen = !emptyAddOpen"
+          >
+            <FolderPlus class="h-3.5 w-3.5" />
+            添加资料
+            <ChevronDown class="h-3.5 w-3.5" />
+          </button>
+          <div
+            v-if="emptyAddOpen"
+            class="absolute top-full left-1/2 z-30 mt-1 w-36 -translate-x-1/2 overflow-hidden rounded-lg border border-line bg-white py-1 shadow-lg"
+          >
+            <button class="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-body-sm text-neutral-700 hover:bg-surface-hover" @click="pickFiles">
+              <FileUp class="h-3.5 w-3.5" />
               导入文件
             </button>
-            <button
-              class="flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-neutral-700 hover:bg-surface-hover disabled:opacity-40"
-              :disabled="!canPick || busy"
-              @click="pickFolder"
-            >
+            <button class="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-body-sm text-neutral-700 hover:bg-surface-hover" @click="pickFolder">
               <FolderOpen class="h-3.5 w-3.5" />
               导入文件夹
             </button>
           </div>
         </div>
+      </div>
 
-        <div class="min-h-0 flex-1 overflow-y-auto">
-          <div v-if="store.loading" class="flex h-32 items-center justify-center text-body text-neutral-400">
-            <Loader2 class="mr-2 h-4 w-4 animate-spin" />
-            加载中…
+      <!-- 网格 -->
+      <div
+        v-else-if="viewMode === 'grid'"
+        class="grid grid-cols-[repeat(auto-fill,minmax(190px,1fr))] gap-3 p-4"
+      >
+        <button
+          v-for="node in filteredNodes"
+          :key="node.id"
+          class="group flex min-h-[104px] cursor-pointer flex-col items-start gap-2 rounded-xl border border-line bg-white p-3 text-left transition-colors hover:border-neutral-300 hover:bg-surface-hover"
+          @click="openNode(node)"
+        >
+          <div class="flex w-full items-center gap-2">
+            <component
+              :is="node.type === 'directory' ? Folder : FileText"
+              class="h-5 w-5 shrink-0 text-neutral-400"
+            />
+            <span class="min-w-0 flex-1 truncate text-body text-neutral-800">{{ node.name }}</span>
           </div>
-          <div
-            v-else-if="store.currentNodes.length === 0"
-            class="flex h-full flex-col items-center justify-center gap-2 text-center"
-          >
-            <BookOpen class="h-8 w-8 text-neutral-300" />
-            <p class="text-body text-neutral-500">这个知识库还是空的</p>
-            <p class="text-body-sm text-neutral-400">把文档、PDF 或笔记导入进来，整理后会生成可检索的 wiki 页</p>
-          </div>
-          <div v-else class="py-1">
-            <div
-              v-for="node in store.currentNodes"
-              :key="node.id"
-              class="mx-2 flex h-9 cursor-pointer items-center gap-2 rounded-md px-2 text-body text-neutral-700 hover:bg-surface-hover"
-              :class="selected?.id === node.id && 'bg-surface-active'"
-              @click="openNode(node)"
-            >
-              <component
-                :is="node.type === 'directory' ? Folder : FileText"
-                class="h-4 w-4 shrink-0 text-neutral-400"
-              />
-              <span class="truncate">{{ node.name }}</span>
-              <span v-if="node.type === 'directory'" class="text-body-sm text-neutral-400">
-                {{ node.childCount ?? 0 }} 项
+          <div class="mt-auto flex w-full items-center gap-2">
+            <span v-if="node.type === 'directory'" class="text-caption text-neutral-400">
+              {{ node.childCount ?? 0 }} 项
+            </span>
+            <template v-else>
+              <span class="text-caption text-neutral-400">{{ formatSize(node.size) }}</span>
+              <span
+                v-if="store.statusOf(node)"
+                class="ml-auto rounded px-1.5 py-px text-caption"
+                :class="statusClass[store.statusOf(node)!.status]"
+              >
+                {{ statusText[store.statusOf(node)!.status] }}
               </span>
-              <template v-else>
-                <span class="ml-auto shrink-0 text-body-sm text-neutral-400">{{ formatSize(node.size) }}</span>
-                <span
-                  v-if="store.statusOf(node)"
-                  class="shrink-0 rounded px-1.5 py-px text-body-sm"
-                  :class="statusClass[store.statusOf(node)!.status]"
-                >
-                  {{ statusText[store.statusOf(node)!.status] }}
-                </span>
-              </template>
+            </template>
+          </div>
+        </button>
+      </div>
+
+      <!-- 列表 -->
+      <div v-else class="py-1">
+        <div
+          v-for="node in filteredNodes"
+          :key="node.id"
+          class="mx-2 flex h-9 cursor-pointer items-center gap-2 rounded-md px-2 text-body text-neutral-700 hover:bg-surface-hover"
+          @click="openNode(node)"
+        >
+          <component
+            :is="node.type === 'directory' ? Folder : FileText"
+            class="h-4 w-4 shrink-0 text-neutral-400"
+          />
+          <span class="truncate">{{ node.name }}</span>
+          <span v-if="node.type === 'directory'" class="text-caption text-neutral-400">
+            {{ node.childCount ?? 0 }} 项
+          </span>
+          <template v-else>
+            <span class="ml-auto text-caption text-neutral-400">{{ formatSize(node.size) }}</span>
+            <span
+              v-if="store.statusOf(node)"
+              class="rounded px-1.5 py-px text-caption"
+              :class="statusClass[store.statusOf(node)!.status]"
+            >
+              {{ statusText[store.statusOf(node)!.status] }}
+            </span>
+          </template>
+        </div>
+      </div>
+
+      <div v-if="filteredNodes.length === 0 && store.currentNodes.length > 0" class="py-10 text-center text-body-sm text-neutral-500">
+        没有匹配「{{ query }}」的资料
+      </div>
+    </main>
+
+    <!-- 拖拽提示 -->
+    <div
+      v-if="dragOver"
+      class="pointer-events-none absolute inset-0 z-20 flex items-center justify-center border-2 border-dashed border-blue-400 bg-blue-50/70"
+    >
+      <div class="flex items-center gap-2 rounded-lg bg-white px-4 py-2 text-body text-blue-700 shadow">
+        <Upload class="h-4 w-4" />
+        松开以添加到「{{ store.activeBase?.name }}」
+      </div>
+    </div>
+
+    <!-- 添加资料弹窗（参考设计图 1） -->
+    <div v-if="addOpen" class="absolute inset-0 z-40 flex items-center justify-center bg-black/30 p-6" @click.self="addOpen = false">
+      <div class="w-full max-w-md overflow-hidden rounded-xl bg-white shadow-xl">
+        <div class="flex items-start gap-3 px-5 pt-5">
+          <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-surface-hover">
+            <FolderPlus class="h-4 w-4 text-neutral-600" />
+          </div>
+          <div class="min-w-0 flex-1">
+            <p class="text-body-lg font-medium text-neutral-900">添加资料</p>
+            <p class="mt-0.5 text-body-sm text-neutral-500">
+              已选择 {{ pendingPaths.length }} 个项目，确认后平铺加入所选知识库。
+            </p>
+          </div>
+          <button class="cursor-pointer text-neutral-400 hover:text-neutral-700" @click="addOpen = false">
+            <X class="h-4 w-4" />
+          </button>
+        </div>
+
+        <div class="px-5 pt-4 pb-5">
+          <p class="mb-1.5 text-body-sm text-neutral-500">加入到</p>
+          <div class="overflow-hidden rounded-lg border border-line">
+            <button
+              v-for="base in store.bases"
+              :key="base.id"
+              class="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left text-body text-neutral-700 hover:bg-surface-hover"
+              @click="targetKb = base.id; createInAdd = false"
+            >
+              <BookOpen class="h-3.5 w-3.5 shrink-0 text-neutral-400" />
+              <span class="min-w-0 flex-1 truncate">{{ base.name }}</span>
+              <Check v-if="!createInAdd && targetKb === base.id" class="h-3.5 w-3.5 text-blue-600" />
+            </button>
+            <div class="border-t border-line">
+              <div v-if="createInAdd" class="flex items-center gap-1 px-3 py-2">
+                <Plus class="h-3.5 w-3.5 shrink-0 text-neutral-400" />
+                <input
+                  v-model="newNameInAdd"
+                  autofocus
+                  placeholder="新知识库名称"
+                  class="h-7 min-w-0 flex-1 rounded border border-line px-2 text-body-sm outline-none focus:border-blue-400"
+                  @keydown.enter="confirmAdd"
+                />
+              </div>
+              <button
+                v-else
+                class="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left text-body text-neutral-700 hover:bg-surface-hover"
+                @click="createInAdd = true"
+              >
+                <Plus class="h-3.5 w-3.5 text-neutral-400" />
+                新建知识库
+              </button>
             </div>
           </div>
         </div>
-      </main>
 
-      <!-- 右侧：设置 / 详情 -->
-      <aside class="flex w-80 shrink-0 flex-col border-l border-neutral-200">
-        <div class="flex h-10 items-center gap-1.5 border-b border-neutral-100 px-3">
-          <Settings2 class="h-3.5 w-3.5 text-neutral-500" />
-          <span class="text-body font-medium text-neutral-800">加工设置</span>
+        <div class="flex items-center justify-end gap-2 border-t border-line bg-surface-hover/50 px-5 py-3">
+          <button class="h-8 cursor-pointer rounded-md px-3 text-body text-neutral-600 hover:bg-surface-hover" @click="addOpen = false">
+            取消
+          </button>
+          <button
+            class="flex h-8 cursor-pointer items-center gap-1.5 rounded-md bg-neutral-900 px-3 text-body text-white hover:bg-neutral-800 disabled:opacity-50"
+            :disabled="busy"
+            @click="confirmAdd"
+          >
+            <FolderPlus class="h-3.5 w-3.5" />
+            开始导入
+          </button>
         </div>
-        <div class="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
-          <label class="flex items-center justify-between text-body text-neutral-700">
-            <span>启用知识库</span>
-            <input v-model="draft.enabled" type="checkbox" class="h-4 w-4 accent-blue-600" />
-          </label>
+      </div>
+    </div>
 
-          <label class="block text-body-sm text-neutral-500">
-            整理间隔
-            <select
-              v-model.number="draft.pollIntervalMinutes"
-              class="mt-1 h-8 w-full rounded-md border border-neutral-200 bg-white px-2 text-body text-neutral-800"
-            >
-              <option :value="0">仅手动</option>
-              <option :value="3">每 3 分钟</option>
-              <option :value="5">每 5 分钟</option>
-              <option :value="10">每 10 分钟</option>
-              <option :value="30">每 30 分钟</option>
-            </select>
-          </label>
-
-          <label class="block text-body-sm text-neutral-500">
-            加工引擎
-            <select
-              v-model="draft.processingEngineId"
-              class="mt-1 h-8 w-full rounded-md border border-neutral-200 bg-white px-2 text-body text-neutral-800"
-            >
-              <option value="lightr_agent">Lightr Agent</option>
-              <option value="open_code">OpenCode</option>
-              <option value="claude_code">Claude Code</option>
-              <option value="codex">Codex</option>
-            </select>
-          </label>
-
-          <label class="block text-body-sm text-neutral-500">
-            加工模型
-            <input
-              v-model="draft.processingModelKey"
-              placeholder="模型 id，例如 glm-5（与所选引擎的模型列表一致）"
-              class="mt-1 h-8 w-full rounded-md border border-neutral-200 bg-white px-2 text-body text-neutral-800 placeholder:text-neutral-300"
-            />
-          </label>
-
-          <label class="block text-body-sm text-neutral-500">
-            并发数（1–8）
-            <input
-              v-model.number="draft.agentConcurrency"
-              type="number"
-              min="1"
-              max="8"
-              class="mt-1 h-8 w-full rounded-md border border-neutral-200 bg-white px-2 text-body text-neutral-800"
-            />
-          </label>
-
-          <p v-if="!hasModel" class="rounded-md bg-amber-50 px-2 py-1.5 text-body-sm text-amber-700">
-            未配置加工模型时，自动整理不会启动；仍可导入文件并手动整理。
-          </p>
-
-          <div class="flex gap-2">
-            <button
-              class="h-8 flex-1 cursor-pointer rounded-md bg-neutral-900 text-body text-white hover:bg-neutral-800"
-              @click="saveSettings"
-            >
-              保存设置
-            </button>
-            <button
-              class="h-8 cursor-pointer rounded-md border border-neutral-200 px-2 text-body text-neutral-600 hover:bg-surface-hover"
-              title="清空全部 wiki 产物（原始文件保留）"
-              @click="clearWiki"
-            >
-              清空 wiki
-            </button>
-          </div>
-
-          <div v-if="selected" class="space-y-2 border-t border-neutral-100 pt-3">
-            <p class="truncate text-body font-medium text-neutral-800">{{ selected.name }}</p>
-            <p class="text-body-sm text-neutral-500">
-              状态：{{ currentStatus ? statusText[currentStatus.status] : '未加工' }}
+    <!-- 文件详情 -->
+    <div v-if="selected" class="absolute inset-0 z-30 flex items-center justify-center bg-black/20 p-6" @click.self="selected = null">
+      <div class="w-full max-w-sm rounded-xl bg-white p-5 shadow-xl">
+        <div class="flex items-start gap-3">
+          <FileText class="mt-0.5 h-5 w-5 shrink-0 text-neutral-400" />
+          <div class="min-w-0 flex-1">
+            <p class="truncate text-body font-medium text-neutral-900">{{ selected.name }}</p>
+            <p class="mt-1 text-body-sm text-neutral-500">
+              状态：{{ selectedStatus ? statusText[selectedStatus.status] : '未加工' }} · {{ formatSize(selected.size) }}
             </p>
-            <button
-              class="flex h-7 cursor-pointer items-center gap-1 rounded-md border border-neutral-200 px-2 text-body-sm text-neutral-700 hover:bg-surface-hover"
-              @click="viewWiki"
-            >
-              <Eye class="h-3.5 w-3.5" />
-              查看 wiki 页
-            </button>
-            <button
-              class="flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-body-sm text-rose-600 hover:bg-rose-50"
-              @click="removeNode(selected)"
-            >
-              <Trash2 class="h-3.5 w-3.5" />
-              删除原始文件
-            </button>
           </div>
-
-          <p v-if="store.error" class="rounded-md bg-rose-50 px-2 py-1.5 text-body-sm text-rose-700">
-            {{ store.error }}
-          </p>
+          <button class="cursor-pointer text-neutral-400 hover:text-neutral-700" @click="selected = null">
+            <X class="h-4 w-4" />
+          </button>
         </div>
-      </aside>
+        <div class="mt-4 flex items-center gap-2">
+          <button class="flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-line px-3 text-body-sm text-neutral-700 hover:bg-surface-hover" @click="viewWiki">
+            <Eye class="h-3.5 w-3.5" />
+            查看 wiki 页
+          </button>
+          <button class="ml-auto flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3 text-body-sm text-rose-600 hover:bg-rose-50" @click="removeSelected">
+            <Trash2 class="h-3.5 w-3.5" />
+            删除
+          </button>
+        </div>
+      </div>
     </div>
 
     <!-- wiki 预览 -->
-    <div
-      v-if="preview"
-      class="absolute inset-0 z-30 flex items-center justify-center bg-black/30 p-6"
-      @click.self="preview = null"
-    >
+    <div v-if="preview" class="absolute inset-0 z-50 flex items-center justify-center bg-black/30 p-6" @click.self="preview = null">
       <div class="flex max-h-full w-full max-w-3xl flex-col rounded-xl bg-white shadow-xl">
-        <div class="flex h-11 items-center justify-between border-b border-neutral-100 px-4">
+        <div class="flex h-11 items-center justify-between border-b border-line px-4">
           <span class="truncate text-body font-medium text-neutral-900">{{ preview.title }}</span>
           <button class="cursor-pointer text-body-sm text-neutral-500 hover:text-neutral-900" @click="preview = null">
             关闭
@@ -478,5 +703,8 @@ onMounted(() => {
         <pre class="min-h-0 flex-1 overflow-auto whitespace-pre-wrap p-4 font-mono text-body-sm text-neutral-700">{{ preview.content }}</pre>
       </div>
     </div>
+
+    <!-- 点击空白关闭菜单 -->
+    <div v-if="kbMenuOpen || addMenuOpen || emptyAddOpen" class="fixed inset-0 z-20" @click="closeMenus" />
   </div>
 </template>

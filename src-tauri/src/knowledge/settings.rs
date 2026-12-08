@@ -3,7 +3,6 @@
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-use crate::agent_type::AgentType;
 use crate::storage;
 
 use super::domain::SETTINGS_FILE;
@@ -14,10 +13,6 @@ fn default_interval() -> u32 {
 
 fn default_concurrency() -> u32 {
     3
-}
-
-fn default_engine() -> String {
-    AgentType::LightrAgent.as_wire().to_string()
 }
 
 fn default_enabled() -> bool {
@@ -32,13 +27,11 @@ pub(crate) struct KnowledgeSettings {
     /// 0 = 永不自动加工（仍可手动）。
     #[serde(default = "default_interval")]
     pub poll_interval_minutes: u32,
-    /// 加工模型 key（`engine/model` 或引擎约定的模型 id）。
+    /// 加工模型 id（默认引擎的模型列表中的 value）。
     #[serde(default)]
     pub processing_model_key: Option<String>,
     #[serde(default = "default_concurrency")]
     pub agent_concurrency: u32,
-    #[serde(default = "default_engine")]
-    pub processing_engine_id: String,
 }
 
 impl Default for KnowledgeSettings {
@@ -48,30 +41,22 @@ impl Default for KnowledgeSettings {
             poll_interval_minutes: default_interval(),
             processing_model_key: None,
             agent_concurrency: default_concurrency(),
-            processing_engine_id: default_engine(),
         }
     }
 }
 
 impl KnowledgeSettings {
-    /// 归一化：间隔只允许 0/3/5/10/30，并发 1..=8，引擎必须是内置 wire 名。
+    /// 归一化：间隔只允许 0/3/5/10/30，并发 1..=8。
     pub fn normalized(mut self) -> Self {
         if !matches!(self.poll_interval_minutes, 0 | 3 | 5 | 10 | 30) {
             self.poll_interval_minutes = default_interval();
         }
         self.agent_concurrency = self.agent_concurrency.clamp(1, 8);
-        if AgentType::from_wire(&self.processing_engine_id).is_none() {
-            self.processing_engine_id = default_engine();
-        }
         self.processing_model_key = self
             .processing_model_key
             .map(|key| key.trim().to_string())
             .filter(|key| !key.is_empty());
         self
-    }
-
-    pub fn engine(&self) -> AgentType {
-        AgentType::from_wire(&self.processing_engine_id).unwrap_or(AgentType::LightrAgent)
     }
 
     pub fn has_model(&self) -> bool {
@@ -121,7 +106,6 @@ mod tests {
         assert!(!settings.enabled);
         assert_eq!(settings.poll_interval_minutes, 5);
         assert_eq!(settings.agent_concurrency, 3);
-        assert_eq!(settings.engine(), AgentType::LightrAgent);
         assert!(!settings.has_model());
     }
 
@@ -132,12 +116,10 @@ mod tests {
             poll_interval_minutes: 7,
             processing_model_key: Some("  ".into()),
             agent_concurrency: 99,
-            processing_engine_id: "bogus".into(),
         }
         .normalized();
         assert_eq!(settings.poll_interval_minutes, 5);
         assert_eq!(settings.agent_concurrency, 8);
-        assert_eq!(settings.processing_engine_id, "lightr_agent");
         assert!(!settings.has_model());
     }
 
@@ -147,9 +129,8 @@ mod tests {
         let settings = KnowledgeSettings {
             enabled: true,
             poll_interval_minutes: 10,
-            processing_model_key: Some("lightr_agent/glm-5".into()),
+            processing_model_key: Some("glm-5".into()),
             agent_concurrency: 2,
-            processing_engine_id: "lightr_agent".into(),
         };
         save(&root, &settings).unwrap();
         assert_eq!(load(&root), settings);

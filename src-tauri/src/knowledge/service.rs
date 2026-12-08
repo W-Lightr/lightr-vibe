@@ -103,7 +103,9 @@ fn run_round_inner(app: &AppHandle, reason: &str) -> Result<RoundResult, String>
     std::fs::create_dir_all(&cwd).map_err(|e| format!("创建加工会话目录失败: {e}"))?;
 
     let concurrency = settings.agent_concurrency.clamp(1, 8) as usize;
-    let engine = settings.engine();
+    // 加工统一使用应用默认引擎（设置页只选模型，不再单独选引擎）。
+    let engine = crate::agent_type::AgentType::from_wire(&crate::engine::default_engine_wire())
+        .unwrap_or(crate::agent_type::AgentType::LightrAgent);
     let model = settings.processing_model_key.clone();
     let stamp = crate::storage::now_ms();
 

@@ -22,7 +22,6 @@ const DEFAULT_SETTINGS: KnowledgeSettings = {
   pollIntervalMinutes: 5,
   processingModelKey: null,
   agentConcurrency: 3,
-  processingEngineId: 'lightr_agent',
 }
 
 export const useKnowledgeStore = defineStore('knowledge', () => {
@@ -118,9 +117,17 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
     }
   }
 
-  async function addFiles(paths: string[], moveFiles: boolean): Promise<void> {
+  async function addFiles(
+    paths: string[],
+    moveFiles: boolean,
+    kbId: string = activeBaseId.value,
+  ): Promise<void> {
     try {
-      await knowledgeService.addFiles(activeBaseId.value, paths, moveFiles)
+      await knowledgeService.addFiles(kbId, paths, moveFiles)
+      if (kbId !== activeBaseId.value) {
+        activeBaseId.value = kbId
+        relPath.value = ''
+      }
       await refresh()
     } catch (e) {
       setError(e)
