@@ -193,7 +193,7 @@ fn tool_defs(write_tools: bool) -> Vec<serde_json::Value> {
     }
     tools.push(serde_json::json!({
         "name": "kb_read_source",
-        "description": "Read the text of an original source file from the knowledge base (relative to raws/). Use this for PDF and other binary documents: the host extracts the text layer server-side, so it works even when the model cannot accept PDF input. Text is returned in character slices; use offset/length to continue. Scanned PDFs and images without a text layer return an error (no OCR in this version) — in that case create a metadata-only wiki page.",
+        "description": "Read the text of an original source file from the knowledge base (relative to raws/). Use this for PDF and Office/OpenDocument/RTF/EPUB/CSV documents: the host extracts the PDF text layer or converts Office documents to Markdown server-side, so it works even when the model cannot accept those formats. Text is returned in character slices; use offset/length to continue. Scanned PDFs and images without a text layer return an error (no OCR in this version) — in that case create a metadata-only wiki page.",
         "inputSchema": {
             "type": "object",
             "required": ["source_path"],

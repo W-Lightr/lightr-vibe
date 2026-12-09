@@ -82,9 +82,13 @@ fn read_source(arguments: &Value) -> Result<String, String> {
     let (chunk, total, has_more) = extract::slice(&extracted.text, args.offset, length);
     let start = args.offset.min(total);
     let end = start + chunk.chars().count();
+    let pages = extracted
+        .pages
+        .map(|count| count.to_string())
+        .unwrap_or_else(|| "-".to_string());
     let mut output = format!(
         "[source: {} | 页数: {} | 共 {} 字符 | 本段 {}-{} | has_more: {}]\n\n{}",
-        args.source_path, extracted.pages, total, start, end, has_more, chunk
+        args.source_path, pages, total, start, end, has_more, chunk
     );
     if has_more {
         output.push_str(&format!("\n\n[下一段 offset={end}]"));

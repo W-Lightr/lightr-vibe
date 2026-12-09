@@ -15,8 +15,17 @@ use super::store;
 #[derive(Debug, Clone)]
 pub(crate) struct ExtractedText {
     pub text: String,
-    pub pages: usize,
+    /// PDF 页数；其他格式为 None（不适用）。
+    pub pages: Option<usize>,
 }
+
+/// 交给 anydoc 转 Markdown 的 Office / OpenDocument / RTF / EPUB / CSV 扩展名。
+/// PDF 仍走 pdf-extract（保留页标记）；纯文本仍直接读。
+const ANYDOC_EXTENSIONS: &[&str] = &[
+    "doc", "docx", "docm", "dot", "dotx", "dotm", "ppt", "pptx", "pptm", "pps", "ppsx", "ppsm",
+    "pot", "potx", "potm", "xls", "xlsx", "xlsm", "xlsb", "odt", "ods", "odp", "rtf", "epub",
+    "csv",
+];
 
 struct Cached {
     mtime_ms: u64,
@@ -39,6 +48,11 @@ fn mtime_ms(path: &Path) -> u64 {
         .unwrap_or(0)
 }
 
+/// 该扩展名是否交给 anydoc 处理（供加工提示词判断）。
+pub(crate) fn is_anydoc_extension(extension: &str) -> bool {
+    ANYDOC_EXTENSIONS.contains(&extension.to_ascii_lowercase().as_str())
+}
+
 /// 提取 `raws/<source_path>` 的文本。PDF 走文本层；纯文本直接读。
 pub(crate) fn extract_text(root: &Path, source_path: &str) -> Result<ExtractedText, String> {
     let path = store::resolve_in_raws(root, source_path)?;
@@ -54,10 +68,8 @@ pub(crate) fn extract_text(root: &Path, source_path: &str) -> Result<ExtractedTe
     if extension == "pdf" {
         return extract_pdf(&path);
     }
-    if matches!(extension.as_str(), "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx") {
-        return Err(format!(
-            "暂不支持 Office 文本提取（{source_path}）；请建一页只记录元信息的 wiki 页，或先转换为 PDF/文本"
-        ));
+    if ANYDOC_EXTENSIONS.contains(&extension.as_str()) {
+        return extract_with_anydoc(&path);
     }
     if matches!(
         extension.as_str(),
@@ -69,13 +81,69 @@ pub(crate) fn extract_text(root: &Path, source_path: &str) -> Result<ExtractedTe
     }
 
     match fs::read_to_string(&path) {
-        Ok(text) => {
-            let pages = 1;
-            Ok(ExtractedText { text, pages })
-        }
+        Ok(text) => Ok(ExtractedText {
+            text,
+            pages: None,
+        }),
         Err(error) => Err(format!(
             "无法按文本读取 {source_path}: {error}；若为二进制格式，请建元信息页"
         )),
+    }
+}
+
+/// Office / OpenDocument / RTF / EPUB / CSV → Markdown（anydoc，纯 Rust）。
+fn extract_with_anydoc(path: &Path) -> Result<ExtractedText, String> {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        anydoc::to_markdown(path)
+    }));
+    let markdown = match result {
+        Ok(Ok(markdown)) => markdown,
+        Ok(Err(error)) => return Err(describe_anydoc_error(path, error)),
+        Err(_) => {
+            return Err(format!(
+                "文档解析崩溃（{}）；请建一页只记录元信息的 wiki 页",
+                path.display()
+            ))
+        }
+    };
+    if markdown.trim().is_empty() {
+        return Err(format!(
+            "文档没有可提取的文本内容（{}）；请建一页只记录元信息的 wiki 页",
+            path.display()
+        ));
+    }
+    Ok(ExtractedText {
+        text: markdown,
+        pages: None,
+    })
+}
+
+fn describe_anydoc_error(path: &Path, error: anydoc::ConvertError) -> String {
+    let name = path.display();
+    match error {
+        anydoc::ConvertError::NeedsOcr { pages, page_count } => format!(
+            "PDF 有 {} 页需要 OCR（共 {} 页），当前版本不支持 OCR（{name}）；请建一页只记录元信息的 wiki 页",
+            pages.len(),
+            page_count
+        ),
+        anydoc::ConvertError::Encrypted => {
+            format!("文档已加密/受密码保护（{name}）；请建一页只记录元信息的 wiki 页")
+        }
+        anydoc::ConvertError::Unsupported(what) => {
+            format!("暂不支持该格式（{name}: {what}）；请建一页只记录元信息的 wiki 页")
+        }
+        anydoc::ConvertError::Malformed { part, detail } => format!(
+            "文档结构损坏{}（{name}）: {detail}；请建一页只记录元信息的 wiki 页",
+            part.map(|part| format!("（{part}）")).unwrap_or_default()
+        ),
+        anydoc::ConvertError::ResourceLimit { limit, detail } => format!(
+            "文档超出安全限制（{name}: {limit}: {detail}）；请建一页只记录元信息的 wiki 页"
+        ),
+        anydoc::ConvertError::MissingPart { part } => format!(
+            "文档缺少必要部件（{name}: {part}）；请建一页只记录元信息的 wiki 页"
+        ),
+        anydoc::ConvertError::Io(error) => format!("读取文档失败（{name}）: {error}"),
+        other => format!("文档解析失败（{name}）: {other}；请建一页只记录元信息的 wiki 页"),
     }
 }
 
@@ -87,7 +155,7 @@ fn extract_pdf(path: &Path) -> Result<ExtractedText, String> {
             if cached.mtime_ms == mtime {
                 return Ok(ExtractedText {
                     text: cached.text.clone(),
-                    pages: cached.pages,
+                    pages: Some(cached.pages),
                 });
             }
         }
@@ -143,7 +211,7 @@ fn extract_pdf(path: &Path) -> Result<ExtractedText, String> {
     );
     Ok(ExtractedText {
         text,
-        pages: page_count,
+        pages: Some(page_count),
     })
 }
 
@@ -179,7 +247,7 @@ mod tests {
         fs::write(&path, "你好 world").unwrap();
         let extracted = extract_text(&root, "default_kb/a.md").unwrap();
         assert_eq!(extracted.text, "你好 world");
-        assert_eq!(extracted.pages, 1);
+        assert_eq!(extracted.pages, None);
         let _ = fs::remove_dir_all(&root);
     }
 

@@ -111,8 +111,9 @@ lightr-kb-mcp --socket 127.0.0.1:<port> --token <secret> --conn-id <connId>
 `kb_write_page` 由主进程执行：校验 schema、`resolve_upsert`、写入、更新内存索引。
 写入路径必须落在 `wiki/` 内，非法路径直接返回错误。
 
-`kb_read_source` 解决「模型不支持 PDF 输入」：宿主用 `pdf-extract` 提取 PDF 文本层，
-按字符 offset/length 分段返回；扫描件/图片没有文本层时明确报错，由 agent 建元信息页。
+`kb_read_source` 解决「模型不支持 PDF/Office 输入」：PDF 用 `pdf-extract` 提取文本层
+（保留页标记），Office/OpenDocument/RTF/EPUB/CSV 用 `anydoc` 转 Markdown；
+按字符 offset/length 分段返回。扫描件/图片没有文本层时明确报错，由 agent 建元信息页。
 
 伴生进程启动参数带 `--write-tools true|false`：
 - 加工会话：`true`，暴露三个工具；
