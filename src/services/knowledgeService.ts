@@ -112,6 +112,12 @@ export const knowledgeService = {
     return invoke<KnowledgeRoundResult>('kb_retry_failed')
   },
 
+  /** 删除某文件的旧 wiki 页并在后台重新解析（用于占位页/失败页）。 */
+  async reprocessSource(kbId: string, relPath: string): Promise<void> {
+    if (!isTauri()) return
+    await invoke('kb_reprocess_source', { kbId, relPath })
+  },
+
   async processingStatus(): Promise<boolean> {
     if (!isTauri()) return false
     return invoke<boolean>('kb_processing_status')

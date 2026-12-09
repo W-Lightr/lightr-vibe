@@ -179,6 +179,10 @@ pub(crate) fn kb_add_files(
     }
     writer::reset_writer(&root);
     emit_changed(&app, "files-added");
+    // 导入即开始整理：有加工模型时后台触发一轮，不阻塞导入返回。
+    if settings::load(&root).has_model() {
+        service::request_round(&app, "import");
+    }
     Ok(())
 }
 
@@ -237,6 +241,8 @@ pub(crate) struct KnowledgeFileStatus {
     pub status: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wiki_path: Option<String>,
+    /// 上次只生成了元信息占位页（解析失败），可点「重新解析」。
+    pub needs_reparse: bool,
 }
 
 #[tauri::command]
@@ -268,13 +274,20 @@ pub(crate) fn kb_file_statuses() -> Result<HashMap<String, KnowledgeFileStatus>,
     let mut out = HashMap::new();
     for raw in raws {
         let entry = live.get(&raw.source_path);
+        let needs_reparse = entry
+            .and_then(|(_, path)| std::fs::read_to_string(path).ok())
+            .is_some_and(|text| {
+                text.contains("元信息占位页")
+                    || text.contains("无法解析")
+                    || text.contains("没有可提取的文本层")
+            });
         let (status, wiki_path) = if quarantined.contains(&raw.source_path) {
             ("failed", entry.map(|(_, path)| path.clone()))
         } else if let Some((hash, path)) = entry {
-            if hash == &raw.source_hash {
-                ("processed", Some(path.clone()))
-            } else {
+            if needs_reparse || hash != &raw.source_hash {
                 ("stale", Some(path.clone()))
+            } else {
+                ("processed", Some(path.clone()))
             }
         } else {
             ("unprocessed", None)
@@ -284,6 +297,7 @@ pub(crate) fn kb_file_statuses() -> Result<HashMap<String, KnowledgeFileStatus>,
             KnowledgeFileStatus {
                 status: status.to_string(),
                 wiki_path,
+                needs_reparse,
             },
         );
     }
@@ -326,6 +340,33 @@ pub(crate) async fn kb_retry_failed(app: AppHandle) -> Result<RoundResult, Strin
     })
     .await
     .map_err(|e| format!("加工任务执行失败: {e}"))?
+}
+
+/// 强制重新解析一个原始文件：删掉它的旧 wiki 页并在后台触发一轮。
+/// 用于「上次解析失败/占位页」在修复解析能力后重新生成。
+#[tauri::command]
+pub(crate) fn kb_reprocess_source(
+    kb_id: String,
+    rel_path: String,
+    app: AppHandle,
+) -> Result<(), String> {
+    let root = kb_root()?;
+    // 没配模型时不要删旧页：否则用户点一下「重新解析」会先丢内容再跳过。
+    if !settings::load(&root).has_model() {
+        return Err("未配置加工模型，请到「设置 → 知识库」选择模型".to_string());
+    }
+    let source_path = format!("{}/{}", kb_id, rel_path.trim_start_matches('/'));
+    let scan = store::scan_wiki_pages(&root);
+    for page in scan.pages {
+        if page.frontmatter.source_path == source_path {
+            store::delete_wiki_page(&root, &page.path)?;
+        }
+    }
+    writer::reset_writer(&root);
+    ingest::rebuild_all_caches(&root)?;
+    emit_changed(&app, "reprocess");
+    service::request_round(&app, "reprocess");
+    Ok(())
 }
 
 #[tauri::command]

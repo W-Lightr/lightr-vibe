@@ -10,6 +10,7 @@
 
 pub(crate) mod commands;
 pub(crate) mod domain;
+pub(crate) mod extract;
 pub(crate) mod ingest;
 pub(crate) mod mcp;
 pub(crate) mod poller;

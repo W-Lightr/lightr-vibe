@@ -197,6 +197,12 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
     }
   }
 
+  /** 删除旧 wiki 页并在后台重新解析某个原始文件。 */
+  async function reprocessSource(path: string): Promise<void> {
+    await knowledgeService.reprocessSource(activeBaseId.value, path)
+    await refresh()
+  }
+
   async function saveSettings(next: KnowledgeSettings): Promise<void> {
     settings.value = await knowledgeService.setSettings(next)
   }
@@ -260,6 +266,7 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
     deleteBase,
     scanNow,
     retryFailed,
+    reprocessSource,
     saveSettings,
     clearWiki,
     deleteWiki,

@@ -83,6 +83,13 @@ pub(crate) fn resolve_in_wiki(root: &Path, rel: &str) -> Result<PathBuf, String>
     storage::ensure_inside(&joined, &base)
 }
 
+/// 把 `raws/<source_path>` 解析成绝对路径，并保证不越出 raws 目录。
+pub(crate) fn resolve_in_raws(root: &Path, source_path: &str) -> Result<PathBuf, String> {
+    let base = raws_dir(root);
+    let joined = base.join(source_path);
+    storage::ensure_inside(&joined, &base)
+}
+
 // ---------- 扫描 ----------
 
 fn walk_files(dir: &Path) -> Vec<PathBuf> {

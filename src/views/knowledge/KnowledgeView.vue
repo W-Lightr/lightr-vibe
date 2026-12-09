@@ -156,7 +156,13 @@ async function confirmAdd(): Promise<void> {
   busy.value = true
   try {
     await store.addFiles(pendingPaths.value, false, kbId)
-    message.success(`已导入 ${pendingPaths.value.length} 个项目`)
+    if (store.settings.processingModelKey) {
+      message.success(`已导入 ${pendingPaths.value.length} 个项目，正在后台整理…`)
+    } else {
+      message.warning(
+        `已导入 ${pendingPaths.value.length} 个项目；请到「设置 → 知识库」选择加工模型后自动整理`,
+      )
+    }
     addOpen.value = false
   } catch (e) {
     message.error(e instanceof Error ? e.message : String(e))
@@ -237,6 +243,21 @@ async function viewWiki(): Promise<void> {
     return
   }
   preview.value = { title: selected.value.name, content }
+}
+
+/** 删除旧 wiki 页并重新解析（修复占位页/旧解析结果）。 */
+async function reprocessSelected(): Promise<void> {
+  if (!selected.value) return
+  busy.value = true
+  try {
+    await store.reprocessSource(selected.value.id)
+    selected.value = null
+    message.success('已开始重新解析')
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : String(e))
+  } finally {
+    busy.value = false
+  }
 }
 
 async function removeSelected(): Promise<void> {
@@ -648,6 +669,9 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="flex items-center justify-end gap-2 border-t border-line bg-surface-hover/50 px-5 py-3">
+          <span v-if="!store.settings.processingModelKey" class="mr-auto text-caption text-amber-700">
+            未配置加工模型，导入后不会自动整理
+          </span>
           <button class="h-8 cursor-pointer rounded-md px-3 text-body text-neutral-600 hover:bg-surface-hover" @click="addOpen = false">
             取消
           </button>
@@ -673,6 +697,9 @@ onBeforeUnmount(() => {
             <p class="mt-1 text-body-sm text-neutral-500">
               状态：{{ selectedStatus ? statusText[selectedStatus.status] : '未加工' }} · {{ formatSize(selected.size) }}
             </p>
+            <p v-if="selectedStatus?.needsReparse" class="mt-1 text-caption text-amber-700">
+              上次解析未成功（占位页），点「重新解析」重新生成
+            </p>
           </div>
           <button class="cursor-pointer text-neutral-400 hover:text-neutral-700" @click="selected = null">
             <X class="h-4 w-4" />
@@ -682,6 +709,15 @@ onBeforeUnmount(() => {
           <button class="flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-line px-3 text-body-sm text-neutral-700 hover:bg-surface-hover" @click="viewWiki">
             <Eye class="h-3.5 w-3.5" />
             查看 wiki 页
+          </button>
+          <button
+            class="flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-line px-3 text-body-sm text-neutral-700 hover:bg-surface-hover disabled:opacity-50"
+            :disabled="busy || store.processing"
+            title="删除旧 wiki 页并按当前解析能力重新生成"
+            @click="reprocessSelected"
+          >
+            <RefreshCw class="h-3.5 w-3.5" />
+            重新解析
           </button>
           <button class="ml-auto flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3 text-body-sm text-rose-600 hover:bg-rose-50" @click="removeSelected">
             <Trash2 class="h-3.5 w-3.5" />

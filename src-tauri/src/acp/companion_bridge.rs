@@ -187,7 +187,7 @@ fn classify(wire_kind: &str) -> Option<(CompanionKind, Dispatch)> {
         | "browser_press_key"
         | "browser_select_option"
         | "browser_eval" => Some((CompanionKind::Browser, Dispatch::Browser)),
-        "kb_write_page" | "kb_filter_by_tags" | "kb_list_available_tags" => {
+        "kb_write_page" | "kb_read_source" | "kb_filter_by_tags" | "kb_list_available_tags" => {
             Some((CompanionKind::Knowledge, Dispatch::Knowledge))
         }
         _ => None,
@@ -419,8 +419,26 @@ mod tests {
     }
 
     #[test]
-    fn authorize_rejects_cross_kind_token_use() {
+    fn authorize_routes_knowledge_tools_by_kind() {
         let map = token_map();
+        let knowledge = token_in(&map, "c1", CompanionKind::Knowledge).unwrap();
+        assert_eq!(
+            authorize(&map, "c1", "kb_read_source", &knowledge),
+            Ok(Dispatch::Knowledge)
+        );
+        assert_eq!(
+            authorize(&map, "c1", "kb_write_page", &knowledge),
+            Ok(Dispatch::Knowledge)
+        );
+        let ask = token_in(&map, "c1", CompanionKind::Ask).unwrap();
+        assert_eq!(
+            authorize(&map, "c1", "kb_read_source", &ask),
+            Err(Rejection::Unauthorized)
+        );
+    }
+
+    #[test]
+    fn authorize_rejects_cross_kind_token_use() {        let map = token_map();
         let ask = token_in(&map, "c1", CompanionKind::Ask).unwrap();
         let browser = token_in(&map, "c1", CompanionKind::Browser).unwrap();
         // Ask token 调浏览器工具

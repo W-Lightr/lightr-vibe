@@ -19,6 +19,8 @@ const MAX_BYTES_PER_BATCH: u64 = 8 * 1024 * 1024;
 
 /// 同一时刻只跑一轮加工。
 static ROUND_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// 加工轮进行中又收到新请求（如导入文件）：当前轮结束后再补跑一轮。
+static ROUND_PENDING: AtomicBool = AtomicBool::new(false);
 static PROCESSING: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug, Clone, Serialize)]
@@ -34,7 +36,7 @@ pub(crate) struct RoundResult {
 }
 
 impl RoundResult {
-    fn skipped(reason: &str) -> Self {
+    pub(crate) fn skipped(reason: &str) -> Self {
         Self {
             skipped: true,
             reason: Some(reason.to_string()),
@@ -51,14 +53,44 @@ pub(crate) fn is_processing() -> bool {
     PROCESSING.load(Ordering::SeqCst)
 }
 
-/// 跑一轮加工。`reason` 仅用于日志/事件（manual / auto / retry）。
+/// 跑一轮加工。`reason` 仅用于日志/事件（manual / auto / retry / import）。
 pub(crate) fn run_round(app: &AppHandle, reason: &str) -> Result<RoundResult, String> {
-    if ROUND_ACTIVE.swap(true, Ordering::SeqCst) {
+    if ROUND_ACTIVE
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        // 已有轮在跑：记一个待跑标记，由当前轮收尾后补跑，避免导入的文件漏掉。
+        ROUND_PENDING.store(true, Ordering::SeqCst);
         return Ok(RoundResult::skipped("busy"));
     }
-    let result = run_round_inner(app, reason);
+
+    let mut last = run_round_inner(app, reason);
     ROUND_ACTIVE.store(false, Ordering::SeqCst);
-    result
+
+    // 补跑：只在本线程成功让出后仍有待跑请求时继续。
+    while ROUND_PENDING.swap(false, Ordering::SeqCst) {
+        if ROUND_ACTIVE
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            ROUND_PENDING.store(true, Ordering::SeqCst);
+            break;
+        }
+        last = run_round_inner(app, reason);
+        ROUND_ACTIVE.store(false, Ordering::SeqCst);
+    }
+    last
+}
+
+/// 后台请求一轮加工（导入文件后自动触发；不阻塞调用方）。
+pub(crate) fn request_round(app: &AppHandle, reason: &str) {
+    let app = app.clone();
+    let reason = reason.to_string();
+    std::thread::spawn(move || {
+        if let Err(error) = run_round(&app, &reason) {
+            eprintln!("[kb] requested round failed: {error}");
+        }
+    });
 }
 
 fn run_round_inner(app: &AppHandle, reason: &str) -> Result<RoundResult, String> {

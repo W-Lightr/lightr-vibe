@@ -94,8 +94,10 @@ fn handle_line(message: &serde_json::Value, args: &Args) -> Option<serde_json::V
         "tools/call" => {
             let params = message.get("params").cloned().unwrap_or(serde_json::Value::Null);
             let name = params.get("name").and_then(|value| value.as_str()).unwrap_or("");
-            let allowed = matches!(name, "kb_filter_by_tags" | "kb_list_available_tags")
-                || (args.write_tools && name == "kb_write_page");
+            let allowed = matches!(
+                name,
+                "kb_read_source" | "kb_filter_by_tags" | "kb_list_available_tags"
+            ) || (args.write_tools && name == "kb_write_page");
             if !allowed {
                 return Some(err(&id, -32602, &format!("unknown tool: {name}")));
             }
@@ -189,6 +191,19 @@ fn tool_defs(write_tools: bool) -> Vec<serde_json::Value> {
             }
         }));
     }
+    tools.push(serde_json::json!({
+        "name": "kb_read_source",
+        "description": "Read the text of an original source file from the knowledge base (relative to raws/). Use this for PDF and other binary documents: the host extracts the text layer server-side, so it works even when the model cannot accept PDF input. Text is returned in character slices; use offset/length to continue. Scanned PDFs and images without a text layer return an error (no OCR in this version) — in that case create a metadata-only wiki page.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["source_path"],
+            "properties": {
+                "source_path": { "type": "string", "description": "Original file path relative to raws/, e.g. \"default_kb/手册.pdf\"." },
+                "offset": { "type": "integer", "minimum": 0, "description": "Starting character offset (default 0)." },
+                "length": { "type": "integer", "minimum": 1, "maximum": 50000, "description": "Maximum characters to return (default 20000, max 50000)." }
+            }
+        }
+    }));
     tools.push(serde_json::json!({
         "name": "kb_filter_by_tags",
         "description": "Filter knowledge base wiki pages by tags using set algebra. all = must contain ALL (AND); any = must contain AT LEAST ONE (OR); none = must contain NONE (NOT). The three clauses combine with AND. Orphaned pages are excluded. Returns each matched page's id, absolute path, title and summary so you can read it directly. This is a shortcut, not the only retrieval path: also read indexes/INDEX.md, grep wiki/ full text, or follow [[page-id]] links.",

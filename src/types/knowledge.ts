@@ -24,6 +24,8 @@ export interface KnowledgeNode {
 export interface KnowledgeFileStatus {
   status: KnowledgeProcessStatus
   wikiPath?: string
+  /** 上次只生成了元信息占位页（解析失败），可点「重新解析」。 */
+  needsReparse?: boolean
 }
 
 export interface KnowledgeSettings {

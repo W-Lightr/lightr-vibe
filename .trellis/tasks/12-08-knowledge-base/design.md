@@ -104,11 +104,15 @@ lightr-kb-mcp --socket 127.0.0.1:<port> --token <secret> --conn-id <connId>
 | 工具 | 入参 | 返回 |
 |---|---|---|
 | `kb_write_page` | `path, source, source_path, source_hash, tags, title, summary, body, id?` | `{action,id,path,movedFrom?}` |
+| `kb_read_source` | `source_path, offset?, length?` | 提取后的文本片段（PDF 文本层 / 纯文本） |
 | `kb_filter_by_tags` | `all?, any?, none?` | `{count,pages:[{id,path,title,summary,tags}]}` |
 | `kb_list_available_tags` | 无 | `{tags:[{tag,count}]}` |
 
 `kb_write_page` 由主进程执行：校验 schema、`resolve_upsert`、写入、更新内存索引。
 写入路径必须落在 `wiki/` 内，非法路径直接返回错误。
+
+`kb_read_source` 解决「模型不支持 PDF 输入」：宿主用 `pdf-extract` 提取 PDF 文本层，
+按字符 offset/length 分段返回；扫描件/图片没有文本层时明确报错，由 agent 建元信息页。
 
 伴生进程启动参数带 `--write-tools true|false`：
 - 加工会话：`true`，暴露三个工具；
@@ -140,6 +144,9 @@ lightr-kb-mcp --socket 127.0.0.1:<port> --token <secret> --conn-id <connId>
 - 路由 `/knowledge`，挂 `WorkspaceShell`，侧栏加入口。
 - 知识库页参考设计稿：标题下拉切换库 + 说明/Token 提示 + 刷新/网格列表切换/
   添加资料（文件或文件夹）/搜索；空状态、拖拽导入、文件详情与 wiki 预览。
+- 导入文件/文件夹后自动触发一轮加工（有模型时），不需要手动点「整理」；
+  加工中再导入会置 pending，当前轮结束后补跑。
+- `kb_reprocess_source`：删除某文件的旧 wiki 页并在后台重新解析（修复占位页/旧结果）。
 - 设置页新增「知识库」分区：启用开关、自动整理间隔、加工模型（默认引擎 + 获取上游）、并发。
 - `src/types/knowledge.ts`：DTO 与命令入参。
 - `src/services/knowledgeService.ts`：`invoke` 封装 + `isTauri` 降级 mock。

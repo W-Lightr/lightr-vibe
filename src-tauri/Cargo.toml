@@ -52,6 +52,8 @@ tauri-plugin-dialog = "2"
 # 知识库（task 12-08-knowledge-base）：frontmatter 的 YAML 解析/序列化 + 原始文件内容 hash。
 yaml-rust2 = "0.13.2"
 sha2 = "0.11.3"
+# PDF 文本层提取：加工会话通过 kb_read_source 读文本，避免模型不支持 PDF 输入。
+pdf-extract = "0.12.1"
 
 # 内置浏览器（task 11-26-browser-surface）：直接通过 tauri-runtime-wry 重导出的
 # wry 建子 webview，避免 Tauri `add_child` 让主窗口失去 WebviewWindow 身份。

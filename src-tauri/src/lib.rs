@@ -160,6 +160,7 @@ pub fn run() {
             knowledge::commands::kb_settings_set,
             knowledge::commands::kb_scan_now,
             knowledge::commands::kb_retry_failed,
+            knowledge::commands::kb_reprocess_source,
             knowledge::commands::kb_processing_status,
             knowledge::commands::kb_clear_wiki,
             knowledge::commands::kb_delete_wiki,
