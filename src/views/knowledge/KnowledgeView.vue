@@ -540,11 +540,11 @@ onBeforeUnmount(() => {
         <button
           v-for="node in filteredNodes"
           :key="node.id"
-          class="group flex min-h-[150px] cursor-pointer flex-col items-start gap-3 rounded-xl border border-line bg-white p-4 text-left transition-colors hover:border-line-strong hover:bg-surface-hover"
+          class="group flex min-h-[88px] cursor-pointer items-center gap-3 rounded-xl border border-line bg-white p-3.5 text-left transition-colors hover:border-line-strong hover:bg-surface-hover"
           @click="openNode(node)"
         >
           <FileTypeIcon :name="node.name" :type="node.type" />
-          <div class="flex min-w-0 w-full flex-1 flex-col justify-end">
+          <div class="flex min-w-0 flex-1 flex-col justify-center">
             <p class="line-clamp-2 text-body-lg font-medium text-neutral-900">{{ node.name }}</p>
             <div class="mt-1.5 flex w-full items-center gap-2">
               <span v-if="node.type === 'directory'" class="text-body-sm text-neutral-500">
