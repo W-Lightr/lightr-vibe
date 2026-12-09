@@ -4,7 +4,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { NButton, NInputNumber, NSelect, NSwitch, useMessage } from 'naive-ui'
 import type { SelectOption } from 'naive-ui'
-import { BookOpen, Cpu, RefreshCw, Timer, Users } from 'lucide-vue-next'
+import { BookOpen, Cpu, Loader2, RefreshCw, Timer, Users } from 'lucide-vue-next'
 import { useKnowledgeStore } from '../../../stores/knowledge'
 import { engineService } from '../../../services/engineService'
 import { acpService } from '../../../services/acpService'
@@ -221,11 +221,16 @@ onMounted(async () => {
         </div>
       </section>
 
-      <div class="mt-4 flex items-center gap-2">
-        <NButton type="primary" :loading="saving" :disabled="!initialized" @click="save">
-          保存设置
-        </NButton>
+      <div class="mt-4 flex items-center justify-end gap-3">
         <span class="text-caption text-neutral-500">修改后立即生效；正在运行的加工轮不受影响。</span>
+        <button
+          class="flex h-8 cursor-pointer items-center gap-1.5 rounded-md bg-neutral-900 px-3 text-body-sm text-white transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-40"
+          :disabled="!initialized || saving"
+          @click="save"
+        >
+          <Loader2 v-if="saving" class="h-3.5 w-3.5 animate-spin" />
+          保存设置
+        </button>
       </div>
     </div>
   </div>
