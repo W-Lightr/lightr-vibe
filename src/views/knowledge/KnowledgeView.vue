@@ -607,9 +607,9 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- 添加资料弹窗（参考设计图 1） -->
-    <div v-if="addOpen" class="absolute inset-0 z-40 flex items-center justify-center bg-black/30 p-6" @click.self="addOpen = false">
-      <div class="w-full max-w-md overflow-hidden rounded-xl bg-white shadow-xl">
+    <!-- 添加资料弹窗（参考设计图 1；无遮罩，保持页面可见） -->
+    <div v-if="addOpen" class="absolute inset-0 z-40 flex items-center justify-center p-6" @click.self="addOpen = false">
+      <div class="w-full max-w-md overflow-hidden rounded-xl border border-line bg-white shadow-2xl">
         <div class="flex items-start gap-3 px-5 pt-5">
           <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-surface-hover">
             <FolderPlus class="h-4 w-4 text-neutral-600" />
