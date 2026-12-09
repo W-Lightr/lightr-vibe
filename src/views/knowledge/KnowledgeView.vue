@@ -11,9 +11,7 @@ import {
   ChevronRight,
   Database,
   Eye,
-  FileText,
   FileUp,
-  Folder,
   FolderOpen,
   FolderPlus,
   LayoutGrid,
@@ -28,6 +26,7 @@ import {
   X,
 } from 'lucide-vue-next'
 import WindowControls from '../coding/components/WindowControls.vue'
+import FileTypeIcon from './components/FileTypeIcon.vue'
 import { useKnowledgeStore } from '../../stores/knowledge'
 import { canPickFolder } from '../../services/fsService'
 import { isTauri } from '../../utils/isTauri'
@@ -536,35 +535,32 @@ onBeforeUnmount(() => {
       <!-- 网格 -->
       <div
         v-else-if="viewMode === 'grid'"
-        class="grid grid-cols-[repeat(auto-fill,minmax(190px,1fr))] gap-3 p-4"
+        class="grid grid-cols-[repeat(auto-fill,minmax(210px,1fr))] gap-3 p-4"
       >
         <button
           v-for="node in filteredNodes"
           :key="node.id"
-          class="group flex min-h-[104px] cursor-pointer flex-col items-start gap-2 rounded-xl border border-line bg-white p-3 text-left transition-colors hover:border-neutral-300 hover:bg-surface-hover"
+          class="group flex min-h-[150px] cursor-pointer flex-col items-start gap-3 rounded-xl border border-line bg-white p-4 text-left transition-colors hover:border-line-strong hover:bg-surface-hover"
           @click="openNode(node)"
         >
-          <div class="flex w-full items-center gap-2">
-            <component
-              :is="node.type === 'directory' ? Folder : FileText"
-              class="h-5 w-5 shrink-0 text-neutral-400"
-            />
-            <span class="min-w-0 flex-1 truncate text-body text-neutral-800">{{ node.name }}</span>
-          </div>
-          <div class="mt-auto flex w-full items-center gap-2">
-            <span v-if="node.type === 'directory'" class="text-caption text-neutral-400">
-              {{ node.childCount ?? 0 }} 项
-            </span>
-            <template v-else>
-              <span class="text-caption text-neutral-400">{{ formatSize(node.size) }}</span>
-              <span
-                v-if="store.statusOf(node)"
-                class="ml-auto rounded px-1.5 py-px text-caption"
-                :class="statusClass[store.statusOf(node)!.status]"
-              >
-                {{ statusText[store.statusOf(node)!.status] }}
+          <FileTypeIcon :name="node.name" :type="node.type" />
+          <div class="flex min-w-0 w-full flex-1 flex-col justify-end">
+            <p class="line-clamp-2 text-body-lg font-medium text-neutral-900">{{ node.name }}</p>
+            <div class="mt-1.5 flex w-full items-center gap-2">
+              <span v-if="node.type === 'directory'" class="text-body-sm text-neutral-500">
+                {{ node.childCount ?? 0 }} 项
               </span>
-            </template>
+              <template v-else>
+                <span class="text-body-sm text-neutral-500">{{ formatSize(node.size) }}</span>
+                <span
+                  v-if="store.statusOf(node)"
+                  class="ml-auto rounded px-1.5 py-px text-body-sm"
+                  :class="statusClass[store.statusOf(node)!.status]"
+                >
+                  {{ statusText[store.statusOf(node)!.status] }}
+                </span>
+              </template>
+            </div>
           </div>
         </button>
       </div>
@@ -574,22 +570,19 @@ onBeforeUnmount(() => {
         <div
           v-for="node in filteredNodes"
           :key="node.id"
-          class="mx-2 flex h-9 cursor-pointer items-center gap-2 rounded-md px-2 text-body text-neutral-700 hover:bg-surface-hover"
+          class="mx-2 flex h-11 cursor-pointer items-center gap-3 rounded-md px-2 hover:bg-surface-hover"
           @click="openNode(node)"
         >
-          <component
-            :is="node.type === 'directory' ? Folder : FileText"
-            class="h-4 w-4 shrink-0 text-neutral-400"
-          />
-          <span class="truncate">{{ node.name }}</span>
-          <span v-if="node.type === 'directory'" class="text-caption text-neutral-400">
+          <FileTypeIcon :name="node.name" :type="node.type" size="sm" />
+          <span class="truncate text-body-lg text-neutral-800">{{ node.name }}</span>
+          <span v-if="node.type === 'directory'" class="text-body-sm text-neutral-500">
             {{ node.childCount ?? 0 }} 项
           </span>
           <template v-else>
-            <span class="ml-auto text-caption text-neutral-400">{{ formatSize(node.size) }}</span>
+            <span class="ml-auto text-body-sm text-neutral-500">{{ formatSize(node.size) }}</span>
             <span
               v-if="store.statusOf(node)"
-              class="rounded px-1.5 py-px text-caption"
+              class="rounded px-1.5 py-px text-body-sm"
               :class="statusClass[store.statusOf(node)!.status]"
             >
               {{ statusText[store.statusOf(node)!.status] }}
@@ -691,9 +684,9 @@ onBeforeUnmount(() => {
     <div v-if="selected" class="absolute inset-0 z-30 flex items-center justify-center bg-black/20 p-6" @click.self="selected = null">
       <div class="w-full max-w-sm rounded-xl bg-white p-5 shadow-xl">
         <div class="flex items-start gap-3">
-          <FileText class="mt-0.5 h-5 w-5 shrink-0 text-neutral-400" />
+          <FileTypeIcon :name="selected.name" type="file" />
           <div class="min-w-0 flex-1">
-            <p class="truncate text-body font-medium text-neutral-900">{{ selected.name }}</p>
+            <p class="truncate text-body-lg font-medium text-neutral-900">{{ selected.name }}</p>
             <p class="mt-1 text-body-sm text-neutral-500">
               状态：{{ selectedStatus ? statusText[selectedStatus.status] : '未加工' }} · {{ formatSize(selected.size) }}
             </p>
