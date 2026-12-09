@@ -722,14 +722,19 @@ onBeforeUnmount(() => {
 
     <!-- wiki 预览 -->
     <div v-if="preview" class="absolute inset-0 z-50 flex items-center justify-center bg-black/30 p-6" @click.self="preview = null">
-      <div class="flex max-h-full w-full max-w-3xl flex-col rounded-xl bg-white shadow-xl">
-        <div class="flex h-11 items-center justify-between border-b border-line px-4">
-          <span class="truncate text-body font-medium text-neutral-900">{{ preview.title }}</span>
-          <button class="cursor-pointer text-body-sm text-neutral-500 hover:text-neutral-900" @click="preview = null">
-            关闭
+      <div class="flex max-h-full w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-line bg-white shadow-2xl">
+        <div class="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-line px-5">
+          <span class="min-w-0 truncate text-body-lg font-medium text-neutral-900">{{ preview.title }}</span>
+          <button
+            class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-surface-hover hover:text-neutral-900"
+            title="关闭"
+            aria-label="关闭"
+            @click="preview = null"
+          >
+            <X class="h-4 w-4" />
           </button>
         </div>
-        <pre class="min-h-0 flex-1 overflow-auto whitespace-pre-wrap p-4 font-mono text-body-sm text-neutral-700">{{ preview.content }}</pre>
+        <pre class="min-h-0 flex-1 overflow-auto whitespace-pre-wrap p-5 font-mono text-body-sm text-neutral-700">{{ preview.content }}</pre>
       </div>
     </div>
 
