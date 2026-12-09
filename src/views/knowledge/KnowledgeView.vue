@@ -535,7 +535,7 @@ onBeforeUnmount(() => {
       <!-- 网格 -->
       <div
         v-else-if="viewMode === 'grid'"
-        class="grid grid-cols-[repeat(auto-fill,minmax(210px,1fr))] gap-3 p-4"
+        class="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-3 p-4"
       >
         <button
           v-for="node in filteredNodes"
