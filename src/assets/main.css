@@ -47,7 +47,7 @@
   --color-line-subtle: rgba(17, 24, 39, 0.06);
   --color-line: rgba(17, 24, 39, 0.1);
   --color-line-strong: rgba(17, 24, 39, 0.16);
-  --color-focus-ring: rgba(59, 130, 246, 0.16);
+  --color-focus-ring: rgba(23, 23, 23, 0.12);
 
   --shadow-elev-1:
     0 1px 2px rgba(16, 24, 40, 0.04), 0 1px 1px rgba(16, 24, 40, 0.03);
@@ -88,13 +88,13 @@
   }
 
   ::selection {
-    background-color: rgba(59, 130, 246, 0.16);
+    background-color: rgba(23, 23, 23, 0.12);
     color: inherit;
   }
 
   /* 键盘焦点统一外环；鼠标点击不显示 */
   :focus-visible {
-    outline: 2px solid rgba(59, 130, 246, 0.55);
+    outline: 2px solid rgba(23, 23, 23, 0.45);
     outline-offset: 2px;
   }
 
@@ -119,9 +119,9 @@ html body {
   font-feature-settings: "tnum" 1;
 }
 
-/* 手写输入框统一焦点态：蓝色描边 + 3px 低透明度外环 */
+/* 手写输入框统一焦点态：深灰描边 + 3px 低透明度外环 */
 .field-focus:focus {
-  border-color: #3b82f6;
+  border-color: #171717;
   box-shadow: 0 0 0 3px var(--color-focus-ring);
 }
 
@@ -177,7 +177,7 @@ html body {
   background-color: var(--color-line);
 }
 .splitpanes__splitter:hover:before {
-  background-color: #3b82f6;
+  background-color: #171717;
 }
 
 /* 模型选择浮层：剥离 naive-ui 默认外观（背景/圆角/阴影/内边距），

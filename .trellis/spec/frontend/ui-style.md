@@ -1,7 +1,7 @@
 # UI Style
 
 > Visual design language of Lightr-vibe. **Refined neutral desktop tool**:
-> layered neutral surfaces + a single blue accent + a small but deliberate
+> layered neutral surfaces + a monochrome (black/neutral) accent + a small but deliberate
 > type scale + low-opacity elevation. Think Linear (light) / Raycast rather
 > than a flat wireframe. High information density is preserved.
 
@@ -82,7 +82,7 @@ very light shadow**, not from heavy borders.
 | `line` | `rgba(17,24,39,.10)` | input borders, dividers |
 | `line-strong` | `rgba(17,24,39,.16)` | hover border, emphasized edge |
 | `focus-ring` | `rgba(59,130,246,.16)` | 3px focus halo |
-| `accent` | `#3b82f6` | the only UI hue (blue-500) |
+| `accent` | `#171717` | the only accent (neutral-900) |
 
 Text roles:
 
@@ -111,7 +111,7 @@ Text roles:
   (`gap-1`–`gap-2.5`) inside rows.
 - **Icons**: lucide, 16px default / 14 dense / 12 minimum, at rest
   `neutral-500`, following adjacent text color.
-- **Focus**: custom inputs use `.field-focus` (blue border + 3px halo);
+- **Focus**: custom inputs use `.field-focus` (neutral-900 border + 3px halo);
   keyboard focus falls back to a global `:focus-visible` outline.
 
 ---
@@ -133,7 +133,7 @@ Text roles:
   scrolls with hidden scrollbars.
 - **Three-pane workspace** with custom drag splitters (pointer events in
   `CodingWorkspace.vue`); left 200–480px, right 260–560px. Splitter line uses
-  `--color-line`, hover `#3b82f6`.
+  `--color-line`, hover `#171717`.
 - **No left-edge vertical bars** to mark selection or emphasize cards
   (user preference). Use full-row background + weight + optional shadow.
 
@@ -144,8 +144,8 @@ Text roles:
 - Transitions are short and property-specific: `transition-colors` for hover,
   `transition-transform` for press/rotate, `duration-150/200`.
   Do not use `transition: all`.
-- **Generating / running** = `animate-pulse` blue dot or `LoaderCircle`
-  spin in `text-blue-500`.
+- **Generating / running** = `animate-pulse` neutral dot or `LoaderCircle`
+  spin in `text-neutral-700`.
 - **Streaming text** = pulsing caret bar.
 - **Disabled** = `opacity-40 cursor-not-allowed` (not color swaps).
 - **Hover-revealed controls**: `opacity-0` → `group-hover:opacity-100`,
@@ -185,7 +185,7 @@ and Latin/number (`共 3 个任务`), use full-width punctuation, no italics.
    `card-surface` (radius 10 + hairline + elev-1), not ad-hoc borders.
 2. Body text `text-body` (14px); captions `text-caption` (12px); never below
    11px; no negative tracking; Chinese weights 400/500/600 only.
-3. Grays for hierarchy, blue only for active/generating/focus, red only for
+3. Grays for hierarchy, black only for active/generating/focus, red only for
    destructive/close. `neutral-400` never carries information.
 4. Inputs: `rounded-lg`, `border-line`, `bg-surface-raised`, `.field-focus`.
 5. Buttons/rows: `rounded-lg`, hover `surface-hover`, selected

@@ -7,11 +7,8 @@ import { getAppWindow } from './utils/window'
 /**
  * Codex 风格：黑白灰。
  *
- * naive-ui 的对话框与消息提示默认按语义上色（warning 橙、success 绿、info 蓝），
- * 与整体的黑白基调冲突。这里只改「提示 / 确认」这一层：
- * - 确认按钮（warning）统一为黑底白字；
- * - 对话框与消息图标统一深灰，消息底色统一白色，避免彩色块。
- * 业务表单里的主色控件不受影响。
+ * 全局主色统一为 neutral-900（黑），焦点环、输入框焦点与文本选区也走中性灰，
+ * 避免蓝色主按钮与彩色焦点；语义状态（成功/警告/错误）仍保留颜色。
  */
 const FONT_SANS =
   '"Inter Variable", "Noto Sans SC Variable", "Segoe UI Variable Text", ' +
@@ -34,10 +31,10 @@ const themeOverrides: GlobalThemeOverrides = {
     borderRadiusSmall: '6px',
     heightMedium: '34px',
     heightSmall: '30px',
-    primaryColor: '#3b82f6',
-    primaryColorHover: '#2563eb',
-    primaryColorPressed: '#1d4ed8',
-    primaryColorSuppl: '#3b82f6',
+    primaryColor: '#171717',
+    primaryColorHover: '#262626',
+    primaryColorPressed: '#0a0a0a',
+    primaryColorSuppl: '#171717',
     textColorBase: '#262626',
     textColor1: '#171717',
     textColor2: '#404040',
@@ -61,8 +58,8 @@ const themeOverrides: GlobalThemeOverrides = {
     borderRadius: '8px',
     border: '1px solid rgba(17, 24, 39, 0.10)',
     borderHover: '1px solid rgba(17, 24, 39, 0.16)',
-    borderFocus: '1px solid #3b82f6',
-    boxShadowFocus: '0 0 0 3px rgba(59, 130, 246, 0.16)',
+    borderFocus: '1px solid #171717',
+    boxShadowFocus: '0 0 0 3px rgba(23, 23, 23, 0.12)',
     color: '#ffffff',
     colorFocus: '#ffffff',
     textColor: '#262626',
@@ -77,8 +74,8 @@ const themeOverrides: GlobalThemeOverrides = {
     border: '1px solid rgba(17, 24, 39, 0.10)',
     borderHover: '1px solid rgba(17, 24, 39, 0.16)',
     borderActive: '1px solid rgba(17, 24, 39, 0.16)',
-    borderFocus: '1px solid #3b82f6',
-    boxShadowFocus: '0 0 0 3px rgba(59, 130, 246, 0.16)',
+    borderFocus: '1px solid #171717',
+    boxShadowFocus: '0 0 0 3px rgba(23, 23, 23, 0.12)',
     boxShadowHover: 'none',
     boxShadowActive: 'none',
     color: '#ffffff',

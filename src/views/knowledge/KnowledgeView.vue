@@ -317,7 +317,7 @@ onBeforeUnmount(() => {
             <ChevronDown class="h-4 w-4 shrink-0 text-neutral-500" />
             <span
               v-if="store.processing"
-              class="ml-1 flex items-center gap-1 rounded-md bg-blue-50 px-1.5 py-px text-caption text-blue-700"
+              class="ml-1 flex items-center gap-1 rounded-md bg-neutral-100 px-1.5 py-px text-caption text-neutral-600"
             >
               <Loader2 class="h-3 w-3 animate-spin" />
               整理中
@@ -331,59 +331,59 @@ onBeforeUnmount(() => {
           </p>
         </div>
 
-        <div class="flex shrink-0 items-center gap-1.5 pt-0.5" data-no-drag>
+        <div class="flex shrink-0 items-center gap-2 pt-0.5" data-no-drag>
           <button
-            class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-neutral-500 hover:bg-surface-hover hover:text-neutral-800"
+            class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-line bg-white text-neutral-500 transition-colors hover:bg-surface-hover hover:text-neutral-800"
             title="刷新"
             @click="refresh"
           >
-            <RefreshCw class="h-3.5 w-3.5" />
+            <RefreshCw class="h-4 w-4" />
           </button>
-          <div class="flex items-center rounded-md border border-line p-0.5">
+          <div class="flex h-8 items-center rounded-lg border border-line bg-white p-0.5">
             <button
-              class="flex h-6 w-6 cursor-pointer items-center justify-center rounded"
-              :class="viewMode === 'grid' ? 'bg-surface-active text-neutral-900' : 'text-neutral-500 hover:bg-surface-hover'"
+              class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md transition-colors"
+              :class="viewMode === 'grid' ? 'bg-neutral-900 text-white' : 'text-neutral-500 hover:bg-surface-hover'"
               title="网格视图"
               @click="viewMode = 'grid'"
             >
-              <LayoutGrid class="h-3.5 w-3.5" />
+              <LayoutGrid class="h-4 w-4" />
             </button>
             <button
-              class="flex h-6 w-6 cursor-pointer items-center justify-center rounded"
-              :class="viewMode === 'list' ? 'bg-surface-active text-neutral-900' : 'text-neutral-500 hover:bg-surface-hover'"
+              class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md transition-colors"
+              :class="viewMode === 'list' ? 'bg-neutral-900 text-white' : 'text-neutral-500 hover:bg-surface-hover'"
               title="列表视图"
               @click="viewMode = 'list'"
             >
-              <List class="h-3.5 w-3.5" />
+              <List class="h-4 w-4" />
             </button>
           </div>
 
           <button
-            class="flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-body-sm text-neutral-700 hover:bg-surface-hover disabled:opacity-40"
+            class="flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-white px-2.5 text-body text-neutral-700 transition-colors hover:bg-surface-hover disabled:opacity-40"
             :disabled="busy || store.processing"
             title="立即整理新增资料"
             @click="scanNow"
           >
-            <WandSparkles class="h-3.5 w-3.5" />
+            <WandSparkles class="h-4 w-4" />
             整理
           </button>
 
           <div class="relative">
-            <div class="flex h-7 items-center rounded-md border border-line">
+            <div class="flex h-8 items-center overflow-hidden rounded-lg bg-neutral-900 text-white">
               <button
-                class="flex h-full cursor-pointer items-center gap-1 px-2 text-body-sm text-neutral-800 hover:bg-surface-hover"
+                class="flex h-full cursor-pointer items-center gap-1.5 px-2.5 text-body transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-40"
                 :disabled="!canPick"
                 @click="addMenuOpen = !addMenuOpen; kbMenuOpen = false"
               >
-                <FolderPlus class="h-3.5 w-3.5" />
+                <FolderPlus class="h-4 w-4" />
                 添加资料
               </button>
               <button
-                class="flex h-full cursor-pointer items-center border-l border-line px-1 text-neutral-500 hover:bg-surface-hover"
+                class="flex h-full cursor-pointer items-center border-l border-white/15 px-1.5 text-white/80 transition-colors hover:bg-neutral-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
                 :disabled="!canPick"
                 @click="addMenuOpen = !addMenuOpen; kbMenuOpen = false"
               >
-                <ChevronDown class="h-3.5 w-3.5" />
+                <ChevronDown class="h-4 w-4" />
               </button>
             </div>
             <div
@@ -401,15 +401,15 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <div class="flex h-7 w-48 items-center gap-1.5 rounded-md bg-surface-hover px-2">
-            <Search class="h-3.5 w-3.5 shrink-0 text-neutral-400" />
+          <div class="flex h-8 w-56 items-center gap-1.5 rounded-lg border border-line bg-white px-2.5 transition-colors focus-within:border-neutral-400">
+            <Search class="h-4 w-4 shrink-0 text-neutral-400" />
             <input
               v-model="query"
               placeholder="搜索"
-              class="min-w-0 flex-1 bg-transparent text-body-sm text-neutral-800 outline-none placeholder:text-neutral-400"
+              class="min-w-0 flex-1 bg-transparent text-body text-neutral-800 outline-none placeholder:text-neutral-400"
             />
             <button v-if="query" class="cursor-pointer text-neutral-400 hover:text-neutral-700" @click="query = ''">
-              <X class="h-3 w-3" />
+              <X class="h-3.5 w-3.5" />
             </button>
           </div>
 
@@ -431,7 +431,7 @@ onBeforeUnmount(() => {
         >
           <Database class="h-3.5 w-3.5 shrink-0 text-neutral-400" />
           <span class="min-w-0 flex-1 truncate">{{ base.name }}</span>
-          <Check v-if="base.id === store.activeBaseId" class="h-3.5 w-3.5 text-blue-600" />
+          <Check v-if="base.id === store.activeBaseId" class="h-3.5 w-3.5 text-neutral-900" />
         </button>
 
         <div class="my-1 h-px bg-line" />
@@ -441,7 +441,7 @@ onBeforeUnmount(() => {
             v-model="newKbName"
             autofocus
             placeholder="知识库名称"
-            class="h-7 min-w-0 flex-1 rounded border border-line px-2 text-body-sm outline-none focus:border-blue-400"
+            class="h-7 min-w-0 flex-1 rounded border border-line px-2 text-body-sm outline-none focus:border-neutral-500"
             @keydown.enter="createBaseFromMenu"
           />
           <button class="h-7 cursor-pointer rounded bg-neutral-900 px-2 text-body-sm text-white" @click="createBaseFromMenu">
@@ -480,11 +480,11 @@ onBeforeUnmount(() => {
       </template>
       <span class="flex-1" />
       <button
-        class="flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-body-sm text-neutral-600 hover:bg-surface-hover"
+        class="flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-body text-neutral-600 hover:bg-surface-hover"
         :disabled="busy || store.processing"
         @click="scanNow"
       >
-        <RefreshCw class="h-3.5 w-3.5" />
+        <RefreshCw class="h-4 w-4" />
         立即整理
       </button>
     </div>
@@ -508,13 +508,13 @@ onBeforeUnmount(() => {
         <p class="mt-1 text-body text-neutral-500">拖入文件或文件夹，Lightr 会自动分析内容并整理归类</p>
         <div class="relative mt-4">
           <button
-            class="flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-line px-3 text-body-sm text-neutral-800 hover:bg-surface-hover disabled:opacity-40"
+            class="flex h-9 cursor-pointer items-center gap-2 rounded-lg bg-neutral-900 px-4 text-body text-white transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-40"
             :disabled="!canPick"
             @click="emptyAddOpen = !emptyAddOpen"
           >
-            <FolderPlus class="h-3.5 w-3.5" />
+            <FolderPlus class="h-4 w-4" />
             添加资料
-            <ChevronDown class="h-3.5 w-3.5" />
+            <ChevronDown class="h-4 w-4 text-white/70" />
           </button>
           <div
             v-if="emptyAddOpen"
@@ -599,9 +599,9 @@ onBeforeUnmount(() => {
     <!-- 拖拽提示 -->
     <div
       v-if="dragOver"
-      class="pointer-events-none absolute inset-0 z-20 flex items-center justify-center border-2 border-dashed border-blue-400 bg-blue-50/70"
+      class="pointer-events-none absolute inset-0 z-20 flex items-center justify-center border-2 border-dashed border-neutral-400 bg-neutral-100/70"
     >
-      <div class="flex items-center gap-2 rounded-lg bg-white px-4 py-2 text-body text-blue-700 shadow">
+      <div class="flex items-center gap-2 rounded-lg border border-line bg-white px-4 py-2 text-body text-neutral-700 shadow-lg">
         <Upload class="h-4 w-4" />
         松开以添加到「{{ store.activeBase?.name }}」
       </div>
@@ -636,7 +636,7 @@ onBeforeUnmount(() => {
             >
               <BookOpen class="h-3.5 w-3.5 shrink-0 text-neutral-400" />
               <span class="min-w-0 flex-1 truncate">{{ base.name }}</span>
-              <Check v-if="!createInAdd && targetKb === base.id" class="h-3.5 w-3.5 text-blue-600" />
+              <Check v-if="!createInAdd && targetKb === base.id" class="h-3.5 w-3.5 text-neutral-900" />
             </button>
             <div class="border-t border-line">
               <div v-if="createInAdd" class="flex items-center gap-1 px-3 py-2">
@@ -645,7 +645,7 @@ onBeforeUnmount(() => {
                   v-model="newNameInAdd"
                   autofocus
                   placeholder="新知识库名称"
-                  class="h-7 min-w-0 flex-1 rounded border border-line px-2 text-body-sm outline-none focus:border-blue-400"
+                  class="h-7 min-w-0 flex-1 rounded border border-line px-2 text-body-sm outline-none focus:border-neutral-500"
                   @keydown.enter="confirmAdd"
                 />
               </div>

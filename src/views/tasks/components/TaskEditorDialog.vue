@@ -639,7 +639,7 @@ function onDocumentPointerDown(e: MouseEvent): void {
           >
             <input
               type="checkbox"
-              class="h-3 w-3 accent-blue-500"
+              class="h-3 w-3 accent-neutral-900"
               :class="worktreeDisabled ? 'cursor-not-allowed' : 'cursor-pointer'"
               :checked="useWorktree"
               :disabled="worktreeDisabled"
