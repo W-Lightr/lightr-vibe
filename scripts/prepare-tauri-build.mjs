@@ -90,6 +90,8 @@ const cargoArgs = [
   'lightr-ask-mcp',
   '--bin',
   'lightr-browser-mcp',
+  '--bin',
+  'lightr-kb-mcp',
 ];
 if (triple) {
   cargoArgs.push('--target', triple);
@@ -97,7 +99,7 @@ if (triple) {
 run('cargo', cargoArgs, { cwd: tauriDir });
 
 const releaseDir = path.join(tauriDir, 'target', ...(triple ? [triple] : []), 'release');
-const companionBins = ['lightr-ask-mcp', 'lightr-browser-mcp'];
+const companionBins = ['lightr-ask-mcp', 'lightr-browser-mcp', 'lightr-kb-mcp'];
 for (const name of companionBins) {
   const builtBinary = path.join(releaseDir, `${name}${exeSuffix}`);
   if (!existsSync(builtBinary)) {

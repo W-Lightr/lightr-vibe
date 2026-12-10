@@ -11,7 +11,7 @@ rem 内置 Agent：确保 goose-acp 存在于 src-tauri/binaries（幂等，已�
 node scripts\ensure-goose-acp.mjs
 if errorlevel 1 exit /b %errorlevel%
 pushd src-tauri
-cargo build --bin lightr-ask-mcp --bin lightr-browser-mcp
+cargo build --bin lightr-ask-mcp --bin lightr-browser-mcp --bin lightr-kb-mcp
 if errorlevel 1 exit /b %errorlevel%
 popd
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\smoke-lightr-ask-mcp.ps1 -Configuration debug

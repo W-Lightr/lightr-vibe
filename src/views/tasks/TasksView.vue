@@ -456,7 +456,7 @@ function goBack(): void {
       >
         <input
           type="checkbox"
-          class="h-3 w-3 cursor-pointer accent-blue-500"
+          class="h-3 w-3 cursor-pointer accent-neutral-900"
           :checked="showCanceled"
           @change="toggleShowCanceled"
         />
@@ -468,7 +468,7 @@ function goBack(): void {
       >
         <input
           type="checkbox"
-          class="h-3 w-3 cursor-pointer accent-blue-500"
+          class="h-3 w-3 cursor-pointer accent-neutral-900"
           :checked="showArchived"
           @change="toggleShowArchived"
         />

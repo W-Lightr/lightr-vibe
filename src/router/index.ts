@@ -60,6 +60,18 @@ const router = createRouter({
         },
       ],
     },
+    // 知识库页：与自动化/任务一致，保留左侧菜单
+    {
+      path: '/knowledge',
+      component: () => import('../layouts/WorkspaceShell.vue'),
+      children: [
+        {
+          path: '',
+          name: 'knowledge',
+          component: () => import('../views/knowledge/KnowledgeView.vue'),
+        },
+      ],
+    },
     {
       path: '/coding',
       component: () => import('../layouts/WorkspaceLayout.vue'),

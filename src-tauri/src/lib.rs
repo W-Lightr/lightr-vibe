@@ -9,6 +9,7 @@ mod browser;
 mod engine;
 mod delegation;
 mod fs;
+mod knowledge;
 mod lightr_agent;
 mod links;
 mod mcp;
@@ -145,6 +146,26 @@ pub fn run() {
             task::task_attach_worktree,
             task::task_clear_worktree,
             task::task_worktree_issue,
+            // 知识库（task 12-08-knowledge-base）
+            knowledge::commands::kb_list_bases,
+            knowledge::commands::kb_list_dir,
+            knowledge::commands::kb_create_base,
+            knowledge::commands::kb_rename_base,
+            knowledge::commands::kb_delete_base,
+            knowledge::commands::kb_add_files,
+            knowledge::commands::kb_delete_entry,
+            knowledge::commands::kb_rename_entry,
+            knowledge::commands::kb_file_statuses,
+            knowledge::commands::kb_settings_get,
+            knowledge::commands::kb_settings_set,
+            knowledge::commands::kb_scan_now,
+            knowledge::commands::kb_retry_failed,
+            knowledge::commands::kb_reprocess_source,
+            knowledge::commands::kb_processing_status,
+            knowledge::commands::kb_clear_wiki,
+            knowledge::commands::kb_delete_wiki,
+            knowledge::commands::kb_read_wiki_page,
+            knowledge::commands::kb_now_iso,
             // git worktree 隔离（task 10-26-worktree-backend）：全仓唯一调用 git 的模块
             worktree::worktree_repo_info,
             worktree::worktree_create,
@@ -244,6 +265,8 @@ pub fn run() {
             // 自动化调度引擎：拿独占锁 -> boot 恢复 -> spawn 主循环。
             // 拿不到锁时不驱动（CRUD 仍可用），见 design 5.1/5.2。
             automation::engine::boot_engine(app.handle().clone());
+            // 知识库后台轮询器：启动时自愈缓存，之后按设置间隔惰性加工。
+            knowledge::poller::start(app.handle().clone());
             Ok(())
         })
         // ACP 长驻子进程清理：App.vue onBeforeUnmount 不可靠 → Rust 侧退出钩子

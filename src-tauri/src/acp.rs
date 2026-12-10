@@ -1805,6 +1805,86 @@ fn mcp_servers_for(app: &AppHandle, conn_id: &str, engine: AgentType) -> Value {
             builtins.push(browser);
         }
     }
+    // 知识库启用且已有 wiki 页时，给普通会话注入只读检索工具（不含 kb_write_page）。
+    if crate::knowledge::read_tools_enabled() {
+        if let Some(kb) = builtin_kb_server(app, conn_id, false) {
+            builtins.push(kb);
+        }
+    }
+    merge_mcp_servers(builtins, crate::mcp::servers_for_engine(engine))
+}
+
+/// 定位随应用发布的 `lightr-kb-mcp` companion（策略与 ask/browser 相同）。
+fn kb_bin_path(app: &AppHandle) -> Option<PathBuf> {
+    let name = if cfg!(target_os = "windows") {
+        "lightr-kb-mcp.exe"
+    } else {
+        "lightr-kb-mcp"
+    };
+    if let Some(candidate) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join(name)))
+        .filter(|candidate| candidate.is_file())
+    {
+        return Some(candidate);
+    }
+    app.path()
+        .resource_dir()
+        .ok()
+        .map(|dir| dir.join(name))
+        .filter(|candidate| candidate.is_file())
+}
+
+/// 构造内置 `lightr-kb` 注入项；bin / 监听 / token 任一缺失时返回 None。
+///
+/// `write` 为 false 时只暴露只读检索工具（普通会话）；加工会话才注入写页工具。
+fn builtin_kb_server(app: &AppHandle, conn_id: &str, write: bool) -> Option<Value> {
+    let Some(bin) = kb_bin_path(app) else {
+        eprintln!(
+            "[acp] companion MCP unavailable for connection {conn_id}; knowledge tools were not injected"
+        );
+        return None;
+    };
+    let addr = match companion_bridge::ensure_listener(app) {
+        Ok(addr) => addr.to_string(),
+        Err(error) => {
+            eprintln!(
+                "[acp] companion bridge unavailable for connection {conn_id} ({error}); knowledge tools were not injected"
+            );
+            return None;
+        }
+    };
+    let Some(token) =
+        companion_bridge::token_for(conn_id, companion_bridge::CompanionKind::Knowledge)
+    else {
+        eprintln!(
+            "[acp] knowledge token not registered for connection {conn_id}; knowledge tools were not injected"
+        );
+        return None;
+    };
+    Some(json!({
+        "type": "stdio",
+        "name": "lightr-kb",
+        "command": bin.to_string_lossy(),
+        "args": ["--socket", addr, "--token", token, "--conn-id", conn_id, "--write-tools", write.to_string()],
+        "env": []
+    }))
+}
+
+/// 知识库加工会话的 MCP 注入：ask + browser（若开启）+ kb + 用户 MCP。
+fn mcp_servers_for_knowledge(app: &AppHandle, conn_id: &str, engine: AgentType) -> Value {
+    let mut builtins = Vec::new();
+    if let Some(ask) = builtin_ask_server(app, conn_id) {
+        builtins.push(ask);
+    }
+    if browser_tools_enabled() {
+        if let Some(browser) = builtin_browser_server(app, conn_id) {
+            builtins.push(browser);
+        }
+    }
+    if let Some(kb) = builtin_kb_server(app, conn_id, true) {
+        builtins.push(kb);
+    }
     merge_mcp_servers(builtins, crate::mcp::servers_for_engine(engine))
 }
 
@@ -3589,17 +3669,71 @@ pub(crate) fn run_automation_turn(
     effort: Option<(String, String)>,
     prompt: String,
 ) -> Result<AutomationTurnOutcome, String> {
+    run_headless_turn(
+        app,
+        conn_id,
+        engine,
+        cwd,
+        model_id,
+        effort,
+        prompt,
+        HeadlessMcp::Automation,
+        Some(&run_id),
+    )
+}
+
+/// 知识库加工会话的一次完整 turn：与自动化同构，但注入 `lightr-kb` 工具组，
+/// 且不写自动化运行记录。**同步阻塞**（必须在后台线程/spawn_blocking 里调用）。
+pub(crate) fn run_knowledge_turn(
+    app: AppHandle,
+    conn_id: String,
+    engine: AgentType,
+    cwd: String,
+    model_id: Option<String>,
+    prompt: String,
+) -> Result<AutomationTurnOutcome, String> {
+    run_headless_turn(
+        app,
+        conn_id,
+        engine,
+        cwd,
+        model_id,
+        None,
+        prompt,
+        HeadlessMcp::Knowledge,
+        None,
+    )
+}
+
+/// 无头会话的 MCP 注入模式：必须在 `connect_inner` 之后解析（token 那时才登记）。
+#[derive(Debug, Clone, Copy)]
+enum HeadlessMcp {
+    Automation,
+    Knowledge,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_headless_turn(
+    app: AppHandle,
+    conn_id: String,
+    engine: AgentType,
+    cwd: String,
+    model_id: Option<String>,
+    effort: Option<(String, String)>,
+    prompt: String,
+    mcp_mode: HeadlessMcp,
+    attach_run_id: Option<&str>,
+) -> Result<AutomationTurnOutcome, String> {
     connect_inner(app.clone(), conn_id.clone(), engine, ConnOwner::Automation)?;
     let conn = require_conn(&conn_id)?;
+    let mcp_servers = match mcp_mode {
+        HeadlessMcp::Automation => mcp_servers_for(&app, &conn_id, engine),
+        HeadlessMcp::Knowledge => mcp_servers_for_knowledge(&app, &conn_id, engine),
+    };
 
     // 协议要求 cwd 是已存在的绝对路径
     std::fs::create_dir_all(&cwd).map_err(|e| format!("io: 创建会话目录失败: {}", e))?;
-    let new_params = session_new_params(
-        conn.protocol(),
-        cwd,
-        mcp_servers_for(&app, &conn_id, engine),
-        engine,
-    );
+    let new_params = session_new_params(conn.protocol(), cwd, mcp_servers, engine);
     let result = rpc_call(&conn, "session/new", new_params)?;
     touch_activity(&conn);
     let session = parse_session_result(&result, None)?;
@@ -3607,8 +3741,10 @@ pub(crate) fn run_automation_turn(
     // 立刻登记到运行记录：运行历史在「运行中」期间就要能看到会话 id，
     // 否则 prd R7 的「用 acp_session_load 回放」无从谈起（settle 时才写太晚）。
     // 失败不影响这轮运行，只丢一条可回放线索。
-    if let Err(e) = crate::automation::service::attach_run_session(&run_id, &session.session_id) {
-        eprintln!("[acp] automation run {} 登记 sessionId 失败: {}", run_id, e);
+    if let Some(run_id) = attach_run_id {
+        if let Err(e) = crate::automation::service::attach_run_session(run_id, &session.session_id) {
+            eprintln!("[acp] automation run {} 登记 sessionId 失败: {}", run_id, e);
+        }
     }
 
     // 模型 / 思考强度：best-effort，agent 不认就保持默认，不阻断这轮运行

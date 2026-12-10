@@ -11,8 +11,7 @@ import {
   Ellipsis,
   Zap,
   ListTodo,
-  GitBranch,
-  Infinity as InfinityIcon,
+  BookOpen,
   FolderOpen,
   FolderInput,
   ChevronRight,
@@ -157,7 +156,7 @@ function onFolderMenuSelect(key: string | number) {
 }
 
 // 侧栏内导航选中项（chat 之外的菜单为占位状态）
-type NavKey = 'chat' | 'automation' | 'todos' | 'repo' | 'canvas'
+type NavKey = 'chat' | 'automation' | 'todos' | 'knowledge'
 const activeNav = ref<NavKey>('chat')
 
 /**
@@ -188,6 +187,7 @@ async function openSettings(): Promise<void> {
 function navKeyForPath(path: string): NavKey {
   if (path.startsWith('/automations')) return 'automation'
   if (path.startsWith('/tasks')) return 'todos'
+  if (path.startsWith('/knowledge')) return 'knowledge'
   return 'chat'
 }
 watch(
@@ -199,20 +199,15 @@ watch(
 )
 
 /** 已接入的导航项走 `to` 路由跳转；其余为占位（侧栏内显示「尚未接入」） */
-const navItems: { key: NavKey; label: string; icon: typeof Zap; to?: string }[] = [
+const navItems: { key: NavKey; label: string; icon: typeof Zap; to: string }[] = [
   { key: 'automation', label: '自动化', icon: Zap, to: '/automations' },
   { key: 'todos', label: '待办任务', icon: ListTodo, to: '/tasks' },
-  { key: 'repo', label: '仓库面板', icon: GitBranch },
-  { key: 'canvas', label: '无限画布', icon: InfinityIcon },
+  { key: 'knowledge', label: '知识库', icon: BookOpen, to: '/knowledge' },
 ]
 
-/** 点击导航项：已接入的直接跳转（侧栏在 /coding 下，任务看板在 /tasks） */
-function onNavClick(item: { key: NavKey; to?: string }) {
-  if (item.to) {
-    router.push(item.to)
-    return
-  }
-  activeNav.value = item.key
+/** 点击导航项：都直接跳转到对应页面 */
+function onNavClick(item: { key: NavKey; to: string }) {
+  router.push(item.to)
 }
 
 // 搜索（开关状态提升到 workspace store，侧栏隐藏时顶栏搜索按钮可联动打开）
@@ -513,25 +508,11 @@ function activateProject(projectId: string) {
       >
         <component :is="item.icon" class="h-4 w-4 text-neutral-500" />
         {{ item.label }}
-        <span v-if="!item.to" class="ml-auto rounded-md bg-surface-active px-1.5 py-px text-body-sm text-neutral-500">
-          待接入
-        </span>
       </button>
     </nav>
 
-    <!-- 未接入功能的占位状态 -->
-    <div
-      v-if="activeNav !== 'chat' && !navItems.find((n) => n.key === activeNav)?.to"
-      class="flex flex-1 flex-col items-center justify-center gap-1 px-6 text-center"
-    >
-      <p class="text-body text-neutral-500">「{{ navItems.find((n) => n.key === activeNav)?.label }}」尚未接入</p>
-      <button class="mt-1 cursor-pointer text-body-sm text-blue-600 hover:underline" @click="activeNav = 'chat'">
-        返回会话列表
-      </button>
-    </div>
-
     <!-- 会话区：文件夹 / 聊天（临时会话）/ 最近 -->
-    <div v-else class="min-h-0 flex-1 overflow-y-auto px-2 pb-2" @scroll="closeFolderMenu">
+    <div class="min-h-0 flex-1 overflow-y-auto px-2 pb-2" @scroll="closeFolderMenu">
       <!-- 文件夹 -->
       <div class="mb-1 flex items-center justify-between px-2.5 pt-1 pb-1">
         <span class="text-body-sm font-medium text-neutral-500">文件夹</span>
