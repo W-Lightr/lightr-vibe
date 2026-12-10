@@ -7,3 +7,7 @@
 # picking either side (task state lives in task.json, not index.md). See
 # .trellis/spec/cli/backend/directory-structure.md for details.
 .trellis/workspace/*/journal-*.md merge=union
+
+# esbuild 生成物必须逐字节匹配（browser-agent/build.mjs --check）。
+# 强制 LF 存储与检出，避免 Windows 的 CRLF 让 Linux CI 校验失败。
+src-tauri/src/browser/js/agent.bundle.js text eol=lf
