@@ -1,31 +1,23 @@
 name: Release
 
-# 触发方式：手动运行（Actions -> Release -> Run workflow）。
+# 触发：Actions → Release → Run workflow（手动）。
 #
-# Release 上传规则：
-# - release_tag 留空：只构建，安装包作为本次 workflow 的 artifact 提供。
-# - release_tag=latest（默认）：首次创建、之后复用同一个 latest Release，
-#   安装包作为 Release Assets 可直接下载；不会每次新建 tag。
-# - release_id 填已有 Release 的数字 ID：只更新该 Release，绝不创建 tag。
+# 发布规则：
+# - release_tag 留空：只构建，安装包作为 workflow artifact。
+# - release_tag=v0.1.2：prepare-release 确保 tag + Release 存在，
+#   tauri-action 只负责上传资产；最后由 verify-release 校验资产非空。
+# - draft：新建 Release 时是否设为草稿。
 #
-# 注意：GitHub Release 必须关联一个 tag。要“不发布新 tag”，就复用同一个
-# tag（如 latest），或传入已有 Release 的 release_id。
-#
-# macOS 签名：
-# - 配置 APPLE_CERTIFICATE / APPLE_CERTIFICATE_PASSWORD 等 secrets 时签名/公证。
-# - 未配置时使用 ad-hoc 签名；macOS 仍会提示“未知开发者”，需用户在
-#   系统设置 -> 隐私与安全性 中允许。
+# 注意：判断 Release/tag 是否存在必须看命令退出码，
+# 不能看 `gh api` 的输出是否为空——404/422 时它会把错误 JSON 打到 stdout。
+
 on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: '要创建/更新的 Release tag（如 latest / v0.1.0）；留空只上传 workflow artifact'
+        description: 'Release tag（如 v0.1.2）；留空只构建，不发布'
         required: false
         default: 'latest'
-      release_id:
-        description: '已有 Release 的数字 ID；填写后只上传资产，不创建任何 tag'
-        required: false
-        default: ''
       draft:
         description: '新建 Release 时设为草稿'
         required: false
@@ -36,82 +28,74 @@ permissions:
   contents: write
 
 concurrency:
-  group: release-${{ inputs.release_id || inputs.release_tag || github.ref }}
+  group: release-${{ inputs.release_tag || github.ref }}
   cancel-in-progress: false
 
 jobs:
-  # 先解析/创建 Release，避免多个矩阵任务同时创建同一个 Release 产生竞态。
   prepare-release:
     name: Prepare Release
     runs-on: ubuntu-latest
     outputs:
       release_id: ${{ steps.release.outputs.release_id }}
     steps:
-      - name: Resolve or create release
+      - name: Ensure tag and release exist
         id: release
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          INPUT_RELEASE_ID: ${{ inputs.release_id }}
           INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
           INPUT_DRAFT: ${{ inputs.draft }}
           TARGET_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          release_id=''
-
-          if [ -n "$INPUT_RELEASE_ID" ]; then
-            release_id="$INPUT_RELEASE_ID"
-            echo "使用指定的 Release ID: $release_id"
-          elif [ -n "$INPUT_RELEASE_TAG" ]; then
-            # 如果 tag 已存在，提示它指向的 commit，避免资产与 tag 源码不一致。
-            tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/$INPUT_RELEASE_TAG" --jq .sha 2>/dev/null || true)"
-            if [ -n "$tag_sha" ] && [ "$tag_sha" != "$TARGET_SHA" ]; then
-              echo "::warning::tag $INPUT_RELEASE_TAG 指向 $tag_sha，本次构建是 $TARGET_SHA；请确认资产与 tag 源码一致。"
-            fi
-
-            # 按 tag 直接查询 Release（含 draft），比列表查询更可靠；
-            # 列表查询存在索引延迟，刚创建的 Release 可能查不到。
-            release_id="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$INPUT_RELEASE_TAG" --jq .id 2>/dev/null || true)"
-            if [ -z "$release_id" ]; then
-              release_id="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 \
-                --json tagName,databaseId \
-                --jq ".[] | select(.tagName == \"$INPUT_RELEASE_TAG\") | .databaseId" \
-                | head -n1 || true)"
-            fi
-
-            if [ -z "$release_id" ]; then
-              echo "Release $INPUT_RELEASE_TAG 不存在，创建中..."
-              draft_flag=''
-              if [ "$INPUT_DRAFT" = 'true' ]; then
-                draft_flag='--draft'
-              fi
-              # prepare-release 没有 checkout，必须显式指定仓库。
-              gh release create "$INPUT_RELEASE_TAG" \
-                --repo "$GITHUB_REPOSITORY" \
-                --title "lightr-vibe $INPUT_RELEASE_TAG" \
-                --notes "lightr-vibe 构建产物，安装包见下方 Assets。" \
-                --target "$TARGET_SHA" \
-                $draft_flag
-
-              # 创建后按 tag 再查一次；仍为空则失败，避免静默上传到 workflow artifact。
-              release_id="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$INPUT_RELEASE_TAG" --jq .id 2>/dev/null || true)"
-              if [ -z "$release_id" ]; then
-                release_id="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 \
-                  --json tagName,databaseId \
-                  --jq ".[] | select(.tagName == \"$INPUT_RELEASE_TAG\") | .databaseId" \
-                  | head -n1 || true)"
-              fi
-              if [ -z "$release_id" ]; then
-                echo "::error::Release $INPUT_RELEASE_TAG 已创建，但无法解析其 ID。"
-                exit 1
-              fi
-            fi
-            echo "Release ID: $release_id"
-          else
-            echo "未指定 Release，安装包将只作为 workflow artifact 上传。"
+          tag="${INPUT_RELEASE_TAG}"
+          if [ -z "$tag" ]; then
+            echo "未指定 release_tag：只构建，不发布。"
+            echo "release_id=" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
 
+          echo "目标 tag: $tag, commit: $TARGET_SHA"
+
+          # 1) 查 Release（存在则复用）。用退出码判断，忽略失败时的错误 JSON。
+          release_id=""
+          if resp="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" 2>/dev/null)"; then
+            release_id="$(printf '%s' "$resp" | jq -r '.id // empty')"
+          fi
+
+          # 2) 不存在则创建；tag 已存在时不要重复指定 --target。
+          if [ -z "$release_id" ]; then
+            draft_flag=''
+            if [ "$INPUT_DRAFT" = 'true' ]; then
+              draft_flag='--draft'
+            fi
+            echo "Release $tag 不存在，创建中（draft=$INPUT_DRAFT）..."
+            if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then
+              echo "tag $tag 已存在，基于该 tag 创建 Release。"
+              gh release create "$tag" \
+                --repo "$GITHUB_REPOSITORY" \
+                --title "lightr-vibe $tag" \
+                --notes "lightr-vibe $tag 安装包见 Assets。" \
+                $draft_flag
+            else
+              echo "tag $tag 不存在，基于 $TARGET_SHA 创建。"
+              gh release create "$tag" \
+                --repo "$GITHUB_REPOSITORY" \
+                --title "lightr-vibe $tag" \
+                --notes "lightr-vibe $tag 安装包见 Assets。" \
+                --target "$TARGET_SHA" \
+                $draft_flag
+            fi
+            if resp="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" 2>/dev/null)"; then
+              release_id="$(printf '%s' "$resp" | jq -r '.id // empty')"
+            fi
+          fi
+
+          if [ -z "$release_id" ]; then
+            echo "::error::无法解析 Release $tag 的 ID，终止发布。"
+            exit 1
+          fi
+          echo "Release ID: $release_id"
           echo "release_id=$release_id" >> "$GITHUB_OUTPUT"
 
   build:
@@ -152,7 +136,7 @@ jobs:
       - name: Install pnpm
         uses: pnpm/action-setup@v4
         with:
-          # 与 pnpm-lock.yaml (lockfileVersion 9) 兼容；本地开发使用 11.4.0
+          # 与 pnpm-lock.yaml (lockfileVersion 9) 兼容
           version: 11.4.0
 
       - name: Setup Node
@@ -192,17 +176,16 @@ jobs:
             ${{ runner.os }}-pnpm-
 
       - name: Install frontend dependencies
-        # pnpm-workspace.yaml 里的 storeDir 是本机 Windows 路径，CI 用项目内 store 覆盖
         run: pnpm install --frozen-lockfile --store-dir .pnpm-store
 
       - name: Verify release tag matches app version
-        if: inputs.release_id == '' && startsWith(inputs.release_tag, 'v')
+        if: inputs.release_tag != '' && startsWith(inputs.release_tag, 'v')
         shell: bash
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           tag_version="${RELEASE_TAG#v}"
-          app_version="$(node -e "console.log(JSON.parse(require('fs').readFileSync('src-tauri/tauri.conf.json', 'utf8')).version)")"
+          app_version="$(node -e "console.log(JSON.parse(require('fs').readFileSync('src-tauri/tauri.conf.json','utf8')).version)")"
           if [ "$tag_version" != "$app_version" ]; then
             echo "::error::Release tag ${RELEASE_TAG} 与 src-tauri/tauri.conf.json 的版本 ${app_version} 不一致"
             exit 1
@@ -219,23 +202,14 @@ jobs:
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          # base64 中不应有空白，去掉复制时可能带上的换行/空格。
           APPLE_CERTIFICATE="$(printf '%s' "${APPLE_CERTIFICATE:-}" | tr -d '[:space:]')"
-
           set_env() {
-            local name="$1"
-            local value="$2"
-            if [ -n "$value" ]; then
-              printf '%s=%s\n' "$name" "$value" >> "$GITHUB_ENV"
-            fi
+            local name="$1"; local value="$2"
+            if [ -n "$value" ]; then printf '%s=%s\n' "$name" "$value" >> "$GITHUB_ENV"; fi
           }
-
-          # 关键：只在证书和密码都非空时才导出 APPLE_CERTIFICATE。
-          # GitHub Actions 未配置的 secret 会变成空字符串；Tauri 用 var_os
-          # 判断是否存在，空字符串也会触发 security import 并失败。
           if [ -n "$APPLE_CERTIFICATE" ] && [ -n "$APPLE_CERTIFICATE_PASSWORD" ]; then
             if [ -z "$APPLE_SIGNING_IDENTITY" ]; then
-              echo "::error::已配置 APPLE_CERTIFICATE，但缺少 APPLE_SIGNING_IDENTITY。"
+              echo "::error::已配置 APPLE_CERTIFICATE 但缺少 APPLE_SIGNING_IDENTITY"
               exit 1
             fi
             set_env APPLE_CERTIFICATE "$APPLE_CERTIFICATE"
@@ -245,14 +219,11 @@ jobs:
               set_env APPLE_ID "$APPLE_ID"
               set_env APPLE_PASSWORD "$APPLE_PASSWORD"
               set_env APPLE_TEAM_ID "$APPLE_TEAM_ID"
-              echo "已检测到 Apple 证书，将进行签名/公证。"
+              echo "已检测到 Apple 证书，将签名/公证。"
             else
-              echo "已检测到 Apple 证书，将进行签名；未完整配置公证凭据，跳过公证。"
+              echo "已检测到 Apple 证书，将签名；未完整配置公证凭据，跳过公证。"
             fi
           else
-            if [ -n "$APPLE_CERTIFICATE" ] || [ -n "$APPLE_CERTIFICATE_PASSWORD" ]; then
-              echo "::warning::APPLE_CERTIFICATE 与 APPLE_CERTIFICATE_PASSWORD 需要同时配置，本次改用 ad-hoc 签名。"
-            fi
             set_env APPLE_SIGNING_IDENTITY "-"
             echo "未配置 Apple 证书，使用 ad-hoc 签名。"
           fi
@@ -261,14 +232,30 @@ jobs:
         uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # beforeBuildCommand 据此为同一目标架构编译 lightr-ask-mcp
           LIGHTR_TARGET_TRIPLE: ${{ matrix.target_triple }}
         with:
           args: ${{ matrix.tauri_args }}
-          # 只按已有 Release 的 ID 上传；没有 Release 时为空，不创建任何 tag。
           releaseId: ${{ needs.prepare-release.outputs.release_id }}
-          # 没有指定 Release 时，安装包上传为 workflow artifact。
           uploadWorkflowArtifacts: ${{ needs.prepare-release.outputs.release_id == '' }}
-          # 项目未使用 Tauri updater，不生成 latest.json / .sig。
           uploadUpdaterJson: false
           uploadUpdaterSignatures: false
+
+  verify-release:
+    name: Verify release assets
+    needs: [prepare-release, build]
+    if: needs.prepare-release.outputs.release_id != ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check release has assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          count="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets | length')"
+          echo "Release $RELEASE_TAG assets: $count"
+          if [ "$count" -eq 0 ]; then
+            echo "::error::Release $RELEASE_TAG 没有任何资产，发布失败。"
+            exit 1
+          fi
