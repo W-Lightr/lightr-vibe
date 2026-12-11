@@ -10,8 +10,9 @@ import WordEditor from './components/WordEditor.vue'
 import OfficeAiPanel from './components/OfficeAiPanel.vue'
 import OfficeComingSoon from './components/OfficeComingSoon.vue'
 
-// Univer 体积大，只有切到表格模式时才加载。
+// Univer / Konva 体积大，只有切到对应模式时才加载。
 const SheetEditor = defineAsyncComponent(() => import('./components/SheetEditor.vue'))
+const SlideEditor = defineAsyncComponent(() => import('./components/SlideEditor.vue'))
 import { getAppWindow } from '../../utils/window'
 import type { OfficeMode } from '../../types/office'
 
@@ -51,6 +52,7 @@ function goHome(): void {
       <main class="flex min-h-0 min-w-0 flex-1 flex-col">
         <WordEditor v-if="mode === 'doc'" />
         <SheetEditor v-else-if="mode === 'sheet'" />
+        <SlideEditor v-else-if="mode === 'slide'" />
         <OfficeComingSoon v-else :mode="mode" />
       </main>
       <OfficeAiPanel v-if="mode === 'doc'" />
