@@ -119,3 +119,21 @@ export async function onSheetUpdated(
   if (!isTauri()) return null
   return listen<SheetSnapshot>('office://sheet', (event) => handler(event.payload))
 }
+
+/** 撤销上一次 AI 文档修改 */
+export async function undoOfficeDocument(): Promise<void> {
+  if (!isTauri()) throw new Error('仅桌面端支持撤销')
+  await invoke('office_doc_undo')
+}
+
+/** 撤销上一次 AI 幻灯片修改 */
+export async function undoSlideDeck(): Promise<void> {
+  if (!isTauri()) throw new Error('仅桌面端支持撤销')
+  await invoke('slide_deck_undo')
+}
+
+/** 撤销上一次 AI 表格修改 */
+export async function undoSheet(): Promise<void> {
+  if (!isTauri()) throw new Error('仅桌面端支持撤销')
+  await invoke('sheet_undo')
+}

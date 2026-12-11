@@ -55,14 +55,19 @@ function applyRemoteSheet(snapshot: SheetSnapshot): void {
   const sheet = currentSheet()
   if (!sheet) return
   const current = sheet.getDataRange().getValues() as unknown[][]
-  if (JSON.stringify(current) === JSON.stringify(snapshot.values)) return
   const rows = snapshot.values.length
   const cols = Math.max(1, ...snapshot.values.map((row) => row.length))
+  const oldRows = Math.max(1, current.length)
+  const oldCols = Math.max(1, ...current.map((row) => row.length))
   applyingRemote = true
   try {
     const values = snapshot.values.map((row) =>
       row.map((cell) => (cell === null ? '' : cell)),
     ) as (string | number | boolean)[][]
+    // 多清一段缓冲，确保撤销后旧行/列不残留。
+    sheet
+      .getRange(0, 0, Math.max(rows, oldRows) + 20, Math.max(cols, oldCols) + 5)
+      .clearContent()
     sheet.getRange(0, 0, rows, cols).setValues(values)
   } finally {
     applyingRemote = false

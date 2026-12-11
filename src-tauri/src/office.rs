@@ -5,14 +5,14 @@
 //! - 前端负责编辑器渲染与草稿；Agent 通过 lightr-office MCP 读写同一份 JSON；
 //! - ops 只支持 POC 所需的标题、段落、文本替换，后续再扩展格式/表格。
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Emitter};
 
 /// 前端与 MCP 共享的文档快照（camelCase 直接对应 TS）。
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OfficeDocumentState {
     pub doc_id: String,
@@ -22,7 +22,7 @@ pub struct OfficeDocumentState {
 }
 
 /// 幻灯片 deck 快照：slides 为前端 SlidePage[] 的 JSON。
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SlideDeckState {
     pub deck_id: String,
@@ -32,7 +32,7 @@ pub struct SlideDeckState {
 }
 
 /// 活动工作表快照：values 为二维 JSON 数组。
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SheetState {
     pub sheet_id: String,
@@ -47,6 +47,8 @@ static SLIDES: OnceLock<Mutex<HashMap<String, SlideDeckState>>> = OnceLock::new(
 static ACTIVE_SLIDES: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 static SHEETS: OnceLock<Mutex<HashMap<String, SheetState>>> = OnceLock::new();
 static ACTIVE_SHEET: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+static HISTORY: OnceLock<Mutex<HashMap<String, Vec<Value>>>> = OnceLock::new();
+const HISTORY_LIMIT: usize = 20;
 
 fn docs() -> &'static Mutex<HashMap<String, OfficeDocumentState>> {
     DOCS.get_or_init(|| Mutex::new(HashMap::new()))
@@ -70,6 +72,32 @@ fn sheets() -> &'static Mutex<HashMap<String, SheetState>> {
 
 fn active_sheet() -> &'static Mutex<Option<String>> {
     ACTIVE_SHEET.get_or_init(|| Mutex::new(None))
+}
+
+fn history() -> &'static Mutex<HashMap<String, Vec<Value>>> {
+    HISTORY.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn history_key(kind: &str, id: &str) -> String {
+    format!("{kind}:{id}")
+}
+
+fn push_history(key: String, value: Value) {
+    let mut map = history()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let entry = map.entry(key).or_default();
+    entry.push(value);
+    if entry.len() > HISTORY_LIMIT {
+        entry.remove(0);
+    }
+}
+
+fn pop_history(key: &str) -> Option<Value> {
+    let mut map = history()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    map.get_mut(key).and_then(Vec::pop)
 }
 
 fn now_ms() -> u64 {
@@ -365,7 +393,11 @@ fn apply_slide_ops_and_emit(
         .ok_or_else(|| "ops 必须是数组".to_string())?
         .clone();
     let mut state = slide_state_for(&deck_id).ok_or_else(|| format!("deck 不存在：{deck_id}"))?;
+    let previous = state.clone();
     apply_slide_ops(&mut state, &ops)?;
+    if let Ok(value) = serde_json::to_value(previous) {
+        push_history(history_key("slide", &deck_id), value);
+    }
     {
         let mut map = slide_decks()
             .lock()
@@ -529,7 +561,11 @@ fn apply_ops_and_emit(
         .ok_or_else(|| "ops 必须是数组".to_string())?
         .clone();
     let mut state = state_for(&doc_id).ok_or_else(|| format!("文档不存在：{doc_id}"))?;
+    let previous = state.clone();
     apply_ops(&mut state, &ops)?;
+    if let Ok(value) = serde_json::to_value(previous) {
+        push_history(history_key("doc", &doc_id), value);
+    }
     {
         let mut map = docs()
             .lock()
@@ -771,7 +807,11 @@ fn apply_sheet_ops_and_emit(
         .ok_or_else(|| "ops 必须是数组".to_string())?
         .clone();
     let mut state = sheet_state_for(&sheet_id).ok_or_else(|| format!("sheet 不存在：{sheet_id}"))?;
+    let previous = state.clone();
     apply_sheet_ops(&mut state, &ops)?;
+    if let Ok(value) = serde_json::to_value(previous) {
+        push_history(history_key("sheet", &sheet_id), value);
+    }
     {
         let mut map = sheets()
             .lock()
@@ -877,6 +917,74 @@ pub fn sheet_apply_cells(
     ops: Value,
 ) -> Result<SheetState, String> {
     apply_sheet_ops_and_emit(&app, sheet_id, &ops)
+}
+
+#[tauri::command]
+pub fn office_doc_undo(
+    app: AppHandle,
+    doc_id: Option<String>,
+) -> Result<OfficeDocumentState, String> {
+    let doc_id = doc_id
+        .or_else(active_doc_id)
+        .ok_or_else(|| "没有打开的 Office 文档".to_string())?;
+    let value = pop_history(&history_key("doc", &doc_id))
+        .ok_or_else(|| "没有可撤销的 AI 修改".to_string())?;
+    let mut state: OfficeDocumentState =
+        serde_json::from_value(value).map_err(|error| error.to_string())?;
+    state.updated_at = now_ms();
+    {
+        let mut map = docs()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        map.insert(doc_id.clone(), state.clone());
+    }
+    set_active_doc(&doc_id);
+    let _ = app.emit("office://document", &state);
+    Ok(state)
+}
+
+#[tauri::command]
+pub fn slide_deck_undo(
+    app: AppHandle,
+    deck_id: Option<String>,
+) -> Result<SlideDeckState, String> {
+    let deck_id = deck_id
+        .or_else(active_slide_deck_id)
+        .ok_or_else(|| "没有打开的演示文稿".to_string())?;
+    let value = pop_history(&history_key("slide", &deck_id))
+        .ok_or_else(|| "没有可撤销的 AI 修改".to_string())?;
+    let mut state: SlideDeckState =
+        serde_json::from_value(value).map_err(|error| error.to_string())?;
+    state.updated_at = now_ms();
+    {
+        let mut map = slide_decks()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        map.insert(deck_id.clone(), state.clone());
+    }
+    set_active_slide_deck(&deck_id);
+    let _ = app.emit("office://slides", &state);
+    Ok(state)
+}
+
+#[tauri::command]
+pub fn sheet_undo(app: AppHandle, sheet_id: Option<String>) -> Result<SheetState, String> {
+    let sheet_id = sheet_id
+        .or_else(active_sheet_id)
+        .ok_or_else(|| "没有打开的工作表".to_string())?;
+    let value = pop_history(&history_key("sheet", &sheet_id))
+        .ok_or_else(|| "没有可撤销的 AI 修改".to_string())?;
+    let mut state: SheetState = serde_json::from_value(value).map_err(|error| error.to_string())?;
+    state.updated_at = now_ms();
+    {
+        let mut map = sheets()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        map.insert(sheet_id.clone(), state.clone());
+    }
+    set_active_sheet(&sheet_id);
+    let _ = app.emit("office://sheet", &state);
+    Ok(state)
 }
 
 /// lightr-office 伴生 MCP 的工具实现。返回 MCP tool result 形状。

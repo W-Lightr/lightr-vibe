@@ -3,12 +3,15 @@
 // POC 阶段直接建立独立 ACP 会话，通过 lightr-office MCP 读写当前文档 JSON。
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useMessage } from 'naive-ui'
-import { Bot, LoaderCircle, Send, Sparkles, Square } from 'lucide-vue-next'
+import { Bot, LoaderCircle, Send, Sparkles, Square, Undo2 } from 'lucide-vue-next'
 import { useOfficeAgent } from '../../../composables/useOfficeAgent'
 import {
   hasActiveOfficeDocument,
   hasActiveSheet,
   hasActiveSlideDeck,
+  undoOfficeDocument,
+  undoSheet,
+  undoSlideDeck,
 } from '../../../services/officeService'
 import { isTauri } from '../../../utils/isTauri'
 
@@ -63,6 +66,21 @@ function useQuickAction(text: string): void {
   prompt.value = text
 }
 
+async function undoLast(): Promise<void> {
+  if (!isDesktop.value) {
+    toast.info('撤销 AI 修改需要在桌面端使用')
+    return
+  }
+  try {
+    if (mode === 'slide') await undoSlideDeck()
+    else if (mode === 'sheet') await undoSheet()
+    else await undoOfficeDocument()
+    toast.success('已撤销上一次 AI 修改')
+  } catch (error) {
+    toast.warning(`撤销失败：${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
 async function submit(): Promise<void> {
   if (!isDesktop.value) {
     toast.info('Lightr Agent 需要在桌面端运行')
@@ -114,6 +132,13 @@ watch(
         />
         {{ statusLabel }}
       </span>
+      <button
+        class="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-surface-hover hover:text-neutral-900"
+        title="撤销 AI 修改"
+        @click="undoLast"
+      >
+        <Undo2 class="h-3.5 w-3.5" />
+      </button>
     </div>
 
     <div ref="scrollEl" class="min-h-0 flex-1 overflow-auto px-4 py-4">
