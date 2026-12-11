@@ -1811,8 +1811,10 @@ fn mcp_servers_for(app: &AppHandle, conn_id: &str, engine: AgentType) -> Value {
             builtins.push(kb);
         }
     }
-    // Office 窗口注册了当前文档时，只给内置 Lightr Agent 注入文档工具。
-    if engine == AgentType::LightrAgent && crate::office::has_active_document() {
+    // Office 窗口注册了当前文档/幻灯片时，只给内置 Lightr Agent 注入 office 工具。
+    if engine == AgentType::LightrAgent
+        && (crate::office::has_active_document() || crate::office::has_active_slide_deck())
+    {
         if let Some(office) = builtin_office_server(app, conn_id) {
             builtins.push(office);
         }

@@ -2,7 +2,7 @@
 // Vue-Konva 演示编辑器：多页画布 + 文本拖拽 + pptx 导出。
 // why: 先用最小元素模型（文本）打通「可视化编辑 → 真实 pptx」，
 // 图片/形状/缩放后续再扩展。
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useMessage } from 'naive-ui'
 import { FileDown, Plus, Trash2 } from 'lucide-vue-next'
 import { Stage, Layer, Rect, Text as KonvaText } from 'vue-konva/core'
@@ -10,25 +10,17 @@ import 'konva/lib/shapes/Rect'
 import 'konva/lib/shapes/Text'
 import pptxgen from 'pptxgenjs'
 import { createId } from '../../../utils/id'
+import {
+  onSlideDeckUpdated,
+  registerSlideDeck,
+  updateSlideDeck,
+} from '../../../services/officeService'
+import { saveBlob } from '../../../services/fileSave'
+import type { SlideDeckSnapshot, SlidePage, SlideTextElement } from '../../../types/office'
 
 const CANVAS_WIDTH = 720
 const CANVAS_HEIGHT = 405
-
-interface SlideTextElement {
-  id: string
-  x: number
-  y: number
-  width: number
-  text: string
-  fontSize: number
-  fill: string
-}
-
-interface SlidePage {
-  id: string
-  title: string
-  elements: SlideTextElement[]
-}
+const DECK_ID = 'office-slide-deck'
 
 const toast = useMessage()
 const exporting = ref(false)
@@ -85,6 +77,44 @@ const activeSlide = computed(
 const selectedElement = computed(
   () => activeSlide.value?.elements.find((element) => element.id === selectedId.value) ?? null,
 )
+
+let syncTimer: ReturnType<typeof setTimeout> | null = null
+let unlistenSlides: (() => void) | null = null
+
+function syncDeck(): void {
+  void updateSlideDeck(DECK_ID, slides.value, activeSlideId.value).catch(() => undefined)
+}
+
+function scheduleSync(): void {
+  if (syncTimer) clearTimeout(syncTimer)
+  syncTimer = setTimeout(syncDeck, 400)
+}
+
+function applyRemoteDeck(snapshot: SlideDeckSnapshot): void {
+  if (snapshot.deckId !== DECK_ID) return
+  if (
+    JSON.stringify(snapshot.slides) === JSON.stringify(slides.value) &&
+    snapshot.activeSlideId === activeSlideId.value
+  ) {
+    return
+  }
+  slides.value = snapshot.slides
+  activeSlideId.value = snapshot.activeSlideId
+  selectedId.value = null
+}
+
+watch([slides, activeSlideId], scheduleSync, { deep: true })
+
+onMounted(async () => {
+  await registerSlideDeck(DECK_ID, slides.value, activeSlideId.value).catch(() => undefined)
+  unlistenSlides = await onSlideDeckUpdated(applyRemoteDeck)
+})
+
+onBeforeUnmount(() => {
+  if (syncTimer) clearTimeout(syncTimer)
+  unlistenSlides?.()
+  unlistenSlides = null
+})
 
 const stageConfig = { width: CANVAS_WIDTH, height: CANVAS_HEIGHT }
 const backgroundConfig = {
@@ -195,8 +225,15 @@ async function exportPptx(): Promise<void> {
         })
       }
     }
-    await pptx.writeFile({ fileName: '演示文稿.pptx' })
-    toast.success('已导出 PPT')
+    const output = await pptx.write({ outputType: 'blob' })
+    const blob =
+      output instanceof Blob
+        ? output
+        : new Blob([output as ArrayBuffer], {
+            type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+          })
+    const saved = await saveBlob(blob, '演示文稿.pptx')
+    if (saved) toast.success('已导出 PPT')
   } catch (error) {
     toast.error(`导出失败：${error instanceof Error ? error.message : String(error)}`)
   } finally {

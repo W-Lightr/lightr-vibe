@@ -55,7 +55,8 @@ function goHome(): void {
         <SlideEditor v-else-if="mode === 'slide'" />
         <OfficeComingSoon v-else :mode="mode" />
       </main>
-      <OfficeAiPanel v-if="mode === 'doc'" />
+      <OfficeAiPanel v-if="mode === 'doc'" mode="doc" />
+      <OfficeAiPanel v-else-if="mode === 'slide'" mode="slide" />
       <aside v-else class="flex w-80 shrink-0 flex-col border-l border-line-subtle bg-surface-panel">
         <div class="flex h-12 shrink-0 items-center gap-2 border-b border-line-subtle px-4">
           <Bot class="h-4 w-4 text-neutral-500" />
@@ -66,9 +67,9 @@ function goHome(): void {
         </div>
         <div class="p-4">
           <div class="rounded-card border border-line-subtle bg-surface-raised p-3 shadow-elev-1">
-            <p class="text-body-sm font-medium text-neutral-800">表格 / 演示 AI 工具</p>
+            <p class="text-body-sm font-medium text-neutral-800">表格 AI 工具</p>
             <p class="mt-2 text-caption leading-5 text-neutral-500">
-              当前仅文档模式支持 Agent 读取与修改。表格和演示的结构化工具将在下一阶段接入。
+              当前文档与演示模式支持 Agent 读取与修改。表格的结构化工具将在下一阶段接入。
             </p>
           </div>
         </div>

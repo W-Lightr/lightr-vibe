@@ -13,6 +13,32 @@ export interface OfficeDocDraft {
   updatedAt: number
 }
 
+/** 幻灯片文本元素（与 Rust SlideDeckState 的 camelCase 字段一致） */
+export interface SlideTextElement {
+  id: string
+  x: number
+  y: number
+  width: number
+  text: string
+  fontSize: number
+  fill: string
+}
+
+/** 单页幻灯片 */
+export interface SlidePage {
+  id: string
+  title: string
+  elements: SlideTextElement[]
+}
+
+/** 幻灯片 deck 快照：前端与 Lightr Agent 共享 */
+export interface SlideDeckSnapshot {
+  deckId: string
+  slides: SlidePage[]
+  activeSlideId: string
+  updatedAt: number
+}
+
 export interface OfficeModeOption {
   value: OfficeMode
   label: string

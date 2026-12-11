@@ -9,6 +9,7 @@ import { createId } from '../utils/id'
 import type { AcpUpdateEvent } from '../types/acp'
 
 export type OfficeAgentStatus = 'idle' | 'connecting' | 'ready' | 'generating' | 'error'
+export type OfficeAgentMode = 'doc' | 'slide'
 
 export interface OfficeAgentMessage {
   id: string
@@ -17,12 +18,19 @@ export interface OfficeAgentMessage {
   status: 'streaming' | 'done' | 'error'
 }
 
-const SYSTEM_PROMPT =
-  '你正在编辑 Lightr 的 Office 文档。请先调用 office_get_document 读取当前 Tiptap JSON，' +
-  '再用 office_apply_ops 做结构化修改。优先使用块索引定位；不要编造不存在的块。' +
-  '用户请求：'
+const SYSTEM_PROMPTS: Record<OfficeAgentMode, string> = {
+  doc:
+    '你正在编辑 Lightr 的 Office 文档。请先调用 office_get_document 读取当前 Tiptap JSON，' +
+    '再用 office_apply_ops 做结构化修改。优先使用块索引定位；不要编造不存在的块。' +
+    '用户请求：',
+  slide:
+    '你正在编辑 Lightr 的演示文稿。请先调用 slide_get 读取当前 slides JSON，' +
+    '再用 slide_apply_ops 修改。slideIndex / elementIndex 从 0 开始；不要编造不存在的页或元素。' +
+    '常用 op：set_slide_text、set_slide_element、add_text、add_slide、delete_slide。' +
+    '用户请求：',
+}
 
-export function useOfficeAgent() {
+export function useOfficeAgent(mode: OfficeAgentMode = 'doc') {
   const connId = createId('office-agent')
   const status = ref<OfficeAgentStatus>('idle')
   const messages = ref<OfficeAgentMessage[]>([])
@@ -85,7 +93,7 @@ export function useOfficeAgent() {
     toolStatus.value = ''
     try {
       const sessionId = await ensureSession()
-      const result = await acpService.prompt(connId, sessionId, `${SYSTEM_PROMPT}${content}`)
+      const result = await acpService.prompt(connId, sessionId, `${SYSTEM_PROMPTS[mode]}${content}`)
       const last = messages.value[messages.value.length - 1]
       if (last?.role === 'assistant') {
         last.status = result.stopReason === 'cancelled' ? 'done' : 'done'

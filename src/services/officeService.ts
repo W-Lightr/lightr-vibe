@@ -5,6 +5,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import type { JSONContent } from '@tiptap/core'
+import type { SlideDeckSnapshot, SlidePage } from '../types/office'
 import { isTauri } from '../utils/isTauri'
 
 export interface OfficeDocumentSnapshot {
@@ -47,4 +48,39 @@ export async function onOfficeDocumentUpdated(
 ): Promise<UnlistenFn | null> {
   if (!isTauri()) return null
   return listen<OfficeDocumentSnapshot>('office://document', (event) => handler(event.payload))
+}
+
+/** 注册当前幻灯片 deck（演示模式挂载时调用） */
+export async function registerSlideDeck(
+  deckId: string,
+  slides: SlidePage[],
+  activeSlideId: string,
+): Promise<void> {
+  if (!isTauri()) return
+  await invoke('slide_deck_register', { deckId, slides, activeSlideId })
+}
+
+/** 同步幻灯片 deck 最新状态（Agent 读取/修改用） */
+export async function updateSlideDeck(
+  deckId: string,
+  slides: SlidePage[],
+  activeSlideId: string,
+): Promise<void> {
+  if (!isTauri()) return
+  await invoke('slide_deck_update', { deckId, slides, activeSlideId })
+}
+
+/** 是否已有活动幻灯片 deck（发送前门禁） */
+export async function hasActiveSlideDeck(): Promise<boolean> {
+  if (!isTauri()) return false
+  const state = await invoke<SlideDeckSnapshot | null>('slide_deck_active')
+  return !!state
+}
+
+/** 订阅 Agent 修改后的幻灯片快照 */
+export async function onSlideDeckUpdated(
+  handler: (snapshot: SlideDeckSnapshot) => void,
+): Promise<UnlistenFn | null> {
+  if (!isTauri()) return null
+  return listen<SlideDeckSnapshot>('office://slides', (event) => handler(event.payload))
 }

@@ -91,6 +91,26 @@ fn ensure_inside(path: &str, root_path: &str) -> Result<PathBuf, String> {
     }
 }
 
+/// 原子写二进制：先写同目录临时文件再 rename（Windows 下 rename 覆盖既有文件）。
+fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {}", e))?;
+    }
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or("目标文件名不合法")?;
+    let tmp = path.with_file_name(format!("{}.lightr-tmp-{}", file_name, now_ms()));
+    fs::write(&tmp, bytes).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("写入临时文件失败: {}", e)
+    })?;
+    fs::rename(&tmp, path).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("重命名写入失败: {}", e)
+    })
+}
+
 /// 原子写：先写同目录临时文件再 rename（Windows 下 rename 覆盖既有文件），
 /// 避免写一半崩溃留下损坏文件。失败时清理临时文件。
 fn atomic_write(path: &Path, text: &str) -> Result<(), String> {
@@ -255,6 +275,14 @@ pub fn fs_read_text(path: String) -> Result<Option<String>, String> {
 pub fn fs_write_text(path: String, text: String) -> Result<(), String> {
     let target = normalize_path(&path);
     atomic_write(&target, &text)
+}
+
+/// 保存用户通过保存对话框选择的二进制文件（docx/xlsx/pptx）。
+/// 路径来自系统保存对话框，不受项目根目录限制。
+#[tauri::command]
+pub fn fs_write_binary(path: String, bytes: Vec<u8>) -> Result<(), String> {
+    let target = normalize_path(&path);
+    atomic_write_bytes(&target, &bytes)
 }
 
 // ---------- 单元测试（cargo test -p lightr-vibe；覆盖 design §5 测试要点） ----------

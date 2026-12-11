@@ -21,8 +21,20 @@ pub struct OfficeDocumentState {
     pub updated_at: u64,
 }
 
+/// 幻灯片 deck 快照：slides 为前端 SlidePage[] 的 JSON。
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SlideDeckState {
+    pub deck_id: String,
+    pub slides: Value,
+    pub active_slide_id: String,
+    pub updated_at: u64,
+}
+
 static DOCS: OnceLock<Mutex<HashMap<String, OfficeDocumentState>>> = OnceLock::new();
 static ACTIVE_DOC: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+static SLIDES: OnceLock<Mutex<HashMap<String, SlideDeckState>>> = OnceLock::new();
+static ACTIVE_SLIDES: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 
 fn docs() -> &'static Mutex<HashMap<String, OfficeDocumentState>> {
     DOCS.get_or_init(|| Mutex::new(HashMap::new()))
@@ -30,6 +42,14 @@ fn docs() -> &'static Mutex<HashMap<String, OfficeDocumentState>> {
 
 fn active_doc() -> &'static Mutex<Option<String>> {
     ACTIVE_DOC.get_or_init(|| Mutex::new(None))
+}
+
+fn slide_decks() -> &'static Mutex<HashMap<String, SlideDeckState>> {
+    SLIDES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn active_slide_deck() -> &'static Mutex<Option<String>> {
+    ACTIVE_SLIDES.get_or_init(|| Mutex::new(None))
 }
 
 fn now_ms() -> u64 {
@@ -68,6 +88,273 @@ fn state_for(doc_id: &str) -> Option<OfficeDocumentState> {
 fn active_state() -> Option<OfficeDocumentState> {
     let doc_id = active_doc_id()?;
     state_for(&doc_id)
+}
+
+fn active_slide_deck_id() -> Option<String> {
+    active_slide_deck()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+}
+
+fn set_active_slide_deck(deck_id: &str) {
+    *active_slide_deck()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(deck_id.to_string());
+}
+
+/// 是否有演示文稿注册（用于给 Lightr Agent 注入 office MCP）。
+pub fn has_active_slide_deck() -> bool {
+    active_slide_deck_id().is_some()
+}
+
+fn slide_state_for(deck_id: &str) -> Option<SlideDeckState> {
+    slide_decks()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(deck_id)
+        .cloned()
+}
+
+fn active_slide_state() -> Option<SlideDeckState> {
+    let deck_id = active_slide_deck_id()?;
+    slide_state_for(&deck_id)
+}
+
+fn slide_at_mut<'a>(state: &'a mut SlideDeckState, index: usize) -> Result<&'a mut Value, String> {
+    state
+        .slides
+        .as_array_mut()
+        .ok_or_else(|| "slides 必须是数组".to_string())?
+        .get_mut(index)
+        .ok_or_else(|| format!("slideIndex 越界：{index}"))
+}
+
+fn slide_id_at(state: &SlideDeckState, index: usize) -> Result<String, String> {
+    state
+        .slides
+        .as_array()
+        .and_then(|slides| slides.get(index))
+        .and_then(|slide| slide.get("id"))
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| format!("slideIndex 越界或缺少 id：{index}"))
+}
+
+fn apply_slide_ops(state: &mut SlideDeckState, ops: &[Value]) -> Result<Vec<String>, String> {
+    let mut summaries = Vec::new();
+    for op in ops {
+        let kind = op
+            .get("op")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "slide op 缺少 op 字段".to_string())?;
+        match kind {
+            "set_active_slide" => {
+                let index = op
+                    .get("index")
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| "set_active_slide 缺少 index".to_string())?
+                    as usize;
+                state.active_slide_id = slide_id_at(state, index)?;
+                summaries.push(format!("已切换到第 {index} 页"));
+            }
+            "set_slide_text" => {
+                let slide_index = op
+                    .get("slideIndex")
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| "set_slide_text 缺少 slideIndex".to_string())?
+                    as usize;
+                let element_index = op
+                    .get("elementIndex")
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| "set_slide_text 缺少 elementIndex".to_string())?
+                    as usize;
+                let text = op
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| "set_slide_text 缺少 text".to_string())?;
+                let slide = slide_at_mut(state, slide_index)?;
+                let element = slide
+                    .get_mut("elements")
+                    .and_then(Value::as_array_mut)
+                    .ok_or_else(|| "slide.elements 必须是数组".to_string())?
+                    .get_mut(element_index)
+                    .ok_or_else(|| format!("elementIndex 越界：{element_index}"))?;
+                element["text"] = Value::String(text.to_string());
+                summaries.push(format!("已修改第 {slide_index} 页第 {element_index} 个文本"));
+            }
+            "set_slide_element" => {
+                let slide_index = op
+                    .get("slideIndex")
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| "set_slide_element 缺少 slideIndex".to_string())?
+                    as usize;
+                let element_index = op
+                    .get("elementIndex")
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| "set_slide_element 缺少 elementIndex".to_string())?
+                    as usize;
+                let patch = op
+                    .get("patch")
+                    .and_then(Value::as_object)
+                    .ok_or_else(|| "set_slide_element 缺少 patch".to_string())?;
+                let slide = slide_at_mut(state, slide_index)?;
+                let element = slide
+                    .get_mut("elements")
+                    .and_then(Value::as_array_mut)
+                    .ok_or_else(|| "slide.elements 必须是数组".to_string())?
+                    .get_mut(element_index)
+                    .ok_or_else(|| format!("elementIndex 越界：{element_index}"))?;
+                for key in ["text", "fontSize", "fill", "x", "y", "width"] {
+                    if let Some(value) = patch.get(key) {
+                        element[key] = value.clone();
+                    }
+                }
+                summaries.push(format!("已更新第 {slide_index} 页第 {element_index} 个元素"));
+            }
+            "add_text" => {
+                let slide_index = op
+                    .get("slideIndex")
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| "add_text 缺少 slideIndex".to_string())?
+                    as usize;
+                let text = op
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| "add_text 缺少 text".to_string())?;
+                let slide = slide_at_mut(state, slide_index)?;
+                let elements = slide
+                    .get_mut("elements")
+                    .and_then(Value::as_array_mut)
+                    .ok_or_else(|| "slide.elements 必须是数组".to_string())?;
+                let id = format!("slide-text-{}-{}", now_ms(), elements.len());
+                elements.push(json!({
+                    "id": id,
+                    "x": op.get("x").cloned().unwrap_or(json!(60)),
+                    "y": op.get("y").cloned().unwrap_or(json!(140)),
+                    "width": op.get("width").cloned().unwrap_or(json!(420)),
+                    "text": text,
+                    "fontSize": op.get("fontSize").cloned().unwrap_or(json!(20)),
+                    "fill": op.get("fill").cloned().unwrap_or(json!("#171717"))
+                }));
+                summaries.push(format!("已添加文本到第 {slide_index} 页"));
+            }
+            "delete_text" => {
+                let slide_index = op
+                    .get("slideIndex")
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| "delete_text 缺少 slideIndex".to_string())?
+                    as usize;
+                let element_index = op
+                    .get("elementIndex")
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| "delete_text 缺少 elementIndex".to_string())?
+                    as usize;
+                let slide = slide_at_mut(state, slide_index)?;
+                let elements = slide
+                    .get_mut("elements")
+                    .and_then(Value::as_array_mut)
+                    .ok_or_else(|| "slide.elements 必须是数组".to_string())?;
+                if element_index >= elements.len() {
+                    return Err(format!("elementIndex 越界：{element_index}"));
+                }
+                elements.remove(element_index);
+                summaries.push(format!("已删除第 {slide_index} 页第 {element_index} 个文本"));
+            }
+            "add_slide" => {
+                let title = op
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .unwrap_or_else(|| "新幻灯片".to_string());
+                let slides = state
+                    .slides
+                    .as_array_mut()
+                    .ok_or_else(|| "slides 必须是数组".to_string())?;
+                let id = format!("slide-{}-{}", now_ms(), slides.len());
+                slides.push(json!({ "id": id, "title": title, "elements": [] }));
+                state.active_slide_id = id;
+                summaries.push("已新增幻灯片".to_string());
+            }
+            "delete_slide" => {
+                let slide_index = op
+                    .get("slideIndex")
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| "delete_slide 缺少 slideIndex".to_string())?
+                    as usize;
+                let slides = state
+                    .slides
+                    .as_array_mut()
+                    .ok_or_else(|| "slides 必须是数组".to_string())?;
+                if slides.len() <= 1 {
+                    return Err("至少保留 1 页幻灯片".to_string());
+                }
+                if slide_index >= slides.len() {
+                    return Err(format!("slideIndex 越界：{slide_index}"));
+                }
+                slides.remove(slide_index);
+                let next_index = slide_index.min(slides.len() - 1);
+                state.active_slide_id = slides[next_index]["id"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string();
+                summaries.push(format!("已删除第 {slide_index} 页"));
+            }
+            "replace_deck" => {
+                let slides = op
+                    .get("slides")
+                    .cloned()
+                    .ok_or_else(|| "replace_deck 缺少 slides".to_string())?;
+                if !slides.is_array() {
+                    return Err("replace_deck.slides 必须是数组".to_string());
+                }
+                state.slides = slides;
+                state.active_slide_id = op
+                    .get("activeSlideId")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .or_else(|| {
+                        state
+                            .slides
+                            .as_array()
+                            .and_then(|slides| slides.first())
+                            .and_then(|slide| slide.get("id"))
+                            .and_then(Value::as_str)
+                            .map(str::to_string)
+                    })
+                    .unwrap_or_default();
+                summaries.push("已替换整个 deck".to_string());
+            }
+            other => return Err(format!("不支持的 slide op：{other}")),
+        }
+    }
+    state.updated_at = now_ms();
+    Ok(summaries)
+}
+
+fn apply_slide_ops_and_emit(
+    app: &AppHandle,
+    deck_id: Option<String>,
+    ops: &Value,
+) -> Result<SlideDeckState, String> {
+    let deck_id = deck_id
+        .or_else(active_slide_deck_id)
+        .ok_or_else(|| "没有打开的演示文稿".to_string())?;
+    let ops = ops
+        .as_array()
+        .ok_or_else(|| "ops 必须是数组".to_string())?
+        .clone();
+    let mut state = slide_state_for(&deck_id).ok_or_else(|| format!("deck 不存在：{deck_id}"))?;
+    apply_slide_ops(&mut state, &ops)?;
+    {
+        let mut map = slide_decks()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        map.insert(deck_id.clone(), state.clone());
+    }
+    set_active_slide_deck(&deck_id);
+    let _ = app.emit("office://slides", &state);
+    Ok(state)
 }
 
 fn paragraph_node(text: &str, level: Option<u64>) -> Value {
@@ -298,20 +585,79 @@ pub fn office_doc_apply_ops(
     apply_ops_and_emit(&app, doc_id, &ops)
 }
 
+#[tauri::command]
+pub fn slide_deck_register(
+    deck_id: String,
+    slides: Value,
+    active_slide_id: String,
+) -> Result<SlideDeckState, String> {
+    if !slides.is_array() {
+        return Err("slides 必须是数组".to_string());
+    }
+    let state = SlideDeckState {
+        deck_id: deck_id.clone(),
+        slides,
+        active_slide_id,
+        updated_at: now_ms(),
+    };
+    {
+        let mut map = slide_decks()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        map.insert(deck_id.clone(), state.clone());
+    }
+    set_active_slide_deck(&deck_id);
+    Ok(state)
+}
+
+#[tauri::command]
+pub fn slide_deck_update(
+    deck_id: String,
+    slides: Value,
+    active_slide_id: String,
+) -> Result<SlideDeckState, String> {
+    slide_deck_register(deck_id, slides, active_slide_id)
+}
+
+#[tauri::command]
+pub fn slide_deck_active() -> Option<SlideDeckState> {
+    active_slide_state()
+}
+
+#[tauri::command]
+pub fn slide_deck_apply_ops(
+    app: AppHandle,
+    deck_id: Option<String>,
+    ops: Value,
+) -> Result<SlideDeckState, String> {
+    apply_slide_ops_and_emit(&app, deck_id, &ops)
+}
+
 /// lightr-office 伴生 MCP 的工具实现。返回 MCP tool result 形状。
 pub fn call_tool(app: &AppHandle, tool: &str, arguments: &Value) -> Value {
-    let result = match tool {
-        "office_get_document" => active_state().ok_or_else(|| "没有打开的 Office 文档".to_string()),
+    let result: Result<Value, String> = match tool {
+        "office_get_document" => active_state()
+            .ok_or_else(|| "没有打开的 Office 文档".to_string())
+            .and_then(|state| serde_json::to_value(state).map_err(|error| error.to_string())),
         "office_apply_ops" => {
             let ops = arguments.get("ops").cloned().unwrap_or(Value::Null);
             apply_ops_and_emit(app, None, &ops)
+                .and_then(|state| serde_json::to_value(state).map_err(|error| error.to_string()))
+        }
+        "slide_get" => active_slide_state()
+            .ok_or_else(|| "没有打开的演示文稿".to_string())
+            .and_then(|state| serde_json::to_value(state).map_err(|error| error.to_string())),
+        "slide_apply_ops" => {
+            let ops = arguments.get("ops").cloned().unwrap_or(Value::Null);
+            apply_slide_ops_and_emit(app, None, &ops)
+                .and_then(|state| serde_json::to_value(state).map_err(|error| error.to_string()))
         }
         other => Err(format!("unknown office tool: {other}")),
     };
     match result {
-        Ok(state) => json!({
-            "content": [{ "type": "text", "text": serde_json::to_string(&state).unwrap_or_default() }],
-            "structuredContent": state,
+        Ok(value) => json!({
+            "content": [{ "type": "text", "text": value.to_string() }],
+            "structuredContent": value,
             "isError": false
         }),
         Err(error) => json!({
@@ -365,5 +711,43 @@ mod tests {
         let mut state = sample_state();
         let ops = vec![json!({ "op": "replace_paragraph", "index": 9, "text": "x" })];
         assert!(apply_ops(&mut state, &ops).is_err());
+    }
+
+    fn sample_slide_state() -> SlideDeckState {
+        SlideDeckState {
+            deck_id: "deck".into(),
+            slides: json!([
+                {
+                    "id": "slide-1",
+                    "title": "幻灯片 1",
+                    "elements": [
+                        { "id": "text-1", "x": 48, "y": 48, "width": 620, "text": "标题", "fontSize": 32, "fill": "#171717" }
+                    ]
+                }
+            ]),
+            active_slide_id: "slide-1".into(),
+            updated_at: 0,
+        }
+    }
+
+    #[test]
+    fn slide_set_text_updates_only_target_element() {
+        let mut state = sample_slide_state();
+        let ops = vec![json!({ "op": "set_slide_text", "slideIndex": 0, "elementIndex": 0, "text": "新标题" })];
+        apply_slide_ops(&mut state, &ops).expect("apply");
+        assert_eq!(state.slides[0]["elements"][0]["text"], "新标题");
+    }
+
+    #[test]
+    fn slide_add_and_delete_keep_at_least_one_slide() {
+        let mut state = sample_slide_state();
+        apply_slide_ops(&mut state, &[json!({ "op": "add_slide", "title": "第二页" })])
+            .expect("add");
+        assert_eq!(state.slides.as_array().map(Vec::len), Some(2));
+        assert_eq!(state.active_slide_id, state.slides[1]["id"]);
+        apply_slide_ops(&mut state, &[json!({ "op": "delete_slide", "slideIndex": 1 })])
+            .expect("delete");
+        assert_eq!(state.slides.as_array().map(Vec::len), Some(1));
+        assert!(apply_slide_ops(&mut state, &[json!({ "op": "delete_slide", "slideIndex": 0 })]).is_err());
     }
 }

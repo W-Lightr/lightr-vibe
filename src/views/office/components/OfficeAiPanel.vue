@@ -5,9 +5,11 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useMessage } from 'naive-ui'
 import { Bot, LoaderCircle, Send, Sparkles, Square } from 'lucide-vue-next'
 import { useOfficeAgent } from '../../../composables/useOfficeAgent'
-import { hasActiveOfficeDocument } from '../../../services/officeService'
+import { hasActiveOfficeDocument, hasActiveSlideDeck } from '../../../services/officeService'
 import { isTauri } from '../../../utils/isTauri'
 
+const props = defineProps<{ mode?: 'doc' | 'slide' }>()
+const mode = props.mode ?? 'doc'
 const toast = useMessage()
 // 新 WebView 首次 setup 可能早于 Tauri internals 注入，挂载后再确认一次。
 const isDesktop = ref(isTauri())
@@ -16,9 +18,18 @@ onMounted(() => {
 })
 const prompt = ref('')
 const scrollEl = ref<HTMLDivElement | null>(null)
-const { status, messages, toolStatus, send, stop } = useOfficeAgent()
+const { status, messages, toolStatus, send, stop } = useOfficeAgent(mode)
 
-const quickActions = ['生成大纲', '润色全文', '扩写选中内容', '检查错别字']
+const quickActions =
+  mode === 'slide'
+    ? ['生成标题页', '添加要点页', '精简文案', '调整版式']
+    : ['生成大纲', '润色全文', '扩写选中内容', '检查错别字']
+
+const panelTitle = mode === 'slide' ? '演示创作助手' : 'Office 创作助手'
+const panelDescription =
+  mode === 'slide'
+    ? '让 Lightr Agent 读取当前幻灯片，生成标题页、要点页或调整文案与版式。修改会直接落到画布。'
+    : '让 Lightr Agent 读取当前文档、起草内容、调整结构或润色文字。修改会直接落到编辑器。'
 
 const statusLabel = computed(() => {
   switch (status.value) {
@@ -51,8 +62,9 @@ async function submit(): Promise<void> {
   if (status.value === 'generating') return
   const text = prompt.value.trim()
   if (!text) return
-  if (!(await hasActiveOfficeDocument())) {
-    toast.warning('请先在文档中写入内容，注册当前文档')
+  const active = mode === 'slide' ? await hasActiveSlideDeck() : await hasActiveOfficeDocument()
+  if (!active) {
+    toast.warning(mode === 'slide' ? '请先打开演示文稿，注册当前幻灯片' : '请先在文档中写入内容，注册当前文档')
     return
   }
   prompt.value = ''
@@ -88,11 +100,9 @@ watch(
       <div v-if="messages.length === 0" class="rounded-card border border-line-subtle bg-surface-raised p-3 shadow-elev-1">
         <div class="flex items-center gap-2">
           <Sparkles class="h-4 w-4 text-neutral-500" />
-          <span class="text-body-sm font-medium text-neutral-800">Office 创作助手</span>
+          <span class="text-body-sm font-medium text-neutral-800">{{ panelTitle }}</span>
         </div>
-        <p class="mt-2 text-caption leading-5 text-neutral-500">
-          让 Lightr Agent 读取当前文档、起草内容、调整结构或润色文字。修改会直接落到编辑器。
-        </p>
+        <p class="mt-2 text-caption leading-5 text-neutral-500">{{ panelDescription }}</p>
         <p v-if="!isDesktop" class="mt-2 text-caption text-neutral-500">
           浏览器预览不启动 Agent；请在桌面端使用。
         </p>
@@ -140,7 +150,7 @@ watch(
         <textarea
           v-model="prompt"
           class="field-focus min-h-[72px] w-full resize-none rounded-md border border-transparent bg-transparent px-1.5 py-1 text-body text-neutral-800 outline-none placeholder:text-neutral-400"
-          placeholder="描述你想写的内容，或让 Agent 修改当前文档…"
+          :placeholder="mode === 'slide' ? '描述你想生成的演示内容，或让 Agent 修改当前幻灯片…' : '描述你想写的内容，或让 Agent 修改当前文档…'"
           @keydown.enter.exact.prevent="submit"
         />
         <div class="mt-1 flex items-center justify-between">

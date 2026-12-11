@@ -84,7 +84,10 @@ fn handle_line(message: &serde_json::Value, args: &Args) -> Option<serde_json::V
         "tools/call" => {
             let params = message.get("params").cloned().unwrap_or(serde_json::Value::Null);
             let name = params.get("name").and_then(|value| value.as_str()).unwrap_or("");
-            if !matches!(name, "office_get_document" | "office_apply_ops") {
+            if !matches!(
+                name,
+                "office_get_document" | "office_apply_ops" | "slide_get" | "slide_apply_ops"
+            ) {
                 return Some(err(&id, -32602, &format!("unknown tool: {name}")));
             }
             let arguments = params
@@ -184,6 +187,44 @@ fn tool_defs() -> Vec<serde_json::Value> {
                                 "all": { "type": "boolean" },
                                 "title": { "type": "string" },
                                 "content": { "type": "object" }
+                            }
+                        }
+                    }
+                }
+            }
+        }),
+        serde_json::json!({
+            "name": "slide_get",
+            "description": "Read the current slide deck JSON: { deckId, slides: [{ id, title, elements: [{ id, x, y, width, text, fontSize, fill }] }], activeSlideId }. Call this before editing so you know slideIndex and elementIndex.",
+            "inputSchema": { "type": "object", "properties": {} }
+        }),
+        serde_json::json!({
+            "name": "slide_apply_ops",
+            "description": "Apply structured edit operations to the current slide deck. Use slideIndex/elementIndex from slide_get (0-based). Ops: set_active_slide {index}, set_slide_text {slideIndex,elementIndex,text}, set_slide_element {slideIndex,elementIndex,patch:{text?,fontSize?,fill?,x?,y?,width?}}, add_text {slideIndex,text,x?,y?,width?,fontSize?,fill?}, delete_text {slideIndex,elementIndex}, add_slide {title?}, delete_slide {slideIndex}, replace_deck {slides,activeSlideId?}. Returns the updated deck JSON.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["ops"],
+                "properties": {
+                    "ops": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": ["op"],
+                            "properties": {
+                                "op": { "type": "string", "enum": ["set_active_slide", "set_slide_text", "set_slide_element", "add_text", "delete_text", "add_slide", "delete_slide", "replace_deck"] },
+                                "index": { "type": "integer", "minimum": 0 },
+                                "slideIndex": { "type": "integer", "minimum": 0 },
+                                "elementIndex": { "type": "integer", "minimum": 0 },
+                                "text": { "type": "string" },
+                                "title": { "type": "string" },
+                                "x": { "type": "number" },
+                                "y": { "type": "number" },
+                                "width": { "type": "number" },
+                                "fontSize": { "type": "integer" },
+                                "fill": { "type": "string" },
+                                "patch": { "type": "object" },
+                                "slides": { "type": "array" },
+                                "activeSlideId": { "type": "string" }
                             }
                         }
                     }

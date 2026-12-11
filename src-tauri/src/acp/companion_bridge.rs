@@ -197,9 +197,10 @@ fn classify(wire_kind: &str) -> Option<(CompanionKind, Dispatch)> {
         "kb_write_page" | "kb_read_source" | "kb_filter_by_tags" | "kb_list_available_tags" => {
             Some((CompanionKind::Knowledge, Dispatch::Knowledge))
         }
-        "office_get_document" | "office_apply_ops" => {
-            Some((CompanionKind::Office, Dispatch::Office))
-        }
+        "office_get_document"
+        | "office_apply_ops"
+        | "slide_get"
+        | "slide_apply_ops" => Some((CompanionKind::Office, Dispatch::Office)),
         _ => None,
     }
 }

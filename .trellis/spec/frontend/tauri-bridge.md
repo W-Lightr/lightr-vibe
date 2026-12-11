@@ -276,6 +276,20 @@ Document creation opens in its own Tauri window, mirroring the settings-window p
   same reason as the settings window: two webviews subscribing to the same ACP events
   would write one session's data twice.
 
+## Binary export (docx/xlsx/pptx)
+
+**Do not use `<a download>` / `URL.createObjectURL` for user-visible file exports in the
+Tauri shell.** WebView2 does not surface a download event, so the file silently never
+lands on disk. The working pattern:
+
+1. Generate a `Blob` in the renderer.
+2. `save({ defaultPath, filters })` from `@tauri-apps/plugin-dialog` to get a user path.
+3. `invoke('fs_write_binary', { path, bytes })` with `bytes = Array.from(new Uint8Array(await blob.arrayBuffer()))`.
+4. `fs_write_binary` writes atomically via a temp file + rename.
+
+The Office window capability must include `dialog:allow-save`. Browser dev keeps the
+anchor-download fallback inside `src/services/fileSave.ts` so `pnpm dev` still works.
+
 ## Native dialogs
 
 Directory picking uses `@tauri-apps/plugin-dialog` from the **frontend**
