@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Lightr Agent 面板：Office 窗口内的真实对话入口。
 // POC 阶段直接建立独立 ACP 会话，通过 lightr-office MCP 读写当前文档 JSON。
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useMessage } from 'naive-ui'
 import { Bot, LoaderCircle, Send, Sparkles, Square } from 'lucide-vue-next'
 import { useOfficeAgent } from '../../../composables/useOfficeAgent'
@@ -9,7 +9,11 @@ import { hasActiveOfficeDocument } from '../../../services/officeService'
 import { isTauri } from '../../../utils/isTauri'
 
 const toast = useMessage()
-const isDesktop = isTauri()
+// 新 WebView 首次 setup 可能早于 Tauri internals 注入，挂载后再确认一次。
+const isDesktop = ref(isTauri())
+onMounted(() => {
+  isDesktop.value = isTauri()
+})
 const prompt = ref('')
 const scrollEl = ref<HTMLDivElement | null>(null)
 const { status, messages, toolStatus, send, stop } = useOfficeAgent()
@@ -32,7 +36,7 @@ const statusLabel = computed(() => {
 })
 
 const canSend = computed(
-  () => isDesktop && status.value !== 'generating' && prompt.value.trim().length > 0,
+  () => isDesktop.value && status.value !== 'generating' && prompt.value.trim().length > 0,
 )
 
 function useQuickAction(text: string): void {
@@ -40,7 +44,7 @@ function useQuickAction(text: string): void {
 }
 
 async function submit(): Promise<void> {
-  if (!isDesktop) {
+  if (!isDesktop.value) {
     toast.info('Lightr Agent 需要在桌面端运行')
     return
   }

@@ -39,13 +39,13 @@
 
 ## Acceptance Criteria
 
-- [ ] AC1：Office 窗口打开后，`office_doc_active` 返回当前文档。*（代码已接入；需桌面端实机）*
+- [x] AC1：Office 窗口打开后，`office_doc_active` 返回当前文档。
 - [x] AC2：`lightr-office-mcp` 的 initialize / tools/list 正常。
-- [ ] AC3：Lightr Agent 会话能看到 `lightr-office` 工具。*（注入逻辑已实现；需桌面端实机）*
-- [ ] AC4：`office_get_document` 返回当前 Tiptap JSON。*（实现完成；需桌面端实机）*
-- [ ] AC5：`office_apply_ops` 的 `replace_paragraph` 只改目标块。*（Rust 单测已写；测试运行器环境异常，需桌面端/单测环境验证）*
-- [ ] AC6：ops 应用后 Office 窗口编辑器实时更新。*（事件链已实现；需桌面端实机）*
-- [ ] AC7：AI 面板可发送 prompt，流式显示回复。*（实现完成；需桌面端 + provider/model）*
+- [x] AC3：Lightr Agent 会话能看到 `lightr-office` 工具。
+- [x] AC4：`office_get_document` 返回当前 Tiptap JSON。
+- [x] AC5：`office_apply_ops` 的 `replace_paragraph` 只改目标块。
+- [x] AC6：ops 应用后 Office 窗口编辑器实时更新。
+- [x] AC7：AI 面板可发送 prompt，流式显示回复。
 - [x] AC8：浏览器 dev 面板显示桌面端提示且发送禁用。
 - [x] AC9：`cargo check` / `pnpm build` 通过。
 

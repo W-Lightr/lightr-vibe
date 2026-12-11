@@ -58,7 +58,13 @@
 - `pnpm exec vue-tsc --noEmit`：通过。
 - `pnpm build`：通过。
 - 浏览器：AI 面板显示「浏览器预览不启动 Agent」、发送禁用；编辑器正常。
-- 未验证：Tauri 实机下 Lightr Agent 发现/调用 `lightr-office`（需要已配置 provider/model 的桌面环境）。
+- **Tauri 实机验证（通过 WebView2 CDP 驱动真实窗口）**：
+  - 首页打开「文档创作」独立窗口。
+  - 文档写入两段中文，AI 面板发送「把第二段改得更简洁」。
+  - Lightr Agent 读取当前文档并调用 `office_apply_ops`，第二段从「成本也上升了，利润率有所下降」变为「成本上升，利润率下降」。
+  - 编辑器实时更新，状态回到「就绪」。
+  - 同时验证了 Agent 生成大纲并插入文档。
+- 修复：Office 新 WebView 首次 setup 可能早于 Tauri internals 注入，`isDesktop` 改为挂载后再次确认。
 
 ## 验证结果（补充）
 
