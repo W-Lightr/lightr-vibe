@@ -291,6 +291,24 @@ Document creation opens in its own Tauri window, mirroring the settings-window p
 - 首页不提供 Markdown / HTML / PDF 与「打开本地文件」入口：没有对应编辑器时
   不放不可用的假入口。
 
+### Word 编辑页（task 12-12-office-word-ribbon）
+
+- 布局仿 Office：功能区（`WordRibbon.vue`）→ 左侧 AI 面板 + A4 纸张画布 →
+  底部状态栏。文档模式下 `OfficeWorkspaceView` **不渲染 `OfficeSidebar`**，
+  `OfficeAiPanel` 由 `WordEditor` 内部渲染（`side="left"`）；表格/演示仍是
+  右侧面板 + 文件侧栏。
+- 返回首页有两条路：功能区最左的蓝色「文件」标签（`@home`）和窗口栏返回箭头。
+- 标题由编辑器回传（`v-model:title`），显示在窗口栏「文档创作 · {标题}」。
+- 新增 Tiptap 扩展：`TextStyleKit`（字体/字号/文字颜色/高亮；`lineHeight: false`）、
+  `Superscript`、`Subscript`、自定义 `Indent`（`data-indent` + `margin-left`）、
+  自定义 `BlockLineHeight`（行距写成段落/标题节点属性——内置 LineHeight 只会
+  `setMark('textStyle')`，选区不完整时不生效）。
+- 纸张：A4 794×1123px @96dpi、96px 页边距；缩放用 CSS `zoom`，页数按
+  `getBoundingClientRect().height / zoom` 估算，滚动位置换算当前页。
+- 功能区只放真实命令：粘贴（纯文本）、字体/字号、清除格式、加粗/斜体/下划线/
+  删除线、上下标、文字颜色、高亮、列表、增减缩进、四种对齐、行距、样式（正文/
+  标题 1-3）、表格、链接、分割线、引用、代码块、缩放。没有批注/修订/图片。
+
 ## Binary export (docx/xlsx/pptx)
 
 **Do not use `<a download>` / `URL.createObjectURL` for user-visible file exports in the

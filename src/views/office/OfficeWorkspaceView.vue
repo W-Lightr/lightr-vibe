@@ -20,6 +20,8 @@ const router = useRouter()
 const appWindow = getAppWindow()
 const view = ref<OfficeView>('home')
 const filter = ref<'recent' | 'starred'>('recent')
+/** 文档标题由编辑器回传，显示在窗口栏（仿 Office 标题栏） */
+const docTitle = ref('')
 
 function goHome(): void {
   void router.push('/')
@@ -56,21 +58,31 @@ function openEditor(kind: OfficeMode): void {
       </button>
       <FileText class="h-4 w-4 shrink-0 text-neutral-500" />
       <h1 class="shrink-0 text-title font-semibold text-neutral-900">文档创作</h1>
-      <span class="text-caption text-neutral-500">AI Office</span>
+      <span
+        v-if="view === 'doc' && docTitle"
+        class="min-w-0 truncate text-caption text-neutral-500"
+      >
+        · {{ docTitle }}
+      </span>
+      <span v-else class="text-caption text-neutral-500">AI Office</span>
       <span class="flex-1" />
       <WindowControls />
     </header>
 
     <div class="flex min-h-0 flex-1">
-      <OfficeSidebar v-model:view="view" v-model:filter="filter" />
+      <!-- 文档编辑页仿 Office：不显示文件侧栏，AI 面板在编辑器内部左侧 -->
+      <OfficeSidebar v-if="view !== 'doc'" v-model:view="view" v-model:filter="filter" />
       <main class="flex min-h-0 min-w-0 flex-1 flex-col">
         <OfficeHome v-if="view === 'home'" v-model:filter="filter" @open="openEditor" />
-        <WordEditor v-else-if="view === 'doc'" />
+        <WordEditor
+          v-else-if="view === 'doc'"
+          v-model:title="docTitle"
+          @home="view = 'home'"
+        />
         <SheetEditor v-else-if="view === 'sheet'" />
         <SlideEditor v-else-if="view === 'slide'" />
       </main>
-      <OfficeAiPanel v-if="view === 'doc'" mode="doc" />
-      <OfficeAiPanel v-else-if="view === 'sheet'" mode="sheet" />
+      <OfficeAiPanel v-if="view === 'sheet'" mode="sheet" />
       <OfficeAiPanel v-else-if="view === 'slide'" mode="slide" />
     </div>
   </div>

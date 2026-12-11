@@ -15,8 +15,9 @@ import {
 } from '../../../services/officeService'
 import { isTauri } from '../../../utils/isTauri'
 
-const props = defineProps<{ mode?: 'doc' | 'slide' | 'sheet' }>()
+const props = defineProps<{ mode?: 'doc' | 'slide' | 'sheet'; side?: 'left' | 'right' }>()
 const mode = props.mode ?? 'doc'
+const side = props.side ?? 'right'
 const toast = useMessage()
 // 新 WebView 首次 setup 可能早于 Tauri internals 注入，挂载后再确认一次。
 const isDesktop = ref(isTauri())
@@ -33,6 +34,9 @@ const quickActions =
     : mode === 'sheet'
       ? ['汇总 B 列', '新增汇总行', '生成图表数据', '检查空值']
       : ['生成大纲', '润色全文', '扩写选中内容', '检查错别字']
+
+/** 文档模式空态的三个起草入口（仿 GenOffice 左栏） */
+const draftPills = ['帮我写一份项目周报', '写一篇产品发布公告', '列一个活动策划提纲']
 
 const panelTitle =
   mode === 'slide' ? '演示创作助手' : mode === 'sheet' ? '表格创作助手' : 'Office 创作助手'
@@ -121,7 +125,10 @@ watch(
 </script>
 
 <template>
-  <aside class="flex w-80 shrink-0 flex-col border-l border-line-subtle bg-surface-panel">
+  <aside
+    class="flex w-80 shrink-0 flex-col border-line-subtle"
+    :class="side === 'left' ? 'border-r bg-surface-raised' : 'border-l bg-surface-panel'"
+  >
     <div class="flex h-12 shrink-0 items-center gap-2 border-b border-line-subtle px-4">
       <Bot class="h-4 w-4 text-neutral-500" />
       <span class="text-title-sm font-semibold text-neutral-900">Lightr Agent</span>
@@ -142,7 +149,35 @@ watch(
     </div>
 
     <div ref="scrollEl" class="min-h-0 flex-1 overflow-auto px-4 py-4">
-      <div v-if="messages.length === 0" class="rounded-card border border-line-subtle bg-surface-raised p-3 shadow-elev-1">
+      <!-- 文档模式空态：居中的「让 AI 帮你从零起草」+ 起草入口 -->
+      <div
+        v-if="messages.length === 0 && mode === 'doc'"
+        class="flex h-full flex-col items-center justify-center px-2 text-center"
+      >
+        <h2 class="text-[17px] leading-6 font-semibold text-neutral-900">让 AI 帮你从零起草</h2>
+        <p class="mt-2 text-caption leading-5 text-neutral-500">
+          描述主题、要点或粘贴参考素材，<br />
+          AI 直接为你写出初稿。
+        </p>
+        <div class="mt-5 flex w-full max-w-[220px] flex-col gap-2">
+          <button
+            v-for="pill in draftPills"
+            :key="pill"
+            class="cursor-pointer rounded-full border border-line bg-surface-raised px-4 py-1.5 text-caption text-neutral-700 transition-colors hover:border-neutral-400 hover:text-neutral-900"
+            @click="prompt = pill"
+          >
+            {{ pill }}
+          </button>
+        </div>
+        <p v-if="!isDesktop" class="mt-4 text-micro text-neutral-400">
+          浏览器预览不启动 Agent；请在桌面端使用。
+        </p>
+      </div>
+
+      <div
+        v-if="messages.length === 0 && mode !== 'doc'"
+        class="rounded-card border border-line-subtle bg-surface-raised p-3 shadow-elev-1"
+      >
         <div class="flex items-center gap-2">
           <Sparkles class="h-4 w-4 text-neutral-500" />
           <span class="text-body-sm font-medium text-neutral-800">{{ panelTitle }}</span>
@@ -200,7 +235,7 @@ watch(
               ? '描述你想生成的演示内容，或让 Agent 修改当前幻灯片…'
               : mode === 'sheet'
                 ? '描述你想整理的数据，或让 Agent 修改当前工作表…'
-                : '描述你想写的内容，或让 Agent 修改当前文档…'
+                : '描述修改、写作要求，或直接提问…'
           "
           @keydown.enter.exact.prevent="submit"
         />
@@ -216,12 +251,12 @@ watch(
           </button>
           <button
             v-else
-            class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-surface-hover hover:text-neutral-900 disabled:cursor-not-allowed disabled:opacity-40"
+            class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border border-line bg-surface-raised text-neutral-700 transition-colors hover:border-neutral-400 hover:text-neutral-900 disabled:cursor-not-allowed disabled:opacity-40"
             title="发送"
             :disabled="!canSend"
             @click="submit"
           >
-            <Send class="h-4 w-4" />
+            <Send class="h-3.5 w-3.5" />
           </button>
         </div>
       </div>

@@ -1,39 +1,19 @@
 <script setup lang="ts">
-// Tiptap Word 编辑器：JSON 文档模型 + 工具栏 + 本地草稿 + .docx 导出。
-// why: contenteditable 只能验证交互；Tiptap JSON 才是后续 Lightr Agent
-// 按节点/块做结构化编辑的基础。
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+// Word 编辑器：Office 风格功能区 + A4 纸张画布 + 左侧 AI 起草面板。
+// why: Tiptap JSON 是唯一内容模型；功能区只暴露真实可用的命令，
+// 纸张/缩放/页码只是视图层，不改文档数据。
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useMessage } from 'naive-ui'
 import { EditorContent, useEditor } from '@tiptap/vue-3'
 import StarterKit from '@tiptap/starter-kit'
 import { Placeholder } from '@tiptap/extensions'
 import TextAlign from '@tiptap/extension-text-align'
 import { TableKit } from '@tiptap/extension-table'
+import { TextStyleKit } from '@tiptap/extension-text-style'
+import Superscript from '@tiptap/extension-superscript'
+import Subscript from '@tiptap/extension-subscript'
+import { ZoomIn, ZoomOut } from 'lucide-vue-next'
 import type { JSONContent } from '@tiptap/core'
-import {
-  AlignCenter,
-  AlignLeft,
-  AlignRight,
-  Bold,
-  Code2,
-  FileDown,
-  Heading1,
-  Heading2,
-  Heading3,
-  Italic,
-  Link2,
-  List,
-  ListOrdered,
-  Minus,
-  Quote,
-  Redo2,
-  Strikethrough,
-  Table2,
-  Type,
-  Underline,
-  Undo2,
-} from 'lucide-vue-next'
-import type { Component } from 'vue'
 import { buildDocxBlob, docxFilename } from '../../../services/officeDocx'
 import { saveBlob } from '../../../services/fileSave'
 import {
@@ -44,71 +24,39 @@ import {
 } from '../../../services/officeService'
 import type { OfficeDocDraft } from '../../../types/office'
 import { touchRecent } from '../../../services/officeRecent'
+import { Indent } from '../editor/Indent'
+import { BlockLineHeight } from '../editor/LineHeight'
+import WordRibbon from './WordRibbon.vue'
+import OfficeAiPanel from './OfficeAiPanel.vue'
 
 const DRAFT_KEY = 'lightr.office.docDraft.v1'
 /** POC 阶段单窗口单文档：固定 id 便于 Lightr Agent 定位当前文档 */
 const OFFICE_DOC_ID = 'office-window-doc'
 
+/** A4 在 96dpi 下的像素尺寸与默认 1 英寸页边距 */
+const A4_WIDTH = 794
+const A4_HEIGHT = 1123
+const PAGE_PADDING = 96
+const PAGE_CONTENT_HEIGHT = A4_HEIGHT - PAGE_PADDING * 2
+
 type SaveState = 'idle' | 'saving' | 'saved'
 
-type ToolbarActionId =
-  | 'undo'
-  | 'redo'
-  | 'bold'
-  | 'italic'
-  | 'underline'
-  | 'strike'
-  | 'h1'
-  | 'h2'
-  | 'h3'
-  | 'paragraph'
-  | 'bulletList'
-  | 'orderedList'
-  | 'blockquote'
-  | 'codeBlock'
-  | 'horizontalRule'
-  | 'alignLeft'
-  | 'alignCenter'
-  | 'alignRight'
-  | 'link'
-  | 'table'
-
-interface ToolbarAction {
-  id: ToolbarActionId
-  label: string
-  icon: Component
-}
-
-const toolbarActions: ToolbarAction[] = [
-  { id: 'undo', label: '撤销', icon: Undo2 },
-  { id: 'redo', label: '重做', icon: Redo2 },
-  { id: 'bold', label: '加粗', icon: Bold },
-  { id: 'italic', label: '斜体', icon: Italic },
-  { id: 'underline', label: '下划线', icon: Underline },
-  { id: 'strike', label: '删除线', icon: Strikethrough },
-  { id: 'h1', label: '一级标题', icon: Heading1 },
-  { id: 'h2', label: '二级标题', icon: Heading2 },
-  { id: 'h3', label: '三级标题', icon: Heading3 },
-  { id: 'paragraph', label: '正文', icon: Type },
-  { id: 'bulletList', label: '无序列表', icon: List },
-  { id: 'orderedList', label: '有序列表', icon: ListOrdered },
-  { id: 'blockquote', label: '引用', icon: Quote },
-  { id: 'codeBlock', label: '代码块', icon: Code2 },
-  { id: 'horizontalRule', label: '水平线', icon: Minus },
-  { id: 'alignLeft', label: '左对齐', icon: AlignLeft },
-  { id: 'alignCenter', label: '居中', icon: AlignCenter },
-  { id: 'alignRight', label: '右对齐', icon: AlignRight },
-  { id: 'link', label: '链接', icon: Link2 },
-  { id: 'table', label: '插入表格', icon: Table2 },
-]
+const title = defineModel<string>('title', { default: '未命名文档' })
+const emit = defineEmits<{ home: [] }>()
 
 const message = useMessage()
 const initialDraft = loadDraft()
-const title = ref(initialDraft?.title ?? '未命名文档')
+if (initialDraft) title.value = initialDraft.title
+else if (!title.value) title.value = '未命名文档'
+
 const saveState = ref<SaveState>('idle')
 const exporting = ref(false)
-/** Tiptap 事务计数：工具栏激活态与字数需要在每次选区/文档变化后重新渲染 */
+/** Tiptap 事务计数：功能区激活态与字数需要在每次选区/文档变化后重新渲染 */
 const transactionTick = ref(0)
+const zoom = ref(100)
+const totalPages = ref(1)
+const currentPage = ref(1)
+const canvasRef = ref<HTMLDivElement | null>(null)
 let saveTimer: ReturnType<typeof setTimeout> | null = null
 let dirty = false
 let unlistenDocument: (() => void) | null = null
@@ -137,6 +85,15 @@ const editor = useEditor({
     Placeholder.configure({ placeholder: '开始写作，或让 Lightr Agent 帮你起草…' }),
     TextAlign.configure({ types: ['heading', 'paragraph'] }),
     TableKit.configure({ table: { resizable: true } }),
+    // 字体 / 字号 / 文字颜色 / 高亮挂在 textStyle mark 上；
+    // 行距改用下面的 BlockLineHeight（内置实现只作用于行内 span）。
+    TextStyleKit.configure({
+      lineHeight: false,
+    }),
+    Superscript,
+    Subscript,
+    Indent,
+    BlockLineHeight,
   ],
   editorProps: {
     attributes: {
@@ -172,6 +129,34 @@ const saveLabel = computed(() => {
   if (saveState.value === 'saving') return '保存中…'
   if (saveState.value === 'saved') return '已自动保存'
   return '本地草稿'
+})
+
+/** 按纸张内容高度估算页数；缩放只影响视觉，量测时换算回布局像素 */
+function measurePages(): void {
+  const dom = editor.value?.view.dom
+  if (!dom) return
+  const scale = zoom.value / 100 || 1
+  const height = dom.getBoundingClientRect().height / scale
+  totalPages.value = Math.max(1, Math.ceil(height / PAGE_CONTENT_HEIGHT))
+  if (currentPage.value > totalPages.value) currentPage.value = totalPages.value
+}
+
+function handleCanvasScroll(): void {
+  const el = canvasRef.value
+  if (!el) return
+  const pageHeight = A4_HEIGHT * (zoom.value / 100)
+  const page = 1 + Math.floor(el.scrollTop / pageHeight)
+  currentPage.value = Math.min(Math.max(1, page), totalPages.value)
+}
+
+watch(zoom, async () => {
+  await nextTick()
+  measurePages()
+})
+
+watch(transactionTick, async () => {
+  await nextTick()
+  measurePages()
 })
 
 function isJsonContent(value: unknown): value is JSONContent {
@@ -241,125 +226,6 @@ function flushDraft(): void {
   persistDraft()
 }
 
-function isActionActive(action: ToolbarAction): boolean {
-  // 读取事务计数，建立渲染依赖；否则 Tiptap 事务不会触发工具栏重绘。
-  void transactionTick.value
-  const current = editor.value
-  if (!current) return false
-  switch (action.id) {
-    case 'bold':
-      return current.isActive('bold')
-    case 'italic':
-      return current.isActive('italic')
-    case 'underline':
-      return current.isActive('underline')
-    case 'strike':
-      return current.isActive('strike')
-    case 'h1':
-      return current.isActive('heading', { level: 1 })
-    case 'h2':
-      return current.isActive('heading', { level: 2 })
-    case 'h3':
-      return current.isActive('heading', { level: 3 })
-    case 'paragraph':
-      return current.isActive('paragraph')
-    case 'bulletList':
-      return current.isActive('bulletList')
-    case 'orderedList':
-      return current.isActive('orderedList')
-    case 'blockquote':
-      return current.isActive('blockquote')
-    case 'codeBlock':
-      return current.isActive('codeBlock')
-    case 'alignLeft':
-      return current.isActive({ textAlign: 'left' })
-    case 'alignCenter':
-      return current.isActive({ textAlign: 'center' })
-    case 'alignRight':
-      return current.isActive({ textAlign: 'right' })
-    case 'link':
-      return current.isActive('link')
-    default:
-      return false
-  }
-}
-
-function runAction(action: ToolbarAction): void {
-  const current = editor.value
-  if (!current) return
-  const chain = current.chain().focus()
-  switch (action.id) {
-    case 'undo':
-      chain.undo().run()
-      return
-    case 'redo':
-      chain.redo().run()
-      return
-    case 'bold':
-      chain.toggleBold().run()
-      return
-    case 'italic':
-      chain.toggleItalic().run()
-      return
-    case 'underline':
-      chain.toggleUnderline().run()
-      return
-    case 'strike':
-      chain.toggleStrike().run()
-      return
-    case 'h1':
-      chain.toggleHeading({ level: 1 }).run()
-      return
-    case 'h2':
-      chain.toggleHeading({ level: 2 }).run()
-      return
-    case 'h3':
-      chain.toggleHeading({ level: 3 }).run()
-      return
-    case 'paragraph':
-      chain.setParagraph().run()
-      return
-    case 'bulletList':
-      chain.toggleBulletList().run()
-      return
-    case 'orderedList':
-      chain.toggleOrderedList().run()
-      return
-    case 'blockquote':
-      chain.toggleBlockquote().run()
-      return
-    case 'codeBlock':
-      chain.toggleCodeBlock().run()
-      return
-    case 'horizontalRule':
-      chain.setHorizontalRule().run()
-      return
-    case 'alignLeft':
-      chain.setTextAlign('left').run()
-      return
-    case 'alignCenter':
-      chain.setTextAlign('center').run()
-      return
-    case 'alignRight':
-      chain.setTextAlign('right').run()
-      return
-    case 'link': {
-      const previous = current.getAttributes('link').href
-      const href = window.prompt('输入链接 URL', typeof previous === 'string' ? previous : 'https://')
-      if (href === null) return
-      if (href.trim() === '') {
-        chain.extendMarkRange('link').unsetLink().run()
-        return
-      }
-      chain.extendMarkRange('link').setLink({ href: href.trim() }).run()
-      return
-    }
-    case 'table':
-      chain.insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()
-      return
-  }
-}
-
 async function exportWord(): Promise<void> {
   const current = editor.value
   if (!current || exporting.value) return
@@ -403,60 +269,104 @@ onMounted(async () => {
     )
   }
   touchRecent('doc', title.value)
+  measurePages()
   unlistenDocument = await onOfficeDocumentUpdated(applyRemoteSnapshot)
 })
 </script>
 
 <template>
   <section class="flex min-h-0 flex-1 flex-col bg-surface-app">
-    <div class="flex h-12 shrink-0 items-center gap-3 border-b border-line-subtle bg-surface-raised px-4">
-      <input
-        v-model="title"
-        class="field-focus min-w-0 flex-1 rounded-lg border border-transparent bg-transparent px-2 py-1 text-title font-semibold text-neutral-900 outline-none hover:border-line-subtle"
-        aria-label="文档标题"
-        placeholder="未命名文档"
-        @input="scheduleSave"
-      />
-      <span class="shrink-0 text-caption text-neutral-500">{{ saveLabel }}</span>
-      <button
-        class="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-surface-raised px-2.5 py-1.5 text-caption font-medium text-neutral-700 transition-colors hover:bg-surface-hover hover:text-neutral-900 disabled:cursor-not-allowed disabled:opacity-40"
-        :disabled="exporting"
-        @click="exportWord"
-      >
-        <FileDown class="h-3.5 w-3.5" />
-        {{ exporting ? '导出中…' : '导出 Word' }}
-      </button>
-    </div>
+    <WordRibbon
+      :editor="editor ?? null"
+      :tick="transactionTick"
+      :zoom="zoom"
+      :save-label="saveLabel"
+      :exporting="exporting"
+      @update:zoom="zoom = $event"
+      @home="emit('home')"
+      @export="exportWord"
+    />
 
-    <div class="flex h-10 shrink-0 items-center gap-0.5 overflow-x-auto border-b border-line-subtle bg-surface-raised px-3">
-      <button
-        v-for="action in toolbarActions"
-        :key="action.id"
-        class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-surface-hover hover:text-neutral-900"
-        :class="isActionActive(action) ? 'bg-surface-active text-neutral-900' : 'text-neutral-500'"
-        :title="action.label"
-        :aria-label="action.label"
-        @mousedown.prevent
-        @click="runAction(action)"
-      >
-        <component :is="action.icon" class="h-4 w-4" />
-      </button>
-    </div>
+    <div class="flex min-h-0 flex-1">
+      <!-- 左侧 AI 起草面板：仿 GenOffice 文档窗口的排版 -->
+      <OfficeAiPanel mode="doc" side="left" />
 
-    <div class="min-h-0 flex-1 overflow-auto px-8 py-8">
-      <div class="mx-auto min-h-[720px] w-full max-w-[820px] rounded-card border border-line-subtle bg-surface-raised px-16 py-14 shadow-elev-1">
-        <EditorContent :editor="editor" />
+      <div
+        ref="canvasRef"
+        class="relative min-h-0 flex-1 overflow-auto bg-[#e9e9ec] px-8 py-8"
+        @scroll="handleCanvasScroll"
+      >
+        <div class="mx-auto" :style="{ width: `${A4_WIDTH}px`, zoom: zoom / 100 }">
+          <div class="page-sheet">
+            <span class="page-mark" style="top: 88px; left: 88px; border-top: 1px solid; border-left: 1px solid" />
+            <span class="page-mark" style="top: 88px; right: 88px; border-top: 1px solid; border-right: 1px solid" />
+            <span class="page-mark" style="bottom: 88px; left: 88px; border-bottom: 1px solid; border-left: 1px solid" />
+            <span class="page-mark" style="bottom: 88px; right: 88px; border-bottom: 1px solid; border-right: 1px solid" />
+            <EditorContent :editor="editor" />
+          </div>
+        </div>
       </div>
     </div>
 
-    <footer class="flex h-8 shrink-0 items-center justify-between border-t border-line-subtle bg-surface-raised px-4 text-caption text-neutral-500">
-      <span>文档模式 · Tiptap 富文本编辑器</span>
+    <footer
+      class="flex h-7 shrink-0 items-center gap-3 border-t border-line bg-surface-raised px-3 text-caption text-neutral-500"
+    >
+      <span class="tnum">第 {{ currentPage }} 页 · 共 {{ totalPages }} 页</span>
       <span class="tnum">{{ wordCount }} 字</span>
+      <span>{{ saveLabel }}</span>
+      <span class="flex-1" />
+      <div class="flex items-center gap-1.5">
+        <button
+          class="flex h-5 w-5 cursor-pointer items-center justify-center rounded text-neutral-500 hover:bg-surface-hover hover:text-neutral-900"
+          title="缩小"
+          @click="zoom = Math.max(50, zoom - 10)"
+        >
+          <ZoomOut class="h-3.5 w-3.5" />
+        </button>
+        <input
+          v-model.number="zoom"
+          type="range"
+          min="50"
+          max="200"
+          step="10"
+          class="h-1 w-28 cursor-pointer accent-neutral-700"
+          aria-label="缩放比例"
+        />
+        <button
+          class="flex h-5 w-5 cursor-pointer items-center justify-center rounded text-neutral-500 hover:bg-surface-hover hover:text-neutral-900"
+          title="放大"
+          @click="zoom = Math.min(200, zoom + 10)"
+        >
+          <ZoomIn class="h-3.5 w-3.5" />
+        </button>
+        <span class="tnum w-10 text-right">{{ zoom }}%</span>
+      </div>
     </footer>
   </section>
 </template>
 
 <style scoped>
+.page-sheet {
+  position: relative;
+  /* A4 210×297mm @96dpi = 794×1123px；页边距 1 英寸 = 96px（与脚本常量保持一致） */
+  min-height: 1123px;
+  border: 1px solid rgba(17, 24, 39, 0.08);
+  border-radius: 2px;
+  background: #ffffff;
+  padding: 96px;
+  box-shadow:
+    0 1px 2px rgba(16, 24, 40, 0.06),
+    0 8px 24px -12px rgba(16, 24, 40, 0.18);
+}
+
+.page-mark {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  color: #d4d4d8;
+  pointer-events: none;
+}
+
 :deep(.doc-editor) {
   min-height: 560px;
   outline: none;

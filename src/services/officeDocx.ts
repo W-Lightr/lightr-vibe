@@ -8,6 +8,7 @@ import {
   ExternalHyperlink,
   HeadingLevel,
   LevelFormat,
+  LineRuleType,
   Packer,
   Paragraph,
   Table,
@@ -104,13 +105,31 @@ function linkFor(node: JSONContent): string | null {
 function textRunFor(node: JSONContent): InlineChild {
   const marks = markTypes(node)
   const href = linkFor(node)
+  const textStyle = (node.marks ?? []).find((mark) => mark.type === 'textStyle')?.attrs ?? {}
+  const fontFamily =
+    typeof textStyle.fontFamily === 'string'
+      ? textStyle.fontFamily.split(',')[0].replace(/["']/g, '').trim()
+      : ''
+  const fontSize =
+    typeof textStyle.fontSize === 'string' ? Number.parseFloat(textStyle.fontSize) : Number.NaN
+  const color = typeof textStyle.color === 'string' ? textStyle.color.replace('#', '') : ''
+  const background =
+    typeof textStyle.backgroundColor === 'string'
+      ? textStyle.backgroundColor.replace('#', '')
+      : ''
   const run = new TextRun({
     text: node.text ?? '',
     bold: marks.has('bold'),
     italics: marks.has('italic'),
     underline: marks.has('underline') ? {} : undefined,
     strike: marks.has('strike'),
-    font: marks.has('code') ? 'Consolas' : undefined,
+    superScript: marks.has('superscript'),
+    subScript: marks.has('subscript'),
+    font: marks.has('code') ? 'Consolas' : fontFamily || undefined,
+    // docx 的字号单位是半磅：14pt → 28
+    size: Number.isFinite(fontSize) ? Math.round(fontSize * 2) : undefined,
+    color: color || undefined,
+    shading: background ? { fill: background } : undefined,
     // docx 默认样式里带 Hyperlink 字符样式（蓝色 + 下划线）
     style: href ? 'Hyperlink' : undefined,
   })
@@ -136,12 +155,21 @@ function inlineChildren(content: JSONContent[] | undefined): InlineChild[] {
 
 function paragraphFromNode(node: JSONContent, list?: ListContext, indentTwip = 0): Paragraph {
   const alignment = alignmentFor(node.attrs?.textAlign)
+  const indentLevel = Number(node.attrs?.indent ?? 0)
+  const lineHeight = Number.parseFloat(String(node.attrs?.lineHeight ?? ''))
+  // 功能区缩进每级 2em（约 24pt = 480 twip）；列表自身已有编号缩进，不再叠加
+  const blockIndent = !list && indentLevel > 0 ? indentLevel * 480 : 0
   return new Paragraph({
     children: inlineChildren(node.content),
     ...(alignment ? { alignment } : {}),
     ...(node.type === 'heading' ? { heading: headingFor(node.attrs?.level) } : {}),
     ...(list ? { numbering: { reference: list.reference, level: list.level } } : {}),
-    ...(indentTwip > 0 ? { indent: { left: indentTwip } } : {}),
+    ...(indentTwip > 0 || blockIndent > 0
+      ? { indent: { left: indentTwip + blockIndent } }
+      : {}),
+    ...(Number.isFinite(lineHeight) && lineHeight > 0
+      ? { spacing: { line: Math.round(lineHeight * 240), lineRule: LineRuleType.AUTO } }
+      : {}),
   })
 }
 
