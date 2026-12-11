@@ -255,6 +255,27 @@ Settings opens in its own Tauri window instead of navigating the main window.
 - **Back button**: on `settings-window` it closes the window (`getAppWindow()?.close()`,
   title 「关闭设置窗口」); on `/settings` it keeps the historical back/home behavior.
 
+## Standalone office window (`office-window`, task 12-11-office-doc-creation)
+
+Document creation opens in its own Tauri window, mirroring the settings-window pattern:
+
+- **Single entry**: `openOfficeWindow()` (`src/utils/officeWindow.ts`) — `1280×860`,
+  min `1000×680`, frameless, centered, module-level `inFlight` dedupe; an existing window
+  is `unminimize` + `show` + `setFocus`; off-Tauri returns `false` and the caller
+  (`HomeView`) falls back to `router.push('/office')`. `window_apply_rounded` is invoked
+  after `tauri://created`, same as settings.
+- **Route**: `/office-window` is top-level (no `WorkspaceShell`) and shares
+  `views/office/OfficeWorkspaceView.vue` with the browser fallback `/office`.
+- **Capability**: `capabilities/office.json` must grant `core:default` plus
+  start-dragging / toggle-maximize / minimize / close (and `opener:default`). A
+  runtime-created label matches **no** capability by default, so without this file the
+  drag region and the window buttons fail with
+  `window.start_dragging not allowed on window "office-window"`.
+- **Boot split**: `main.ts` skips `initAppData`, project/session load,
+  `initAcpListeners`, delegation projection and `wireTaskSessionBridge` for this label —
+  same reason as the settings window: two webviews subscribing to the same ACP events
+  would write one session's data twice.
+
 ## Native dialogs
 
 Directory picking uses `@tauri-apps/plugin-dialog` from the **frontend**

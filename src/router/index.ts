@@ -9,6 +9,19 @@ const router = createRouter({
       name: 'home',
       component: HomeView,
     },
+    // 独立文档创作窗口：不挂 WorkspaceShell，直接渲染 Office 工作区。
+    // 与 /office 共用同一个 SFC；桌面端由 openOfficeWindow() 创建独立窗口，
+    // 浏览器 dev / 页内回退走 /office。
+    {
+      path: '/office-window',
+      name: 'office-window',
+      component: () => import('../views/office/OfficeWorkspaceView.vue').then((m) => m.default),
+    },
+    {
+      path: '/office',
+      name: 'office',
+      component: () => import('../views/office/OfficeWorkspaceView.vue').then((m) => m.default),
+    },
     // 独立设置窗口：不挂 WorkspaceShell，只渲染设置页（design §3）。
     // 与 /settings 共用同一个 SFC，由路由 name 区分「关闭窗口」与「返回上一页」。
     {
