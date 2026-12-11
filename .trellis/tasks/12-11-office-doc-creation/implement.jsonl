@@ -1,0 +1,6 @@
+{"file": ".trellis/spec/frontend/index.md", "reason": "Frontend guideline index; must read before UI work"}
+{"file": ".trellis/spec/frontend/ui-style.md", "reason": "UI tokens, layout, window chrome, Chinese copy conventions"}
+{"file": ".trellis/spec/frontend/type-safety.md", "reason": "Vue/TS strict conventions, no any, type-only props"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "Verification commands and forbidden patterns"}
+{"file": ".trellis/spec/frontend/tauri-bridge.md", "reason": "WebviewWindow / Tauri command bridge conventions"}
+{"file": ".trellis/research/genoffice-integration/architecture-clarification.md", "reason": "Document engine vs editor vs AI tools architecture"}
