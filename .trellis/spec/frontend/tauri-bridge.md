@@ -1955,13 +1955,28 @@ LaunchKind::Bundled { bin_name: &'static str }  // 当前仅 goose-acp
 
 - 构建期 `scripts/ensure-goose-acp.mjs` 下载固定版本、校验 sha256、解包到
   `src-tauri/binaries/goose-acp-<triple>[.exe]`（幂等，`.sha256` 标记跳过）。
-- `tauri.conf.json`：`bundle.externalBin = ["binaries/goose-acp"]`。
+- `tauri.conf.json`：`bundle.externalBin` 显式列出全部随包二进制
+  （task 12-11-office-mcp-packaging）：
+
+  ```json
+  ["binaries/goose-acp", "binaries/lightr-ask-mcp", "binaries/lightr-browser-mcp",
+   "binaries/lightr-kb-mcp", "binaries/lightr-office-mcp"]
+  ```
+
 - `prepare-tauri-build.mjs` 在 `pnpm build` 前调用 ensure；
   `tauri-dev.bat` 在 `tauri dev` 前调用 ensure。
 - `src-tauri/binaries/` **不入库**（`.gitignore`）。
-- 关键事实：Tauri 会把同一 package 的其它 `[[bin]]`（`lightr-ask-mcp`）和
-  `externalBin` 都放到主程序同目录；`goose-acp` 是预编译产物，只能走
-  `externalBin`，不能作为本 crate 的 `[[bin]]`。
+- 关键事实：**Tauri 只打包 `bundle.externalBin` 里显式列出的文件**，同一 crate
+  的其它 `[[bin]]` 不会自动进入安装包（开发模式因主程序与伴生进程同在
+  `target/debug` 而看起来正常，安装包会缺失）。因此 `prepare-tauri-build.mjs`
+  在编译四个伴生 MCP（ask/browser/kb/office）后必须复制为
+  `src-tauri/binaries/<name>-<target-triple>[.exe]`。
+- 鸡生蛋约束：编译伴生进程会触发主 crate 的 `tauri-build` 校验 externalBin，
+  此时文件尚未复制。脚本用临时 `TAURI_CONFIG` 只保留 `goose-acp` 编译，
+  复制完成后再由正式配置打包。
+- `goose-acp` 是预编译产物，只能走 `externalBin`，不能作为本 crate 的 `[[bin]]`。
+- 安装后伴生进程与主程序同目录，`*_bin_path`（`ask/browser/kb/office`）的
+  `current_exe().parent()` 分支即可命中，`resource_dir()` 仅作兜底。
 
 ### EngineEnvProfile（只影响内置引擎）
 
