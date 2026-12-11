@@ -34,7 +34,8 @@ import {
   Undo2,
 } from 'lucide-vue-next'
 import type { Component } from 'vue'
-import { buildDocxBlob, docxFilename, downloadBlob } from '../../../services/officeDocx'
+import { buildDocxBlob, docxFilename } from '../../../services/officeDocx'
+import { saveBlob } from '../../../services/fileSave'
 import {
   onOfficeDocumentUpdated,
   registerOfficeDocument,
@@ -367,8 +368,8 @@ async function exportWord(): Promise<void> {
       content: current.getJSON(),
       updatedAt: Date.now(),
     })
-    downloadBlob(blob, docxFilename(title.value))
-    message.success('已导出 Word 文档')
+    const saved = await saveBlob(blob, docxFilename(title.value))
+    if (saved) message.success('已导出 Word 文档')
   } catch (e) {
     message.error(`导出失败：${e instanceof Error ? e.message : String(e)}`)
   } finally {

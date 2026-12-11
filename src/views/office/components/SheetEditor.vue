@@ -9,6 +9,7 @@ import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core'
 import UniverPresetSheetsCoreZhCN from '@univerjs/preset-sheets-core/locales/zh-CN'
 import '@univerjs/preset-sheets-core/lib/index.css'
 import * as XLSX from 'xlsx'
+import { saveBlob } from '../../../services/fileSave'
 
 const CONTAINER_ID = 'univer-sheet-container'
 
@@ -48,7 +49,7 @@ onBeforeUnmount(() => {
   univerAPI = null
 })
 
-function exportXlsx(): void {
+async function exportXlsx(): Promise<void> {
   if (exporting.value) return
   const workbook = univerAPI?.getActiveWorkbook()
   const sheet = workbook?.getActiveSheet()
@@ -62,8 +63,12 @@ function exportXlsx(): void {
     const worksheet = XLSX.utils.aoa_to_sheet(values)
     const book = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(book, worksheet, sheet.getSheetName() || 'Sheet1')
-    XLSX.writeFile(book, '工作簿.xlsx')
-    toast.success('已导出 Excel 工作簿')
+    const data = XLSX.write(book, { bookType: 'xlsx', type: 'array' }) as ArrayBuffer
+    const blob = new Blob([data], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    })
+    const saved = await saveBlob(blob, '工作簿.xlsx')
+    if (saved) toast.success('已导出 Excel 工作簿')
   } catch (error) {
     toast.error(`导出失败：${error instanceof Error ? error.message : String(error)}`)
   } finally {
