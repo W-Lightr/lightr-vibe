@@ -1,14 +1,17 @@
 <script setup lang="ts">
 // 独立文档创作窗口：顶部窗口栏 + 左侧模式栏 + 主工作区 + Lightr Agent 面板。
 // 同一 SFC 服务 /office-window（桌面独立窗口）与 /office（浏览器回退）。
-import { ref } from 'vue'
+import { defineAsyncComponent, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ArrowLeft, FileText } from 'lucide-vue-next'
+import { ArrowLeft, Bot, FileText } from 'lucide-vue-next'
 import WindowControls from '../coding/components/WindowControls.vue'
 import OfficeSidebar from './components/OfficeSidebar.vue'
 import WordEditor from './components/WordEditor.vue'
 import OfficeAiPanel from './components/OfficeAiPanel.vue'
 import OfficeComingSoon from './components/OfficeComingSoon.vue'
+
+// Univer 体积大，只有切到表格模式时才加载。
+const SheetEditor = defineAsyncComponent(() => import('./components/SheetEditor.vue'))
 import { getAppWindow } from '../../utils/window'
 import type { OfficeMode } from '../../types/office'
 
@@ -47,9 +50,27 @@ function goHome(): void {
       <OfficeSidebar v-model="mode" />
       <main class="flex min-h-0 min-w-0 flex-1 flex-col">
         <WordEditor v-if="mode === 'doc'" />
+        <SheetEditor v-else-if="mode === 'sheet'" />
         <OfficeComingSoon v-else :mode="mode" />
       </main>
-      <OfficeAiPanel />
+      <OfficeAiPanel v-if="mode === 'doc'" />
+      <aside v-else class="flex w-80 shrink-0 flex-col border-l border-line-subtle bg-surface-panel">
+        <div class="flex h-12 shrink-0 items-center gap-2 border-b border-line-subtle px-4">
+          <Bot class="h-4 w-4 text-neutral-500" />
+          <span class="text-title-sm font-semibold text-neutral-900">Lightr Agent</span>
+          <span class="ml-auto rounded-md bg-surface-raised px-1.5 py-0.5 text-micro text-neutral-500">
+            下一阶段
+          </span>
+        </div>
+        <div class="p-4">
+          <div class="rounded-card border border-line-subtle bg-surface-raised p-3 shadow-elev-1">
+            <p class="text-body-sm font-medium text-neutral-800">表格 / 演示 AI 工具</p>
+            <p class="mt-2 text-caption leading-5 text-neutral-500">
+              当前仅文档模式支持 Agent 读取与修改。表格和演示的结构化工具将在下一阶段接入。
+            </p>
+          </div>
+        </div>
+      </aside>
     </div>
   </div>
 </template>
