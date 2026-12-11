@@ -43,6 +43,7 @@ import {
   type OfficeDocumentSnapshot,
 } from '../../../services/officeService'
 import type { OfficeDocDraft } from '../../../types/office'
+import { touchRecent } from '../../../services/officeRecent'
 
 const DRAFT_KEY = 'lightr.office.docDraft.v1'
 /** POC 阶段单窗口单文档：固定 id 便于 Lightr Agent 定位当前文档 */
@@ -214,6 +215,8 @@ function persistDraft(): void {
     localStorage.setItem(DRAFT_KEY, JSON.stringify(draft))
     saveState.value = 'saved'
     dirty = false
+    // 首页「最近使用」读这份元数据，标题随输入实时更新
+    touchRecent('doc', draft.title)
   } catch {
     // 写入失败（隐私模式 / 配额）时保留 dirty，卸载时还能再试一次
     saveState.value = 'idle'
@@ -399,6 +402,7 @@ onMounted(async () => {
       () => undefined,
     )
   }
+  touchRecent('doc', title.value)
   unlistenDocument = await onOfficeDocumentUpdated(applyRemoteSnapshot)
 })
 </script>

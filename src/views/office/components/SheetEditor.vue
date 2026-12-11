@@ -16,9 +16,41 @@ import {
   updateSheetSnapshot,
 } from '../../../services/officeService'
 import type { SheetSnapshot } from '../../../types/office'
+import { touchRecent } from '../../../services/officeRecent'
 
 const CONTAINER_ID = 'univer-sheet-container'
 const SHEET_ID = 'office-sheet'
+const SHEET_DRAFT_KEY = 'lightr.office.sheetDraft.v1'
+const SHEET_TITLE = '工作簿'
+
+interface SheetDraft {
+  version: 1
+  values: unknown[][]
+  updatedAt: number
+}
+
+function loadSheetDraft(): SheetDraft | null {
+  try {
+    const raw = localStorage.getItem(SHEET_DRAFT_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<SheetDraft>
+    if (parsed.version !== 1 || !Array.isArray(parsed.values)) return null
+    return parsed as SheetDraft
+  } catch {
+    return null
+  }
+}
+
+function persistSheetDraft(values: unknown[][]): void {
+  try {
+    localStorage.setItem(
+      SHEET_DRAFT_KEY,
+      JSON.stringify({ version: 1, values, updatedAt: Date.now() } satisfies SheetDraft),
+    )
+  } catch {
+    // 配额 / 隐私模式：不阻塞编辑
+  }
+}
 
 type UniverInstance = ReturnType<typeof createUniver>['univer']
 type UniverApi = ReturnType<typeof createUniver>['univerAPI']
@@ -42,6 +74,8 @@ function syncSheet(): void {
   if (!sheet) return
   const values = sheet.getDataRange().getValues() as unknown[][]
   void updateSheetSnapshot(SHEET_ID, sheet.getSheetName(), values).catch(() => undefined)
+  persistSheetDraft(values)
+  touchRecent('sheet', SHEET_TITLE)
 }
 
 function scheduleSync(): void {
@@ -72,6 +106,9 @@ function applyRemoteSheet(snapshot: SheetSnapshot): void {
   } finally {
     applyingRemote = false
   }
+  // AI 修改 / 撤销后同样落草稿，否则回到首页再进来会读到旧数据
+  persistSheetDraft(snapshot.values)
+  touchRecent('sheet', SHEET_TITLE)
 }
 
 onMounted(async () => {
@@ -88,16 +125,30 @@ onMounted(async () => {
   })
   univer = created.univer
   univerAPI = created.univerAPI
-  const workbook = univerAPI.createWorkbook({ name: '工作簿' })
+  const workbook = univerAPI.createWorkbook({ name: SHEET_TITLE })
   const sheet = workbook.getActiveSheet()
   if (sheet) {
-    sheet.getRange('A1:C1').setValues([['项目', '金额', '备注']])
-    sheet.getRange('A2:C2').setValues([['示例数据', 100, '可直接编辑']])
+    const draft = loadSheetDraft()
+    if (draft && draft.values.length > 0) {
+      const rows = draft.values.length
+      const cols = Math.max(1, ...draft.values.map((row) => row.length))
+      // 草稿里的空单元格是 null，Univer setValues 需要 '' 才按空单元格处理
+      const values = draft.values.map((row) =>
+        row.map((cell) => (cell === null || cell === undefined ? '' : cell)),
+      ) as (string | number | boolean)[][]
+      sheet.getRange(0, 0, rows, cols).setValues(values)
+    } else {
+      sheet.getRange('A1:C1').setValues([['项目', '金额', '备注']])
+      sheet.getRange('A2:C2').setValues([['示例数据', 100, '可直接编辑']])
+    }
     await registerSheetSnapshot(
       SHEET_ID,
       sheet.getSheetName(),
       sheet.getDataRange().getValues() as unknown[][],
     ).catch(() => undefined)
+    touchRecent('sheet', SHEET_TITLE)
+    // 首次打开也落一份草稿：之后 AI 修改 / 撤销都有基线可恢复
+    persistSheetDraft(sheet.getDataRange().getValues() as unknown[][])
   }
   commandDisposable = univerAPI.addEvent(univerAPI.Event.CommandExecuted, () => {
     scheduleSync()
@@ -106,7 +157,12 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
-  if (syncTimer) clearTimeout(syncTimer)
+  // 卸载前的最后一次编辑可能还在防抖窗口里，先补一次同步再销毁实例
+  if (syncTimer) {
+    clearTimeout(syncTimer)
+    syncTimer = null
+    syncSheet()
+  }
   commandDisposable?.dispose()
   commandDisposable = null
   unlistenSheet?.()

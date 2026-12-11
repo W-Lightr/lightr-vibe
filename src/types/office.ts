@@ -5,6 +5,17 @@ import type { JSONContent } from '@tiptap/core'
 
 export type OfficeMode = 'doc' | 'sheet' | 'slide'
 
+/** 文档窗口视图：首页（最近 / 收藏）或某个具体编辑器 */
+export type OfficeView = 'home' | OfficeMode
+
+/** 最近文件条目：每类文档目前只有一个实例，kind 即稳定键 */
+export interface OfficeRecentEntry {
+  kind: OfficeMode
+  title: string
+  updatedAt: number
+  starred: boolean
+}
+
 /** Word 文档草稿：Tiptap JSON 是唯一内容模型，HTML 仅作为编辑器内部渲染结果 */
 export interface OfficeDocDraft {
   version: 1

@@ -17,10 +17,61 @@ import {
 } from '../../../services/officeService'
 import { saveBlob } from '../../../services/fileSave'
 import type { SlideDeckSnapshot, SlidePage, SlideTextElement } from '../../../types/office'
+import { touchRecent } from '../../../services/officeRecent'
 
 const CANVAS_WIDTH = 720
 const CANVAS_HEIGHT = 405
 const DECK_ID = 'office-slide-deck'
+const DECK_DRAFT_KEY = 'lightr.office.slideDraft.v1'
+const DECK_TITLE = '演示文稿'
+
+interface SlideDeckDraft {
+  version: 1
+  slides: SlidePage[]
+  activeSlideId: string
+  updatedAt: number
+}
+
+function isSlidePage(value: unknown): value is SlidePage {
+  if (!value || typeof value !== 'object') return false
+  const page = value as Partial<SlidePage>
+  return (
+    typeof page.id === 'string' &&
+    typeof page.title === 'string' &&
+    Array.isArray(page.elements)
+  )
+}
+
+function loadDeckDraft(): SlideDeckDraft | null {
+  try {
+    const raw = localStorage.getItem(DECK_DRAFT_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<SlideDeckDraft>
+    if (parsed.version !== 1 || !Array.isArray(parsed.slides) || parsed.slides.length === 0) {
+      return null
+    }
+    if (!parsed.slides.every(isSlidePage) || typeof parsed.activeSlideId !== 'string') return null
+    return parsed as SlideDeckDraft
+  } catch {
+    return null
+  }
+}
+
+function persistDeckDraft(nextSlides: SlidePage[], nextActiveId: string): void {
+  try {
+    localStorage.setItem(
+      DECK_DRAFT_KEY,
+      JSON.stringify({
+        version: 1,
+        slides: nextSlides,
+        activeSlideId: nextActiveId,
+        updatedAt: Date.now(),
+      } satisfies SlideDeckDraft),
+    )
+  } catch {
+    // 配额 / 隐私模式：不阻塞编辑
+  }
+}
 
 const toast = useMessage()
 const exporting = ref(false)
@@ -70,6 +121,13 @@ function init(): void {
 
 init()
 
+// 恢复上次的 deck：离开首页再回来、或重开窗口都不丢内容
+const restoredDeck = loadDeckDraft()
+if (restoredDeck) {
+  slides.value = restoredDeck.slides
+  activeSlideId.value = restoredDeck.activeSlideId
+}
+
 const activeSlide = computed(
   () => slides.value.find((slide) => slide.id === activeSlideId.value) ?? slides.value[0],
 )
@@ -83,6 +141,8 @@ let unlistenSlides: (() => void) | null = null
 
 function syncDeck(): void {
   void updateSlideDeck(DECK_ID, slides.value, activeSlideId.value).catch(() => undefined)
+  persistDeckDraft(slides.value, activeSlideId.value)
+  touchRecent('slide', DECK_TITLE)
 }
 
 function scheduleSync(): void {
@@ -101,17 +161,27 @@ function applyRemoteDeck(snapshot: SlideDeckSnapshot): void {
   slides.value = snapshot.slides
   activeSlideId.value = snapshot.activeSlideId
   selectedId.value = null
+  // AI 修改 / 撤销后同样落草稿，避免回首页再进来读到旧内容
+  persistDeckDraft(snapshot.slides, snapshot.activeSlideId)
+  touchRecent('slide', DECK_TITLE)
 }
 
 watch([slides, activeSlideId], scheduleSync, { deep: true })
 
 onMounted(async () => {
   await registerSlideDeck(DECK_ID, slides.value, activeSlideId.value).catch(() => undefined)
+  touchRecent('slide', DECK_TITLE)
+  persistDeckDraft(slides.value, activeSlideId.value)
   unlistenSlides = await onSlideDeckUpdated(applyRemoteDeck)
 })
 
 onBeforeUnmount(() => {
-  if (syncTimer) clearTimeout(syncTimer)
+  // 防抖窗口里的最后一次改动先落盘再卸载
+  if (syncTimer) {
+    clearTimeout(syncTimer)
+    syncTimer = null
+    syncDeck()
+  }
   unlistenSlides?.()
   unlistenSlides = null
 })

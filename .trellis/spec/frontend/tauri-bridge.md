@@ -276,6 +276,21 @@ Document creation opens in its own Tauri window, mirroring the settings-window p
   same reason as the settings window: two webviews subscribing to the same ACP events
   would write one session's data twice.
 
+### Home view, recent files and draft persistence (task 12-11-office-home-redesign)
+
+- `OfficeWorkspaceView` 默认 `view = 'home'`：左栏 `OfficeSidebar` + 主区 `OfficeHome`；
+  只有进入 `doc` / `sheet` / `slide` 才挂载编辑器与 `OfficeAiPanel`。
+- `src/services/officeRecent.ts` 是最近文件的唯一数据源：模块级 `ref` + localStorage
+  `lightr.office.recent.v1`（`{ kind, title, updatedAt, starred }`，每类只保留一条）。
+  编辑器在挂载、落草稿、以及收到 Agent 快照时调用 `touchRecent()`；首页直接读同一个 ref。
+- 三类草稿键：`lightr.office.docDraft.v1`（Tiptap JSON）、
+  `lightr.office.sheetDraft.v1`（二维 `values`）、`lightr.office.slideDraft.v1`
+  （`slides` + `activeSlideId`）。表格 / 演示此前不落盘，视图切换会丢内容；
+  现在 `onBeforeUnmount` 会先 flush 防抖中的同步再销毁 Univer / Konva 实例。
+- 恢复表格草稿时把 `null` 单元格映射成 `''` 再 `setValues`，否则 Univer 会拒绝空值。
+- 首页不提供 Markdown / HTML / PDF 与「打开本地文件」入口：没有对应编辑器时
+  不放不可用的假入口。
+
 ## Binary export (docx/xlsx/pptx)
 
 **Do not use `<a download>` / `URL.createObjectURL` for user-visible file exports in the
