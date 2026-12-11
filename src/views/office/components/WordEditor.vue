@@ -2,7 +2,7 @@
 // Tiptap Word 编辑器：JSON 文档模型 + 工具栏 + 本地草稿 + .docx 导出。
 // why: contenteditable 只能验证交互；Tiptap JSON 才是后续 Lightr Agent
 // 按节点/块做结构化编辑的基础。
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useMessage } from 'naive-ui'
 import { EditorContent, useEditor } from '@tiptap/vue-3'
 import StarterKit from '@tiptap/starter-kit'
@@ -35,9 +35,17 @@ import {
 } from 'lucide-vue-next'
 import type { Component } from 'vue'
 import { buildDocxBlob, docxFilename, downloadBlob } from '../../../services/officeDocx'
+import {
+  onOfficeDocumentUpdated,
+  registerOfficeDocument,
+  updateOfficeDocument,
+  type OfficeDocumentSnapshot,
+} from '../../../services/officeService'
 import type { OfficeDocDraft } from '../../../types/office'
 
 const DRAFT_KEY = 'lightr.office.docDraft.v1'
+/** POC 阶段单窗口单文档：固定 id 便于 Lightr Agent 定位当前文档 */
+const OFFICE_DOC_ID = 'office-window-doc'
 
 type SaveState = 'idle' | 'saving' | 'saved'
 
@@ -101,11 +109,14 @@ const exporting = ref(false)
 const transactionTick = ref(0)
 let saveTimer: ReturnType<typeof setTimeout> | null = null
 let dirty = false
+let unlistenDocument: (() => void) | null = null
 
 // 卸载钩子按注册顺序执行：先补写草稿，useEditor 内部钩子随后销毁编辑器实例，
 // 否则 flushDraft 拿到的已是销毁后的 editor。
 onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', flushDraft)
+  unlistenDocument?.()
+  unlistenDocument = null
   if (saveTimer) {
     clearTimeout(saveTimer)
     saveTimer = null
@@ -133,6 +144,12 @@ const editor = useEditor({
       'aria-label': '文档正文',
       spellcheck: 'false',
     },
+  },
+  onCreate: ({ editor: created }) => {
+    // 编辑器就绪即注册，保证 Office AI 面板首次发送时 session/new 能注入 office MCP。
+    void registerOfficeDocument(OFFICE_DOC_ID, title.value, created.getJSON()).catch(
+      () => undefined,
+    )
   },
   onTransaction: () => {
     transactionTick.value += 1
@@ -200,6 +217,8 @@ function persistDraft(): void {
     // 写入失败（隐私模式 / 配额）时保留 dirty，卸载时还能再试一次
     saveState.value = 'idle'
   }
+  // 同步给主进程：Lightr Agent 的 office_get_document / office_apply_ops 读这份快照。
+  void updateOfficeDocument(OFFICE_DOC_ID, draft.title, draft.content).catch(() => undefined)
   if (saveTimer) {
     clearTimeout(saveTimer)
     saveTimer = null
@@ -357,9 +376,29 @@ async function exportWord(): Promise<void> {
   }
 }
 
-onMounted(() => {
+/** Agent 通过 lightr-office 修改文档后，主进程把新快照发回当前窗口 */
+function applyRemoteSnapshot(snapshot: OfficeDocumentSnapshot): void {
+  if (snapshot.docId !== OFFICE_DOC_ID) return
+  if (snapshot.title !== title.value) title.value = snapshot.title
+  const current = editor.value
+  if (!current) return
+  if (JSON.stringify(current.getJSON()) === JSON.stringify(snapshot.content)) return
+  current.commands.setContent(snapshot.content, { emitUpdate: false })
+  // Agent 修改后立即落本地草稿，避免关闭窗口后用旧草稿覆盖 Agent 结果。
+  persistDraft()
+}
+
+onMounted(async () => {
   // 关闭独立窗口时 Vue 卸载钩子不保证执行，补一层 beforeunload 落盘
   window.addEventListener('beforeunload', flushDraft)
+  await nextTick()
+  const current = editor.value
+  if (current) {
+    await registerOfficeDocument(OFFICE_DOC_ID, title.value, current.getJSON()).catch(
+      () => undefined,
+    )
+  }
+  unlistenDocument = await onOfficeDocumentUpdated(applyRemoteSnapshot)
 })
 </script>
 

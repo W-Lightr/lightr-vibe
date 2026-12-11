@@ -34,6 +34,12 @@ path = "src/bin/lightr_browser_mcp.rs"
 name = "lightr-kb-mcp"
 path = "src/bin/lightr_kb_mcp.rs"
 
+# 伴生 MCP Office 进程（task 12-11-office-agent-poc）：读取/修改当前打开的
+# Tiptap 文档 JSON，经回环 socket 回调主进程 office::call_tool。
+[[bin]]
+name = "lightr-office-mcp"
+path = "src/bin/lightr_office_mcp.rs"
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

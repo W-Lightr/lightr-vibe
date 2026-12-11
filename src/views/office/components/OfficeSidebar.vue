@@ -48,7 +48,7 @@ const icons: Record<OfficeMode, Component> = {
       <div class="rounded-card border border-line-subtle bg-surface-raised p-3 shadow-elev-1">
         <p class="text-caption font-medium text-neutral-700">Lightr Agent</p>
         <p class="mt-1 text-caption text-neutral-500">
-          下一阶段接入 Office 工具，支持对话生成与修改文档。
+          桌面端可读取并修改当前文档；浏览器预览不启动 Agent。
         </p>
       </div>
     </div>

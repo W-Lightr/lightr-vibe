@@ -1,25 +1,69 @@
 <script setup lang="ts">
-// Lightr Agent 面板骨架：本阶段只展示入口与能力预告，不伪造 AI 回复。
-// 下一阶段接入 lightr-office MCP 后，这里改为真实对话与工具状态流。
-import { ref } from 'vue'
+// Lightr Agent 面板：Office 窗口内的真实对话入口。
+// POC 阶段直接建立独立 ACP 会话，通过 lightr-office MCP 读写当前文档 JSON。
+import { computed, nextTick, ref, watch } from 'vue'
 import { useMessage } from 'naive-ui'
-import { Bot, Send, Sparkles } from 'lucide-vue-next'
+import { Bot, LoaderCircle, Send, Sparkles, Square } from 'lucide-vue-next'
+import { useOfficeAgent } from '../../../composables/useOfficeAgent'
+import { hasActiveOfficeDocument } from '../../../services/officeService'
+import { isTauri } from '../../../utils/isTauri'
 
-const message = useMessage()
+const toast = useMessage()
+const isDesktop = isTauri()
 const prompt = ref('')
+const scrollEl = ref<HTMLDivElement | null>(null)
+const { status, messages, toolStatus, send, stop } = useOfficeAgent()
 
 const quickActions = ['生成大纲', '润色全文', '扩写选中内容', '检查错别字']
+
+const statusLabel = computed(() => {
+  switch (status.value) {
+    case 'connecting':
+      return '连接中'
+    case 'ready':
+      return '就绪'
+    case 'generating':
+      return '生成中'
+    case 'error':
+      return '异常'
+    default:
+      return '待命'
+  }
+})
+
+const canSend = computed(
+  () => isDesktop && status.value !== 'generating' && prompt.value.trim().length > 0,
+)
 
 function useQuickAction(text: string): void {
   prompt.value = text
 }
 
-function send(): void {
+async function submit(): Promise<void> {
+  if (!isDesktop) {
+    toast.info('Lightr Agent 需要在桌面端运行')
+    return
+  }
+  if (status.value === 'generating') return
   const text = prompt.value.trim()
   if (!text) return
-  message.info('Office 工具尚未接入，下一阶段将连接 Lightr Agent。')
+  if (!(await hasActiveOfficeDocument())) {
+    toast.warning('请先在文档中写入内容，注册当前文档')
+    return
+  }
   prompt.value = ''
+  await send(text)
 }
+
+watch(
+  messages,
+  async () => {
+    await nextTick()
+    const el = scrollEl.value
+    if (el) el.scrollTop = el.scrollHeight
+  },
+  { deep: true },
+)
 </script>
 
 <template>
@@ -27,23 +71,52 @@ function send(): void {
     <div class="flex h-12 shrink-0 items-center gap-2 border-b border-line-subtle px-4">
       <Bot class="h-4 w-4 text-neutral-500" />
       <span class="text-title-sm font-semibold text-neutral-900">Lightr Agent</span>
-      <span class="ml-auto rounded-md bg-surface-raised px-1.5 py-0.5 text-micro text-neutral-500">
-        接入中
+      <span class="ml-auto flex items-center gap-1 rounded-md bg-surface-raised px-1.5 py-0.5 text-micro text-neutral-500">
+        <span
+          class="h-1.5 w-1.5 rounded-full"
+          :class="status === 'error' ? 'bg-red-500' : status === 'generating' ? 'bg-neutral-900' : 'bg-green-500'"
+        />
+        {{ statusLabel }}
       </span>
     </div>
 
-    <div class="min-h-0 flex-1 overflow-auto px-4 py-4">
-      <div class="rounded-card border border-line-subtle bg-surface-raised p-3 shadow-elev-1">
+    <div ref="scrollEl" class="min-h-0 flex-1 overflow-auto px-4 py-4">
+      <div v-if="messages.length === 0" class="rounded-card border border-line-subtle bg-surface-raised p-3 shadow-elev-1">
         <div class="flex items-center gap-2">
           <Sparkles class="h-4 w-4 text-neutral-500" />
           <span class="text-body-sm font-medium text-neutral-800">Office 创作助手</span>
         </div>
         <p class="mt-2 text-caption leading-5 text-neutral-500">
-          接入后可以直接对话生成文档、表格和演示稿，并按你的要求调整内容与格式。
+          让 Lightr Agent 读取当前文档、起草内容、调整结构或润色文字。修改会直接落到编辑器。
+        </p>
+        <p v-if="!isDesktop" class="mt-2 text-caption text-neutral-500">
+          浏览器预览不启动 Agent；请在桌面端使用。
         </p>
       </div>
 
-      <div class="mt-4">
+      <div class="flex flex-col gap-3">
+        <div
+          v-for="item in messages"
+          :key="item.id"
+          class="max-w-[92%] rounded-card px-3 py-2 text-body-sm leading-6"
+          :class="
+            item.role === 'user'
+              ? 'ml-auto bg-neutral-900 text-white'
+              : item.status === 'error'
+                ? 'bg-red-50 text-red-700'
+                : 'bg-surface-raised text-neutral-700 shadow-elev-1'
+          "
+        >
+          <p class="whitespace-pre-wrap break-words">{{ item.content || '…' }}</p>
+        </div>
+      </div>
+
+      <div v-if="toolStatus" class="mt-3 flex items-center gap-1.5 text-caption text-neutral-500">
+        <LoaderCircle class="h-3.5 w-3.5 animate-spin" />
+        {{ toolStatus }}
+      </div>
+
+      <div v-if="messages.length > 0" class="mt-4">
         <p class="text-caption font-medium text-neutral-500">快捷指令</p>
         <div class="mt-2 flex flex-wrap gap-1.5">
           <button
@@ -56,12 +129,6 @@ function send(): void {
           </button>
         </div>
       </div>
-
-      <div class="mt-4 rounded-card border border-dashed border-line bg-surface-raised p-3">
-        <p class="text-caption text-neutral-500">
-          当前为工作区骨架。发送消息会提示接入状态，不会生成虚假内容。
-        </p>
-      </div>
     </div>
 
     <div class="shrink-0 border-t border-line-subtle p-3">
@@ -70,15 +137,24 @@ function send(): void {
           v-model="prompt"
           class="field-focus min-h-[72px] w-full resize-none rounded-md border border-transparent bg-transparent px-1.5 py-1 text-body text-neutral-800 outline-none placeholder:text-neutral-400"
           placeholder="描述你想写的内容，或让 Agent 修改当前文档…"
-          @keydown.enter.exact.prevent="send"
+          @keydown.enter.exact.prevent="submit"
         />
         <div class="mt-1 flex items-center justify-between">
           <span class="text-micro text-neutral-500">Enter 发送 · Shift+Enter 换行</span>
           <button
+            v-if="status === 'generating'"
+            class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-surface-hover hover:text-neutral-900"
+            title="停止生成"
+            @click="stop"
+          >
+            <Square class="h-3.5 w-3.5" />
+          </button>
+          <button
+            v-else
             class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-surface-hover hover:text-neutral-900 disabled:cursor-not-allowed disabled:opacity-40"
             title="发送"
-            :disabled="!prompt.trim()"
-            @click="send"
+            :disabled="!canSend"
+            @click="submit"
           >
             <Send class="h-4 w-4" />
           </button>

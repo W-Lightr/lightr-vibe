@@ -1,0 +1,206 @@
+//! `lightr-office-mcp` — 伴生 stdio MCP server（Office 文档工具）。
+//!
+//! 只暴露两个 POC 工具：`office_get_document` / `office_apply_ops`。
+//! 本进程只做 MCP 握手 + 回环 socket 透传，不依赖主 crate 类型（std-only）。
+//!
+//! 用法（由主进程注入 `session/new.mcpServers` 的 args）：
+//!   lightr-office-mcp --socket 127.0.0.1:<port> --token <secret> --conn-id <connId>
+
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpStream;
+use std::process::ExitCode;
+
+fn main() -> ExitCode {
+    let args = match parse_args() {
+        Ok(args) => args,
+        Err(error) => {
+            eprintln!("lightr-office-mcp: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let stdin = std::io::stdin();
+    let reader = BufReader::new(stdin.lock());
+    let mut stdout = std::io::stdout();
+
+    for line in reader.lines() {
+        let Ok(line) = line else { break };
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Ok(message) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        if let Some(response) = handle_line(&message, &args) {
+            if writeln!(stdout, "{response}").is_err() || stdout.flush().is_err() {
+                break;
+            }
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+struct Args {
+    socket: String,
+    token: String,
+    conn_id: String,
+}
+
+fn parse_args() -> Result<Args, String> {
+    let mut socket = None;
+    let mut token = None;
+    let mut conn_id = None;
+    let mut iter = std::env::args().skip(1);
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--socket" => socket = iter.next(),
+            "--token" => token = iter.next(),
+            "--conn-id" => conn_id = iter.next(),
+            _ => {}
+        }
+    }
+    Ok(Args {
+        socket: socket.ok_or("missing --socket")?,
+        token: token.ok_or("missing --token")?,
+        conn_id: conn_id.ok_or("missing --conn-id")?,
+    })
+}
+
+fn handle_line(message: &serde_json::Value, args: &Args) -> Option<serde_json::Value> {
+    let method = message.get("method").and_then(|value| value.as_str()).unwrap_or("");
+    let id = message.get("id").cloned()?;
+
+    match method {
+        "initialize" => Some(ok(
+            &id,
+            serde_json::json!({
+                "protocolVersion": "2024-11-05",
+                "capabilities": { "tools": {} },
+                "serverInfo": { "name": "lightr-office", "version": env!("CARGO_PKG_VERSION") }
+            }),
+        )),
+        "tools/list" => Some(ok(&id, serde_json::json!({ "tools": tool_defs() }))),
+        "tools/call" => {
+            let params = message.get("params").cloned().unwrap_or(serde_json::Value::Null);
+            let name = params.get("name").and_then(|value| value.as_str()).unwrap_or("");
+            if !matches!(name, "office_get_document" | "office_apply_ops") {
+                return Some(err(&id, -32602, &format!("unknown tool: {name}")));
+            }
+            let arguments = params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| serde_json::json!({}));
+            match call_via_socket(args, name, &arguments) {
+                Ok(result) => Some(ok(&id, result)),
+                Err(error) => Some(ok(
+                    &id,
+                    serde_json::json!({
+                        "content": [{ "type": "text", "text": format!("Office 工具调用失败：{error}") }],
+                        "isError": true
+                    }),
+                )),
+            }
+        }
+        _ => Some(err(&id, -32601, &format!("method not found: {method}"))),
+    }
+}
+
+fn call_via_socket(
+    args: &Args,
+    kind: &str,
+    arguments: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let mut stream = TcpStream::connect(&args.socket)
+        .map_err(|error| format!("连接主进程失败（{}）：{error}", args.socket))?;
+    let request = serde_json::json!({
+        "kind": kind,
+        "token": args.token,
+        "connId": args.conn_id,
+        "arguments": arguments
+    });
+    let mut line = serde_json::to_string(&request).map_err(|error| error.to_string())?;
+    line.push('\n');
+    stream
+        .write_all(line.as_bytes())
+        .map_err(|error| format!("发送失败：{error}"))?;
+    stream.flush().ok();
+
+    let mut reader = BufReader::new(stream);
+    let mut response_line = String::new();
+    reader
+        .read_line(&mut response_line)
+        .map_err(|error| format!("读应答失败：{error}"))?;
+    if response_line.trim().is_empty() {
+        return Err("主进程未返回（连接关闭）".to_string());
+    }
+    let response: serde_json::Value = serde_json::from_str(response_line.trim())
+        .map_err(|error| format!("应答解析失败：{error}"))?;
+
+    let ok = response
+        .get("ok")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false);
+    if !ok {
+        return Err(response
+            .get("error")
+            .and_then(|value| value.as_str())
+            .unwrap_or("unknown")
+            .to_string());
+    }
+    Ok(response
+        .get("result")
+        .cloned()
+        .unwrap_or_else(|| serde_json::json!({})))
+}
+
+fn tool_defs() -> Vec<serde_json::Value> {
+    vec![
+        serde_json::json!({
+            "name": "office_get_document",
+            "description": "Read the Tiptap JSON of the Office document currently open in the Office window. Call this before editing so you know block indexes, headings and existing text.",
+            "inputSchema": { "type": "object", "properties": {} }
+        }),
+        serde_json::json!({
+            "name": "office_apply_ops",
+            "description": "Apply structured edit operations to the currently open Office document. Use block indexes from office_get_document. Ops: replace_paragraph {index,text,level?}, insert_paragraph {index,text,level?}, append_paragraph {text,level?}, replace_text {find,replace,all?}, replace_document {content}, set_title {title}. Returns the updated document JSON.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["ops"],
+                "properties": {
+                    "ops": {
+                        "type": "array",
+                        "description": "Ordered list of edit operations.",
+                        "items": {
+                            "type": "object",
+                            "required": ["op"],
+                            "properties": {
+                                "op": { "type": "string", "enum": ["replace_paragraph", "insert_paragraph", "append_paragraph", "replace_text", "replace_document", "set_title"] },
+                                "index": { "type": "integer", "minimum": 0 },
+                                "text": { "type": "string" },
+                                "level": { "type": "integer", "minimum": 1, "maximum": 3 },
+                                "find": { "type": "string" },
+                                "replace": { "type": "string" },
+                                "all": { "type": "boolean" },
+                                "title": { "type": "string" },
+                                "content": { "type": "object" }
+                            }
+                        }
+                    }
+                }
+            }
+        }),
+    ]
+}
+
+fn ok(id: &serde_json::Value, result: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({ "jsonrpc": "2.0", "id": id, "result": result })
+}
+
+fn err(id: &serde_json::Value, code: i64, message: &str) -> serde_json::Value {
+    serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": { "code": code, "message": message }
+    })
+}

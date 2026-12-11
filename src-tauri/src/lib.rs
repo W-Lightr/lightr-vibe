@@ -13,6 +13,7 @@ mod knowledge;
 mod lightr_agent;
 mod links;
 mod mcp;
+mod office;
 mod skills;
 mod storage;
 mod task;
@@ -126,6 +127,11 @@ pub fn run() {
             mcp::mcp_delete,
             mcp::mcp_set_enabled,
             mcp::mcp_assign,
+            // Office 文档注册表 + Lightr Agent 结构化编辑（task 12-11-office-agent-poc）
+            office::office_doc_register,
+            office::office_doc_update,
+            office::office_doc_active,
+            office::office_doc_apply_ops,
             fs::fs_list_dir,
             fs::fs_read_file,
             fs::fs_write_file,
