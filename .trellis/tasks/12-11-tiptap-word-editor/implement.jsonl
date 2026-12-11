@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/frontend/index.md", "reason": "Frontend guideline index"}
+{"file": ".trellis/spec/frontend/type-safety.md", "reason": "Vue/TS strict conventions; Tiptap JSON typing"}
+{"file": ".trellis/spec/frontend/ui-style.md", "reason": "Editor toolbar and paper UI tokens"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "Verification commands and forbidden patterns"}
+{"file": ".trellis/research/genoffice-integration/architecture-clarification.md", "reason": "Document model vs editor vs AI ops"}

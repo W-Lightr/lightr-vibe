@@ -1,66 +1,153 @@
 <script setup lang="ts">
-// 轻量可视化 Word 编辑器：原生 contenteditable + 工具栏 + 本地草稿。
-// why: 本阶段先验证 Office 窗口与编辑交互，不引入 Tiptap 等重依赖；
-// 后续替换为 Tiptap 时保留标题/字数/草稿契约即可。
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+// Tiptap Word 编辑器：JSON 文档模型 + 工具栏 + 本地草稿 + .docx 导出。
+// why: contenteditable 只能验证交互；Tiptap JSON 才是后续 Lightr Agent
+// 按节点/块做结构化编辑的基础。
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useMessage } from 'naive-ui'
+import { EditorContent, useEditor } from '@tiptap/vue-3'
+import StarterKit from '@tiptap/starter-kit'
+import { Placeholder } from '@tiptap/extensions'
+import TextAlign from '@tiptap/extension-text-align'
+import { TableKit } from '@tiptap/extension-table'
+import type { JSONContent } from '@tiptap/core'
 import {
   AlignCenter,
   AlignLeft,
   AlignRight,
   Bold,
+  Code2,
+  FileDown,
   Heading1,
   Heading2,
+  Heading3,
   Italic,
+  Link2,
   List,
   ListOrdered,
+  Minus,
+  Quote,
   Redo2,
+  Strikethrough,
+  Table2,
   Type,
   Underline,
   Undo2,
 } from 'lucide-vue-next'
 import type { Component } from 'vue'
+import { buildDocxBlob, docxFilename, downloadBlob } from '../../../services/officeDocx'
+import type { OfficeDocDraft } from '../../../types/office'
 
 const DRAFT_KEY = 'lightr.office.docDraft.v1'
 
-interface DocDraft {
-  title: string
-  html: string
-  updatedAt: number
-}
-
 type SaveState = 'idle' | 'saving' | 'saved'
 
-interface FormatAction {
-  id: string
+type ToolbarActionId =
+  | 'undo'
+  | 'redo'
+  | 'bold'
+  | 'italic'
+  | 'underline'
+  | 'strike'
+  | 'h1'
+  | 'h2'
+  | 'h3'
+  | 'paragraph'
+  | 'bulletList'
+  | 'orderedList'
+  | 'blockquote'
+  | 'codeBlock'
+  | 'horizontalRule'
+  | 'alignLeft'
+  | 'alignCenter'
+  | 'alignRight'
+  | 'link'
+  | 'table'
+
+interface ToolbarAction {
+  id: ToolbarActionId
   label: string
   icon: Component
-  command: string
-  value?: string
 }
 
-const title = ref('未命名文档')
-const editorEl = ref<HTMLDivElement | null>(null)
-const wordCount = ref(0)
+const toolbarActions: ToolbarAction[] = [
+  { id: 'undo', label: '撤销', icon: Undo2 },
+  { id: 'redo', label: '重做', icon: Redo2 },
+  { id: 'bold', label: '加粗', icon: Bold },
+  { id: 'italic', label: '斜体', icon: Italic },
+  { id: 'underline', label: '下划线', icon: Underline },
+  { id: 'strike', label: '删除线', icon: Strikethrough },
+  { id: 'h1', label: '一级标题', icon: Heading1 },
+  { id: 'h2', label: '二级标题', icon: Heading2 },
+  { id: 'h3', label: '三级标题', icon: Heading3 },
+  { id: 'paragraph', label: '正文', icon: Type },
+  { id: 'bulletList', label: '无序列表', icon: List },
+  { id: 'orderedList', label: '有序列表', icon: ListOrdered },
+  { id: 'blockquote', label: '引用', icon: Quote },
+  { id: 'codeBlock', label: '代码块', icon: Code2 },
+  { id: 'horizontalRule', label: '水平线', icon: Minus },
+  { id: 'alignLeft', label: '左对齐', icon: AlignLeft },
+  { id: 'alignCenter', label: '居中', icon: AlignCenter },
+  { id: 'alignRight', label: '右对齐', icon: AlignRight },
+  { id: 'link', label: '链接', icon: Link2 },
+  { id: 'table', label: '插入表格', icon: Table2 },
+]
+
+const message = useMessage()
+const initialDraft = loadDraft()
+const title = ref(initialDraft?.title ?? '未命名文档')
 const saveState = ref<SaveState>('idle')
+const exporting = ref(false)
+/** Tiptap 事务计数：工具栏激活态与字数需要在每次选区/文档变化后重新渲染 */
+const transactionTick = ref(0)
 let saveTimer: ReturnType<typeof setTimeout> | null = null
-/** 有未落盘的编辑：只有此时才在卸载/关窗时补写，避免「打开即关闭」写入空草稿 */
 let dirty = false
 
-const formatActions: FormatAction[] = [
-  { id: 'undo', label: '撤销', icon: Undo2, command: 'undo' },
-  { id: 'redo', label: '重做', icon: Redo2, command: 'redo' },
-  { id: 'bold', label: '加粗', icon: Bold, command: 'bold' },
-  { id: 'italic', label: '斜体', icon: Italic, command: 'italic' },
-  { id: 'underline', label: '下划线', icon: Underline, command: 'underline' },
-  { id: 'h1', label: '一级标题', icon: Heading1, command: 'formatBlock', value: 'H1' },
-  { id: 'h2', label: '二级标题', icon: Heading2, command: 'formatBlock', value: 'H2' },
-  { id: 'body', label: '正文', icon: Type, command: 'formatBlock', value: 'P' },
-  { id: 'ul', label: '无序列表', icon: List, command: 'insertUnorderedList' },
-  { id: 'ol', label: '有序列表', icon: ListOrdered, command: 'insertOrderedList' },
-  { id: 'left', label: '左对齐', icon: AlignLeft, command: 'justifyLeft' },
-  { id: 'center', label: '居中', icon: AlignCenter, command: 'justifyCenter' },
-  { id: 'right', label: '右对齐', icon: AlignRight, command: 'justifyRight' },
-]
+// 卸载钩子按注册顺序执行：先补写草稿，useEditor 内部钩子随后销毁编辑器实例，
+// 否则 flushDraft 拿到的已是销毁后的 editor。
+onBeforeUnmount(() => {
+  window.removeEventListener('beforeunload', flushDraft)
+  if (saveTimer) {
+    clearTimeout(saveTimer)
+    saveTimer = null
+  }
+  flushDraft()
+})
+
+const editor = useEditor({
+  content: initialDraft?.content ?? '',
+  extensions: [
+    StarterKit.configure({
+      heading: { levels: [1, 2, 3] },
+      // 编辑态下点击链接不应跳转（Tauri 窗口里会直接导航走）
+      link: { openOnClick: false },
+    }),
+    Placeholder.configure({ placeholder: '开始写作，或让 Lightr Agent 帮你起草…' }),
+    TextAlign.configure({ types: ['heading', 'paragraph'] }),
+    TableKit.configure({ table: { resizable: true } }),
+  ],
+  editorProps: {
+    attributes: {
+      class: 'doc-editor min-h-[560px] text-body text-neutral-800 outline-none',
+      role: 'textbox',
+      'aria-multiline': 'true',
+      'aria-label': '文档正文',
+      spellcheck: 'false',
+    },
+  },
+  onTransaction: () => {
+    transactionTick.value += 1
+  },
+  onUpdate: () => {
+    scheduleSave()
+  },
+})
+
+const wordCount = computed(() => {
+  // getText() 不是响应式的，依赖事务计数才能在输入后重新计算
+  void transactionTick.value
+  const text = editor.value?.getText() ?? ''
+  return text.replace(/\s/g, '').length
+})
 
 const saveLabel = computed(() => {
   if (saveState.value === 'saving') return '保存中…'
@@ -68,45 +155,51 @@ const saveLabel = computed(() => {
   return '本地草稿'
 })
 
-function isDocDraft(value: unknown): value is DocDraft {
+function isJsonContent(value: unknown): value is JSONContent {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  // Tiptap 草稿根节点必须是 doc；其他结构交给编辑器自身安全回退
+  return (value as JSONContent).type === 'doc'
+}
+
+function isOfficeDocDraft(value: unknown): value is OfficeDocDraft {
   if (!value || typeof value !== 'object') return false
-  const draft = value as Partial<DocDraft>
+  const draft = value as Partial<OfficeDocDraft>
   return (
+    draft.version === 1 &&
     typeof draft.title === 'string' &&
-    typeof draft.html === 'string' &&
-    typeof draft.updatedAt === 'number'
+    typeof draft.updatedAt === 'number' &&
+    isJsonContent(draft.content)
   )
 }
 
-function loadDraft(): DocDraft | null {
+function loadDraft(): OfficeDocDraft | null {
   try {
     const raw = localStorage.getItem(DRAFT_KEY)
     if (!raw) return null
     const parsed: unknown = JSON.parse(raw)
-    return isDocDraft(parsed) ? parsed : null
+    return isOfficeDocDraft(parsed) ? parsed : null
   } catch {
     return null
   }
 }
 
-function updateCount(): void {
-  const text = editorEl.value?.innerText ?? ''
-  wordCount.value = text.replace(/\s/g, '').length
-}
-
 function persistDraft(): void {
-  const draft: DocDraft = {
+  const current = editor.value
+  if (!current) return
+  const draft: OfficeDocDraft = {
+    version: 1,
     title: title.value.trim() || '未命名文档',
-    html: editorEl.value?.innerHTML ?? '',
+    content: current.getJSON(),
     updatedAt: Date.now(),
   }
   try {
     localStorage.setItem(DRAFT_KEY, JSON.stringify(draft))
     saveState.value = 'saved'
+    dirty = false
   } catch {
+    // 写入失败（隐私模式 / 配额）时保留 dirty，卸载时还能再试一次
     saveState.value = 'idle'
   }
-  dirty = false
   if (saveTimer) {
     clearTimeout(saveTimer)
     saveTimer = null
@@ -120,50 +213,153 @@ function scheduleSave(): void {
   saveTimer = setTimeout(persistDraft, 400)
 }
 
-/** 窗口关闭 / 组件卸载前补写防抖窗口内的编辑（AC7：重开窗口恢复草稿） */
 function flushDraft(): void {
   if (!dirty) return
   persistDraft()
 }
 
-function runAction(action: FormatAction): void {
-  editorEl.value?.focus()
-  document.execCommand(action.command, false, action.value)
-  updateCount()
-  scheduleSave()
+function isActionActive(action: ToolbarAction): boolean {
+  // 读取事务计数，建立渲染依赖；否则 Tiptap 事务不会触发工具栏重绘。
+  void transactionTick.value
+  const current = editor.value
+  if (!current) return false
+  switch (action.id) {
+    case 'bold':
+      return current.isActive('bold')
+    case 'italic':
+      return current.isActive('italic')
+    case 'underline':
+      return current.isActive('underline')
+    case 'strike':
+      return current.isActive('strike')
+    case 'h1':
+      return current.isActive('heading', { level: 1 })
+    case 'h2':
+      return current.isActive('heading', { level: 2 })
+    case 'h3':
+      return current.isActive('heading', { level: 3 })
+    case 'paragraph':
+      return current.isActive('paragraph')
+    case 'bulletList':
+      return current.isActive('bulletList')
+    case 'orderedList':
+      return current.isActive('orderedList')
+    case 'blockquote':
+      return current.isActive('blockquote')
+    case 'codeBlock':
+      return current.isActive('codeBlock')
+    case 'alignLeft':
+      return current.isActive({ textAlign: 'left' })
+    case 'alignCenter':
+      return current.isActive({ textAlign: 'center' })
+    case 'alignRight':
+      return current.isActive({ textAlign: 'right' })
+    case 'link':
+      return current.isActive('link')
+    default:
+      return false
+  }
 }
 
-/** 工具栏按钮按下时不抢走编辑区焦点/选区，否则格式命令作用不到选中文本 */
-function keepEditorSelection(): void {
-  // 空实现：仅借 mousedown.prevent 阻止默认的焦点转移
+function runAction(action: ToolbarAction): void {
+  const current = editor.value
+  if (!current) return
+  const chain = current.chain().focus()
+  switch (action.id) {
+    case 'undo':
+      chain.undo().run()
+      return
+    case 'redo':
+      chain.redo().run()
+      return
+    case 'bold':
+      chain.toggleBold().run()
+      return
+    case 'italic':
+      chain.toggleItalic().run()
+      return
+    case 'underline':
+      chain.toggleUnderline().run()
+      return
+    case 'strike':
+      chain.toggleStrike().run()
+      return
+    case 'h1':
+      chain.toggleHeading({ level: 1 }).run()
+      return
+    case 'h2':
+      chain.toggleHeading({ level: 2 }).run()
+      return
+    case 'h3':
+      chain.toggleHeading({ level: 3 }).run()
+      return
+    case 'paragraph':
+      chain.setParagraph().run()
+      return
+    case 'bulletList':
+      chain.toggleBulletList().run()
+      return
+    case 'orderedList':
+      chain.toggleOrderedList().run()
+      return
+    case 'blockquote':
+      chain.toggleBlockquote().run()
+      return
+    case 'codeBlock':
+      chain.toggleCodeBlock().run()
+      return
+    case 'horizontalRule':
+      chain.setHorizontalRule().run()
+      return
+    case 'alignLeft':
+      chain.setTextAlign('left').run()
+      return
+    case 'alignCenter':
+      chain.setTextAlign('center').run()
+      return
+    case 'alignRight':
+      chain.setTextAlign('right').run()
+      return
+    case 'link': {
+      const previous = current.getAttributes('link').href
+      const href = window.prompt('输入链接 URL', typeof previous === 'string' ? previous : 'https://')
+      if (href === null) return
+      if (href.trim() === '') {
+        chain.extendMarkRange('link').unsetLink().run()
+        return
+      }
+      chain.extendMarkRange('link').setLink({ href: href.trim() }).run()
+      return
+    }
+    case 'table':
+      chain.insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()
+      return
+  }
 }
 
-function onEditorInput(): void {
-  updateCount()
-  scheduleSave()
+async function exportWord(): Promise<void> {
+  const current = editor.value
+  if (!current || exporting.value) return
+  exporting.value = true
+  try {
+    const blob = await buildDocxBlob({
+      version: 1,
+      title: title.value.trim() || '未命名文档',
+      content: current.getJSON(),
+      updatedAt: Date.now(),
+    })
+    downloadBlob(blob, docxFilename(title.value))
+    message.success('已导出 Word 文档')
+  } catch (e) {
+    message.error(`导出失败：${e instanceof Error ? e.message : String(e)}`)
+  } finally {
+    exporting.value = false
+  }
 }
 
-onMounted(async () => {
+onMounted(() => {
   // 关闭独立窗口时 Vue 卸载钩子不保证执行，补一层 beforeunload 落盘
   window.addEventListener('beforeunload', flushDraft)
-  const draft = loadDraft()
-  if (draft) {
-    title.value = draft.title || '未命名文档'
-  }
-  await nextTick()
-  if (editorEl.value && draft) {
-    editorEl.value.innerHTML = draft.html
-  }
-  updateCount()
-})
-
-onBeforeUnmount(() => {
-  window.removeEventListener('beforeunload', flushDraft)
-  if (saveTimer) {
-    clearTimeout(saveTimer)
-    saveTimer = null
-  }
-  flushDraft()
 })
 </script>
 
@@ -178,16 +374,25 @@ onBeforeUnmount(() => {
         @input="scheduleSave"
       />
       <span class="shrink-0 text-caption text-neutral-500">{{ saveLabel }}</span>
+      <button
+        class="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-surface-raised px-2.5 py-1.5 text-caption font-medium text-neutral-700 transition-colors hover:bg-surface-hover hover:text-neutral-900 disabled:cursor-not-allowed disabled:opacity-40"
+        :disabled="exporting"
+        @click="exportWord"
+      >
+        <FileDown class="h-3.5 w-3.5" />
+        {{ exporting ? '导出中…' : '导出 Word' }}
+      </button>
     </div>
 
-    <div class="flex h-10 shrink-0 items-center gap-0.5 border-b border-line-subtle bg-surface-raised px-3">
+    <div class="flex h-10 shrink-0 items-center gap-0.5 overflow-x-auto border-b border-line-subtle bg-surface-raised px-3">
       <button
-        v-for="action in formatActions"
+        v-for="action in toolbarActions"
         :key="action.id"
-        class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-surface-hover hover:text-neutral-900"
+        class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-surface-hover hover:text-neutral-900"
+        :class="isActionActive(action) ? 'bg-surface-active text-neutral-900' : 'text-neutral-500'"
         :title="action.label"
         :aria-label="action.label"
-        @mousedown.prevent="keepEditorSelection"
+        @mousedown.prevent
         @click="runAction(action)"
       >
         <component :is="action.icon" class="h-4 w-4" />
@@ -196,35 +401,32 @@ onBeforeUnmount(() => {
 
     <div class="min-h-0 flex-1 overflow-auto px-8 py-8">
       <div class="mx-auto min-h-[720px] w-full max-w-[820px] rounded-card border border-line-subtle bg-surface-raised px-16 py-14 shadow-elev-1">
-        <div
-          ref="editorEl"
-          class="doc-editor min-h-[560px] text-body text-neutral-800 outline-none"
-          contenteditable="true"
-          role="textbox"
-          aria-multiline="true"
-          aria-label="文档正文"
-          data-placeholder="开始写作，或让 Lightr Agent 帮你起草…"
-          spellcheck="false"
-          @input="onEditorInput"
-        />
+        <EditorContent :editor="editor" />
       </div>
     </div>
 
     <footer class="flex h-8 shrink-0 items-center justify-between border-t border-line-subtle bg-surface-raised px-4 text-caption text-neutral-500">
-      <span>文档模式 · 轻量可视化编辑器</span>
+      <span>文档模式 · Tiptap 富文本编辑器</span>
       <span class="tnum">{{ wordCount }} 字</span>
     </footer>
   </section>
 </template>
 
 <style scoped>
-.doc-editor:empty::before {
+:deep(.doc-editor) {
+  min-height: 560px;
+  outline: none;
+}
+
+:deep(.doc-editor p.is-editor-empty:first-child::before) {
   content: attr(data-placeholder);
+  float: left;
+  height: 0;
   color: var(--color-neutral-400);
   pointer-events: none;
 }
 
-.doc-editor :deep(h1) {
+:deep(.doc-editor h1) {
   margin: 1.2em 0 0.5em;
   font-size: 28px;
   line-height: 1.35;
@@ -232,7 +434,7 @@ onBeforeUnmount(() => {
   color: var(--color-neutral-900);
 }
 
-.doc-editor :deep(h2) {
+:deep(.doc-editor h2) {
   margin: 1em 0 0.45em;
   font-size: 22px;
   line-height: 1.4;
@@ -240,19 +442,117 @@ onBeforeUnmount(() => {
   color: var(--color-neutral-900);
 }
 
-.doc-editor :deep(p) {
+:deep(.doc-editor h3) {
+  margin: 0.9em 0 0.4em;
+  font-size: 18px;
+  line-height: 1.45;
+  font-weight: 600;
+  color: var(--color-neutral-900);
+}
+
+:deep(.doc-editor p) {
   margin: 0.55em 0;
   line-height: 1.8;
 }
 
-.doc-editor :deep(ul),
-.doc-editor :deep(ol) {
+:deep(.doc-editor ul),
+:deep(.doc-editor ol) {
   margin: 0.6em 0;
   padding-left: 1.6em;
 }
 
-.doc-editor :deep(li) {
+:deep(.doc-editor li) {
   margin: 0.25em 0;
   line-height: 1.8;
+}
+
+:deep(.doc-editor blockquote) {
+  margin: 0.8em 0;
+  border-left: 3px solid var(--color-line-strong);
+  padding-left: 1em;
+  color: var(--color-neutral-600);
+}
+
+:deep(.doc-editor pre) {
+  margin: 0.8em 0;
+  overflow-x: auto;
+  border-radius: 8px;
+  background: var(--color-surface-panel);
+  padding: 0.8em 1em;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+:deep(.doc-editor code) {
+  border-radius: 4px;
+  background: var(--color-surface-panel);
+  padding: 0.1em 0.3em;
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+}
+
+:deep(.doc-editor pre code) {
+  background: transparent;
+  padding: 0;
+}
+
+:deep(.doc-editor hr) {
+  margin: 1.4em 0;
+  border: 0;
+  border-top: 1px solid var(--color-line);
+}
+
+:deep(.doc-editor table) {
+  width: 100%;
+  margin: 0.9em 0;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+:deep(.doc-editor .tableWrapper) {
+  overflow-x: auto;
+}
+
+:deep(.doc-editor .column-resize-handle) {
+  position: absolute;
+  top: 0;
+  bottom: -2px;
+  width: 2px;
+  background-color: var(--color-line-strong);
+  pointer-events: none;
+}
+
+:deep(.doc-editor.resize-cursor) {
+  cursor: col-resize;
+}
+
+:deep(.doc-editor .selectedCell::after) {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: var(--color-surface-active);
+  content: '';
+  pointer-events: none;
+}
+
+:deep(.doc-editor th),
+:deep(.doc-editor td) {
+  position: relative;
+  min-width: 1em;
+  border: 1px solid var(--color-line);
+  padding: 0.4em 0.6em;
+  vertical-align: top;
+}
+
+:deep(.doc-editor th) {
+  background: var(--color-surface-panel);
+  font-weight: 600;
+  text-align: left;
+}
+
+:deep(.doc-editor a) {
+  color: var(--color-blue-600);
+  text-decoration: underline;
 }
 </style>
