@@ -3,7 +3,7 @@
 // 同一 SFC 服务 /office-window（桌面独立窗口）与 /office（浏览器回退）。
 import { defineAsyncComponent, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ArrowLeft, Bot, FileText } from 'lucide-vue-next'
+import { ArrowLeft, FileText } from 'lucide-vue-next'
 import WindowControls from '../coding/components/WindowControls.vue'
 import OfficeSidebar from './components/OfficeSidebar.vue'
 import WordEditor from './components/WordEditor.vue'
@@ -57,23 +57,7 @@ function goHome(): void {
       </main>
       <OfficeAiPanel v-if="mode === 'doc'" mode="doc" />
       <OfficeAiPanel v-else-if="mode === 'slide'" mode="slide" />
-      <aside v-else class="flex w-80 shrink-0 flex-col border-l border-line-subtle bg-surface-panel">
-        <div class="flex h-12 shrink-0 items-center gap-2 border-b border-line-subtle px-4">
-          <Bot class="h-4 w-4 text-neutral-500" />
-          <span class="text-title-sm font-semibold text-neutral-900">Lightr Agent</span>
-          <span class="ml-auto rounded-md bg-surface-raised px-1.5 py-0.5 text-micro text-neutral-500">
-            下一阶段
-          </span>
-        </div>
-        <div class="p-4">
-          <div class="rounded-card border border-line-subtle bg-surface-raised p-3 shadow-elev-1">
-            <p class="text-body-sm font-medium text-neutral-800">表格 AI 工具</p>
-            <p class="mt-2 text-caption leading-5 text-neutral-500">
-              当前文档与演示模式支持 Agent 读取与修改。表格的结构化工具将在下一阶段接入。
-            </p>
-          </div>
-        </div>
-      </aside>
+      <OfficeAiPanel v-else mode="sheet" />
     </div>
   </div>
 </template>

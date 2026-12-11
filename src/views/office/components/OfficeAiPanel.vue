@@ -5,10 +5,14 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useMessage } from 'naive-ui'
 import { Bot, LoaderCircle, Send, Sparkles, Square } from 'lucide-vue-next'
 import { useOfficeAgent } from '../../../composables/useOfficeAgent'
-import { hasActiveOfficeDocument, hasActiveSlideDeck } from '../../../services/officeService'
+import {
+  hasActiveOfficeDocument,
+  hasActiveSheet,
+  hasActiveSlideDeck,
+} from '../../../services/officeService'
 import { isTauri } from '../../../utils/isTauri'
 
-const props = defineProps<{ mode?: 'doc' | 'slide' }>()
+const props = defineProps<{ mode?: 'doc' | 'slide' | 'sheet' }>()
 const mode = props.mode ?? 'doc'
 const toast = useMessage()
 // 新 WebView 首次 setup 可能早于 Tauri internals 注入，挂载后再确认一次。
@@ -23,13 +27,18 @@ const { status, messages, toolStatus, send, stop } = useOfficeAgent(mode)
 const quickActions =
   mode === 'slide'
     ? ['生成标题页', '添加要点页', '精简文案', '调整版式']
-    : ['生成大纲', '润色全文', '扩写选中内容', '检查错别字']
+    : mode === 'sheet'
+      ? ['汇总 B 列', '新增汇总行', '生成图表数据', '检查空值']
+      : ['生成大纲', '润色全文', '扩写选中内容', '检查错别字']
 
-const panelTitle = mode === 'slide' ? '演示创作助手' : 'Office 创作助手'
+const panelTitle =
+  mode === 'slide' ? '演示创作助手' : mode === 'sheet' ? '表格创作助手' : 'Office 创作助手'
 const panelDescription =
   mode === 'slide'
     ? '让 Lightr Agent 读取当前幻灯片，生成标题页、要点页或调整文案与版式。修改会直接落到画布。'
-    : '让 Lightr Agent 读取当前文档、起草内容、调整结构或润色文字。修改会直接落到编辑器。'
+    : mode === 'sheet'
+      ? '让 Lightr Agent 读取当前工作表，写入数据、补公式结果或整理汇总。修改会直接落到表格。'
+      : '让 Lightr Agent 读取当前文档、起草内容、调整结构或润色文字。修改会直接落到编辑器。'
 
 const statusLabel = computed(() => {
   switch (status.value) {
@@ -62,9 +71,20 @@ async function submit(): Promise<void> {
   if (status.value === 'generating') return
   const text = prompt.value.trim()
   if (!text) return
-  const active = mode === 'slide' ? await hasActiveSlideDeck() : await hasActiveOfficeDocument()
+  const active =
+    mode === 'slide'
+      ? await hasActiveSlideDeck()
+      : mode === 'sheet'
+        ? await hasActiveSheet()
+        : await hasActiveOfficeDocument()
   if (!active) {
-    toast.warning(mode === 'slide' ? '请先打开演示文稿，注册当前幻灯片' : '请先在文档中写入内容，注册当前文档')
+    toast.warning(
+      mode === 'slide'
+        ? '请先打开演示文稿，注册当前幻灯片'
+        : mode === 'sheet'
+          ? '请先打开表格，注册当前工作表'
+          : '请先在文档中写入内容，注册当前文档',
+    )
     return
   }
   prompt.value = ''
@@ -150,7 +170,13 @@ watch(
         <textarea
           v-model="prompt"
           class="field-focus min-h-[72px] w-full resize-none rounded-md border border-transparent bg-transparent px-1.5 py-1 text-body text-neutral-800 outline-none placeholder:text-neutral-400"
-          :placeholder="mode === 'slide' ? '描述你想生成的演示内容，或让 Agent 修改当前幻灯片…' : '描述你想写的内容，或让 Agent 修改当前文档…'"
+          :placeholder="
+            mode === 'slide'
+              ? '描述你想生成的演示内容，或让 Agent 修改当前幻灯片…'
+              : mode === 'sheet'
+                ? '描述你想整理的数据，或让 Agent 修改当前工作表…'
+                : '描述你想写的内容，或让 Agent 修改当前文档…'
+          "
           @keydown.enter.exact.prevent="submit"
         />
         <div class="mt-1 flex items-center justify-between">

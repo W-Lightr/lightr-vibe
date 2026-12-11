@@ -5,7 +5,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import type { JSONContent } from '@tiptap/core'
-import type { SlideDeckSnapshot, SlidePage } from '../types/office'
+import type { SheetSnapshot, SlideDeckSnapshot, SlidePage } from '../types/office'
 import { isTauri } from '../utils/isTauri'
 
 export interface OfficeDocumentSnapshot {
@@ -83,4 +83,39 @@ export async function onSlideDeckUpdated(
 ): Promise<UnlistenFn | null> {
   if (!isTauri()) return null
   return listen<SlideDeckSnapshot>('office://slides', (event) => handler(event.payload))
+}
+
+/** 注册当前工作表快照（表格模式挂载时调用） */
+export async function registerSheetSnapshot(
+  sheetId: string,
+  sheetName: string,
+  values: unknown[][],
+): Promise<void> {
+  if (!isTauri()) return
+  await invoke('sheet_sync_register', { sheetId, sheetName, values })
+}
+
+/** 同步工作表最新数据（Agent 读取/修改用） */
+export async function updateSheetSnapshot(
+  sheetId: string,
+  sheetName: string,
+  values: unknown[][],
+): Promise<void> {
+  if (!isTauri()) return
+  await invoke('sheet_sync_update', { sheetId, sheetName, values })
+}
+
+/** 是否已有活动工作表（发送前门禁） */
+export async function hasActiveSheet(): Promise<boolean> {
+  if (!isTauri()) return false
+  const state = await invoke<SheetSnapshot | null>('sheet_sync_active')
+  return !!state
+}
+
+/** 订阅 Agent 修改后的工作表快照 */
+export async function onSheetUpdated(
+  handler: (snapshot: SheetSnapshot) => void,
+): Promise<UnlistenFn | null> {
+  if (!isTauri()) return null
+  return listen<SheetSnapshot>('office://sheet', (event) => handler(event.payload))
 }

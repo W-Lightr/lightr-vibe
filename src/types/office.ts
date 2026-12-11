@@ -39,6 +39,14 @@ export interface SlideDeckSnapshot {
   updatedAt: number
 }
 
+/** 活动工作表快照：values 为二维数组，行列从 0 开始 */
+export interface SheetSnapshot {
+  sheetId: string
+  sheetName: string
+  values: unknown[][]
+  updatedAt: number
+}
+
 export interface OfficeModeOption {
   value: OfficeMode
   label: string

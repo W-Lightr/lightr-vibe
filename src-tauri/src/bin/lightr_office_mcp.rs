@@ -86,7 +86,12 @@ fn handle_line(message: &serde_json::Value, args: &Args) -> Option<serde_json::V
             let name = params.get("name").and_then(|value| value.as_str()).unwrap_or("");
             if !matches!(
                 name,
-                "office_get_document" | "office_apply_ops" | "slide_get" | "slide_apply_ops"
+                "office_get_document"
+                    | "office_apply_ops"
+                    | "slide_get"
+                    | "slide_apply_ops"
+                    | "sheet_get_values"
+                    | "sheet_apply_cells"
             ) {
                 return Some(err(&id, -32602, &format!("unknown tool: {name}")));
             }
@@ -225,6 +230,39 @@ fn tool_defs() -> Vec<serde_json::Value> {
                                 "patch": { "type": "object" },
                                 "slides": { "type": "array" },
                                 "activeSlideId": { "type": "string" }
+                            }
+                        }
+                    }
+                }
+            }
+        }),
+        serde_json::json!({
+            "name": "sheet_get_values",
+            "description": "Read the current worksheet JSON: { sheetId, sheetName, values: [[...]] } where row/col are 0-based. Call this before editing so you know cell positions.",
+            "inputSchema": { "type": "object", "properties": {} }
+        }),
+        serde_json::json!({
+            "name": "sheet_apply_cells",
+            "description": "Apply structured cell operations to the current worksheet. Ops: set_cell {row,col,value}, set_range {startRow,startCol,values}, append_row {values}, replace_values {values}, clear_range {startRow,startCol,endRow,endCol}. Returns the updated sheet JSON.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["ops"],
+                "properties": {
+                    "ops": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": ["op"],
+                            "properties": {
+                                "op": { "type": "string", "enum": ["set_cell", "set_range", "append_row", "replace_values", "clear_range"] },
+                                "row": { "type": "integer", "minimum": 0 },
+                                "col": { "type": "integer", "minimum": 0 },
+                                "value": {},
+                                "startRow": { "type": "integer", "minimum": 0 },
+                                "startCol": { "type": "integer", "minimum": 0 },
+                                "endRow": { "type": "integer", "minimum": 0 },
+                                "endCol": { "type": "integer", "minimum": 0 },
+                                "values": { "type": "array" }
                             }
                         }
                     }

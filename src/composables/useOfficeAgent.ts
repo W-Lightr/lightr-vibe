@@ -9,7 +9,7 @@ import { createId } from '../utils/id'
 import type { AcpUpdateEvent } from '../types/acp'
 
 export type OfficeAgentStatus = 'idle' | 'connecting' | 'ready' | 'generating' | 'error'
-export type OfficeAgentMode = 'doc' | 'slide'
+export type OfficeAgentMode = 'doc' | 'slide' | 'sheet'
 
 export interface OfficeAgentMessage {
   id: string
@@ -27,6 +27,11 @@ const SYSTEM_PROMPTS: Record<OfficeAgentMode, string> = {
     '你正在编辑 Lightr 的演示文稿。请先调用 slide_get 读取当前 slides JSON，' +
     '再用 slide_apply_ops 修改。slideIndex / elementIndex 从 0 开始；不要编造不存在的页或元素。' +
     '常用 op：set_slide_text、set_slide_element、add_text、add_slide、delete_slide。' +
+    '用户请求：',
+  sheet:
+    '你正在编辑 Lightr 的表格。请先调用 sheet_get_values 读取当前工作表二维数组，' +
+    '再用 sheet_apply_cells 修改。row / col 从 0 开始；不要编造不存在的行列。' +
+    '常用 op：set_cell、set_range、append_row、replace_values、clear_range。' +
     '用户请求：',
 }
 

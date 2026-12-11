@@ -31,10 +31,22 @@ pub struct SlideDeckState {
     pub updated_at: u64,
 }
 
+/// 活动工作表快照：values 为二维 JSON 数组。
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SheetState {
+    pub sheet_id: String,
+    pub sheet_name: String,
+    pub values: Value,
+    pub updated_at: u64,
+}
+
 static DOCS: OnceLock<Mutex<HashMap<String, OfficeDocumentState>>> = OnceLock::new();
 static ACTIVE_DOC: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 static SLIDES: OnceLock<Mutex<HashMap<String, SlideDeckState>>> = OnceLock::new();
 static ACTIVE_SLIDES: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+static SHEETS: OnceLock<Mutex<HashMap<String, SheetState>>> = OnceLock::new();
+static ACTIVE_SHEET: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 
 fn docs() -> &'static Mutex<HashMap<String, OfficeDocumentState>> {
     DOCS.get_or_init(|| Mutex::new(HashMap::new()))
@@ -50,6 +62,14 @@ fn slide_decks() -> &'static Mutex<HashMap<String, SlideDeckState>> {
 
 fn active_slide_deck() -> &'static Mutex<Option<String>> {
     ACTIVE_SLIDES.get_or_init(|| Mutex::new(None))
+}
+
+fn sheets() -> &'static Mutex<HashMap<String, SheetState>> {
+    SHEETS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn active_sheet() -> &'static Mutex<Option<String>> {
+    ACTIVE_SHEET.get_or_init(|| Mutex::new(None))
 }
 
 fn now_ms() -> u64 {
@@ -585,6 +605,184 @@ pub fn office_doc_apply_ops(
     apply_ops_and_emit(&app, doc_id, &ops)
 }
 
+fn active_sheet_id() -> Option<String> {
+    active_sheet()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+}
+
+fn set_active_sheet(sheet_id: &str) {
+    *active_sheet()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(sheet_id.to_string());
+}
+
+/// 是否有活动工作表注册（用于给 Lightr Agent 注入 office MCP）。
+pub fn has_active_sheet() -> bool {
+    active_sheet_id().is_some()
+}
+
+fn sheet_state_for(sheet_id: &str) -> Option<SheetState> {
+    sheets()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(sheet_id)
+        .cloned()
+}
+
+fn active_sheet_state() -> Option<SheetState> {
+    let sheet_id = active_sheet_id()?;
+    sheet_state_for(&sheet_id)
+}
+
+fn rows_from_value(value: &Value) -> Result<Vec<Vec<Value>>, String> {
+    let rows = value.as_array().ok_or_else(|| "values 必须是二维数组".to_string())?;
+    rows.iter()
+        .map(|row| {
+            row.as_array()
+                .cloned()
+                .ok_or_else(|| "values 每行必须是数组".to_string())
+        })
+        .collect()
+}
+
+fn value_from_rows(rows: Vec<Vec<Value>>) -> Value {
+    Value::Array(rows.into_iter().map(Value::Array).collect())
+}
+
+fn ensure_size(rows: &mut Vec<Vec<Value>>, row: usize, col: usize) {
+    while rows.len() <= row {
+        rows.push(Vec::new());
+    }
+    for current in rows.iter_mut() {
+        while current.len() <= col {
+            current.push(Value::Null);
+        }
+    }
+}
+
+fn apply_sheet_ops(state: &mut SheetState, ops: &[Value]) -> Result<Vec<String>, String> {
+    let mut rows = rows_from_value(&state.values)?;
+    let mut summaries = Vec::new();
+    for op in ops {
+        let kind = op
+            .get("op")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "sheet op 缺少 op 字段".to_string())?;
+        match kind {
+            "set_cell" => {
+                let row = op
+                    .get("row")
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| "set_cell 缺少 row".to_string())? as usize;
+                let col = op
+                    .get("col")
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| "set_cell 缺少 col".to_string())? as usize;
+                let value = op.get("value").cloned().unwrap_or(Value::Null);
+                ensure_size(&mut rows, row, col);
+                rows[row][col] = value;
+                summaries.push(format!("已设置单元格 ({row}, {col})"));
+            }
+            "set_range" => {
+                let start_row = op
+                    .get("startRow")
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| "set_range 缺少 startRow".to_string())? as usize;
+                let start_col = op
+                    .get("startCol")
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| "set_range 缺少 startCol".to_string())? as usize;
+                let values = op
+                    .get("values")
+                    .ok_or_else(|| "set_range 缺少 values".to_string())
+                    .and_then(rows_from_value)?;
+                for (r, row_values) in values.iter().enumerate() {
+                    for (c, value) in row_values.iter().enumerate() {
+                        ensure_size(&mut rows, start_row + r, start_col + c);
+                        rows[start_row + r][start_col + c] = value.clone();
+                    }
+                }
+                summaries.push("已写入区域".to_string());
+            }
+            "append_row" => {
+                let values = op
+                    .get("values")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .ok_or_else(|| "append_row 缺少 values".to_string())?;
+                rows.push(values);
+                summaries.push("已追加一行".to_string());
+            }
+            "replace_values" => {
+                rows = op
+                    .get("values")
+                    .ok_or_else(|| "replace_values 缺少 values".to_string())
+                    .and_then(rows_from_value)?;
+                summaries.push("已替换整个工作表".to_string());
+            }
+            "clear_range" => {
+                let start_row = op
+                    .get("startRow")
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| "clear_range 缺少 startRow".to_string())? as usize;
+                let start_col = op
+                    .get("startCol")
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| "clear_range 缺少 startCol".to_string())? as usize;
+                let end_row = op
+                    .get("endRow")
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| "clear_range 缺少 endRow".to_string())? as usize;
+                let end_col = op
+                    .get("endCol")
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| "clear_range 缺少 endCol".to_string())? as usize;
+                if end_row < start_row || end_col < start_col {
+                    return Err("clear_range 范围非法".to_string());
+                }
+                for row in start_row..=end_row {
+                    for col in start_col..=end_col {
+                        ensure_size(&mut rows, row, col);
+                        rows[row][col] = Value::Null;
+                    }
+                }
+                summaries.push("已清空区域".to_string());
+            }
+            other => return Err(format!("不支持的 sheet op：{other}")),
+        }
+    }
+    state.values = value_from_rows(rows);
+    state.updated_at = now_ms();
+    Ok(summaries)
+}
+
+fn apply_sheet_ops_and_emit(
+    app: &AppHandle,
+    sheet_id: Option<String>,
+    ops: &Value,
+) -> Result<SheetState, String> {
+    let sheet_id = sheet_id
+        .or_else(active_sheet_id)
+        .ok_or_else(|| "没有打开的工作表".to_string())?;
+    let ops = ops
+        .as_array()
+        .ok_or_else(|| "ops 必须是数组".to_string())?
+        .clone();
+    let mut state = sheet_state_for(&sheet_id).ok_or_else(|| format!("sheet 不存在：{sheet_id}"))?;
+    apply_sheet_ops(&mut state, &ops)?;
+    {
+        let mut map = sheets()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        map.insert(sheet_id.clone(), state.clone());
+    }
+    set_active_sheet(&sheet_id);
+    let _ = app.emit("office://sheet", &state);
+    Ok(state)
+}
+
 #[tauri::command]
 pub fn slide_deck_register(
     deck_id: String,
@@ -633,6 +831,54 @@ pub fn slide_deck_apply_ops(
     apply_slide_ops_and_emit(&app, deck_id, &ops)
 }
 
+#[tauri::command]
+pub fn sheet_sync_register(
+    sheet_id: String,
+    sheet_name: String,
+    values: Value,
+) -> Result<SheetState, String> {
+    if !values.is_array() {
+        return Err("values 必须是二维数组".to_string());
+    }
+    let state = SheetState {
+        sheet_id: sheet_id.clone(),
+        sheet_name,
+        values,
+        updated_at: now_ms(),
+    };
+    {
+        let mut map = sheets()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        map.insert(sheet_id.clone(), state.clone());
+    }
+    set_active_sheet(&sheet_id);
+    Ok(state)
+}
+
+#[tauri::command]
+pub fn sheet_sync_update(
+    sheet_id: String,
+    sheet_name: String,
+    values: Value,
+) -> Result<SheetState, String> {
+    sheet_sync_register(sheet_id, sheet_name, values)
+}
+
+#[tauri::command]
+pub fn sheet_sync_active() -> Option<SheetState> {
+    active_sheet_state()
+}
+
+#[tauri::command]
+pub fn sheet_apply_cells(
+    app: AppHandle,
+    sheet_id: Option<String>,
+    ops: Value,
+) -> Result<SheetState, String> {
+    apply_sheet_ops_and_emit(&app, sheet_id, &ops)
+}
+
 /// lightr-office 伴生 MCP 的工具实现。返回 MCP tool result 形状。
 pub fn call_tool(app: &AppHandle, tool: &str, arguments: &Value) -> Value {
     let result: Result<Value, String> = match tool {
@@ -650,6 +896,14 @@ pub fn call_tool(app: &AppHandle, tool: &str, arguments: &Value) -> Value {
         "slide_apply_ops" => {
             let ops = arguments.get("ops").cloned().unwrap_or(Value::Null);
             apply_slide_ops_and_emit(app, None, &ops)
+                .and_then(|state| serde_json::to_value(state).map_err(|error| error.to_string()))
+        }
+        "sheet_get_values" => active_sheet_state()
+            .ok_or_else(|| "没有打开的工作表".to_string())
+            .and_then(|state| serde_json::to_value(state).map_err(|error| error.to_string())),
+        "sheet_apply_cells" => {
+            let ops = arguments.get("ops").cloned().unwrap_or(Value::Null);
+            apply_sheet_ops_and_emit(app, None, &ops)
                 .and_then(|state| serde_json::to_value(state).map_err(|error| error.to_string()))
         }
         other => Err(format!("unknown office tool: {other}")),
@@ -749,5 +1003,40 @@ mod tests {
             .expect("delete");
         assert_eq!(state.slides.as_array().map(Vec::len), Some(1));
         assert!(apply_slide_ops(&mut state, &[json!({ "op": "delete_slide", "slideIndex": 0 })]).is_err());
+    }
+
+    fn sample_sheet_state() -> SheetState {
+        SheetState {
+            sheet_id: "sheet".into(),
+            sheet_name: "Sheet1".into(),
+            values: json!([["项目", "金额"], ["A", 100]]),
+            updated_at: 0,
+        }
+    }
+
+    #[test]
+    fn sheet_set_cell_extends_and_updates() {
+        let mut state = sample_sheet_state();
+        apply_sheet_ops(
+            &mut state,
+            &[json!({ "op": "set_cell", "row": 2, "col": 1, "value": 200 })],
+        )
+        .expect("apply");
+        assert_eq!(state.values[2][1], 200);
+    }
+
+    #[test]
+    fn sheet_set_range_and_append_row() {
+        let mut state = sample_sheet_state();
+        apply_sheet_ops(
+            &mut state,
+            &[
+                json!({ "op": "set_range", "startRow": 1, "startCol": 0, "values": [["B", 300]] }),
+                json!({ "op": "append_row", "values": ["C", 400] }),
+            ],
+        )
+        .expect("apply");
+        assert_eq!(state.values[1][0], "B");
+        assert_eq!(state.values[3][1], 400);
     }
 }

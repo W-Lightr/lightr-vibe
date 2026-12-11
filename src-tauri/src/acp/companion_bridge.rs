@@ -200,7 +200,9 @@ fn classify(wire_kind: &str) -> Option<(CompanionKind, Dispatch)> {
         "office_get_document"
         | "office_apply_ops"
         | "slide_get"
-        | "slide_apply_ops" => Some((CompanionKind::Office, Dispatch::Office)),
+        | "slide_apply_ops"
+        | "sheet_get_values"
+        | "sheet_apply_cells" => Some((CompanionKind::Office, Dispatch::Office)),
         _ => None,
     }
 }

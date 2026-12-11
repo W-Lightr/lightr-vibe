@@ -10,8 +10,15 @@ import UniverPresetSheetsCoreZhCN from '@univerjs/preset-sheets-core/locales/zh-
 import '@univerjs/preset-sheets-core/lib/index.css'
 import * as XLSX from 'xlsx'
 import { saveBlob } from '../../../services/fileSave'
+import {
+  onSheetUpdated,
+  registerSheetSnapshot,
+  updateSheetSnapshot,
+} from '../../../services/officeService'
+import type { SheetSnapshot } from '../../../types/office'
 
 const CONTAINER_ID = 'univer-sheet-container'
+const SHEET_ID = 'office-sheet'
 
 type UniverInstance = ReturnType<typeof createUniver>['univer']
 type UniverApi = ReturnType<typeof createUniver>['univerAPI']
@@ -20,8 +27,49 @@ const toast = useMessage()
 const exporting = ref(false)
 let univer: UniverInstance | null = null
 let univerAPI: UniverApi | null = null
+let syncTimer: ReturnType<typeof setTimeout> | null = null
+let unlistenSheet: (() => void) | null = null
+let commandDisposable: { dispose: () => void } | null = null
+let applyingRemote = false
 
-onMounted(() => {
+function currentSheet() {
+  return univerAPI?.getActiveWorkbook()?.getActiveSheet() ?? null
+}
+
+function syncSheet(): void {
+  if (applyingRemote) return
+  const sheet = currentSheet()
+  if (!sheet) return
+  const values = sheet.getDataRange().getValues() as unknown[][]
+  void updateSheetSnapshot(SHEET_ID, sheet.getSheetName(), values).catch(() => undefined)
+}
+
+function scheduleSync(): void {
+  if (applyingRemote) return
+  if (syncTimer) clearTimeout(syncTimer)
+  syncTimer = setTimeout(syncSheet, 400)
+}
+
+function applyRemoteSheet(snapshot: SheetSnapshot): void {
+  if (snapshot.sheetId !== SHEET_ID) return
+  const sheet = currentSheet()
+  if (!sheet) return
+  const current = sheet.getDataRange().getValues() as unknown[][]
+  if (JSON.stringify(current) === JSON.stringify(snapshot.values)) return
+  const rows = snapshot.values.length
+  const cols = Math.max(1, ...snapshot.values.map((row) => row.length))
+  applyingRemote = true
+  try {
+    const values = snapshot.values.map((row) =>
+      row.map((cell) => (cell === null ? '' : cell)),
+    ) as (string | number | boolean)[][]
+    sheet.getRange(0, 0, rows, cols).setValues(values)
+  } finally {
+    applyingRemote = false
+  }
+}
+
+onMounted(async () => {
   const created = createUniver({
     locale: LocaleType.ZH_CN,
     locales: {
@@ -40,10 +88,24 @@ onMounted(() => {
   if (sheet) {
     sheet.getRange('A1:C1').setValues([['项目', '金额', '备注']])
     sheet.getRange('A2:C2').setValues([['示例数据', 100, '可直接编辑']])
+    await registerSheetSnapshot(
+      SHEET_ID,
+      sheet.getSheetName(),
+      sheet.getDataRange().getValues() as unknown[][],
+    ).catch(() => undefined)
   }
+  commandDisposable = univerAPI.addEvent(univerAPI.Event.CommandExecuted, () => {
+    scheduleSync()
+  })
+  unlistenSheet = await onSheetUpdated(applyRemoteSheet)
 })
 
 onBeforeUnmount(() => {
+  if (syncTimer) clearTimeout(syncTimer)
+  commandDisposable?.dispose()
+  commandDisposable = null
+  unlistenSheet?.()
+  unlistenSheet = null
   univer?.dispose()
   univer = null
   univerAPI = null
