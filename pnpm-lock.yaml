@@ -77,6 +77,9 @@ importers:
       jsonc-parser:
         specifier: ^3.3.1
         version: 3.3.1
+      jszip:
+        specifier: ^3.10.2
+        version: 3.10.2
       konva:
         specifier: ^10.14.0
         version: 10.14.0

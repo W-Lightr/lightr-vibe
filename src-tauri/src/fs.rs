@@ -277,6 +277,17 @@ pub fn fs_write_text(path: String, text: String) -> Result<(), String> {
     atomic_write(&target, &text)
 }
 
+/// 读取用户通过打开对话框选择的二进制文件（docx/xlsx/pptx）。
+/// 路径来自系统对话框，与 fs_write_binary 对称，不受项目根目录限制。
+#[tauri::command]
+pub fn fs_read_binary(path: String) -> Result<Vec<u8>, String> {
+    let target = normalize_path(&path);
+    if !target.is_file() {
+        return Err(format!("文件不存在或不是普通文件: {}", target.display()));
+    }
+    fs::read(&target).map_err(|e| format!("读取文件失败: {}", e))
+}
+
 /// 保存用户通过保存对话框选择的二进制文件（docx/xlsx/pptx）。
 /// 路径来自系统保存对话框，不受项目根目录限制。
 #[tauri::command]
@@ -395,6 +406,21 @@ mod tests {
         // 不存在目录 → not-found
         let err = fs_list_dir(root.join("nope").to_string_lossy().into_owned(), root_str).unwrap_err();
         assert_eq!(err, "not-found");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn binary_read_write_roundtrip() {
+        let root = tmp_root("binary");
+        let path = root.join("nested/doc.docx");
+        let bytes: Vec<u8> = vec![0x50, 0x4b, 0x03, 0x04, 0x00, 0xff, 0x12];
+        fs_write_binary(path.to_string_lossy().into_owned(), bytes.clone()).unwrap();
+        assert_eq!(
+            fs_read_binary(path.to_string_lossy().into_owned()).unwrap(),
+            bytes
+        );
+        let missing = fs_read_binary(root.join("nope.docx").to_string_lossy().into_owned());
+        assert!(missing.is_err());
         let _ = fs::remove_dir_all(&root);
     }
 

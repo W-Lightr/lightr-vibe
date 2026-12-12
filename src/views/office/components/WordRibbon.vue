@@ -58,6 +58,7 @@ const emit = defineEmits<{
   export: []
   save: []
   find: []
+  import: []
   'update:zoom': [value: number]
   'update:autosave': [value: boolean]
   'update:showMarks': [value: boolean]
@@ -288,6 +289,7 @@ function closeMenus(): void {
         <button class="tab-file" @click.stop="fileOpen = !fileOpen">文件</button>
         <div v-if="fileOpen" class="file-menu" @click.stop>
           <button @click="emit('home'); closeMenus()">返回最近文件</button>
+          <button @click="emit('import'); closeMenus()">打开 Word 文档…</button>
           <button @click="emit('save'); closeMenus()">保存草稿</button>
           <button @click="emit('export'); closeMenus()">导出 Word</button>
         </div>

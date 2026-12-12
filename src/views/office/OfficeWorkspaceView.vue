@@ -14,9 +14,12 @@ import OfficeAiPanel from './components/OfficeAiPanel.vue'
 const SheetEditor = defineAsyncComponent(() => import('./components/SheetEditor.vue'))
 const SlideEditor = defineAsyncComponent(() => import('./components/SlideEditor.vue'))
 import { getAppWindow } from '../../utils/window'
+import { openDocx, type ImportedDocx } from '../../services/openDocx'
+import { useMessage } from 'naive-ui'
 import type { OfficeMode, OfficeView } from '../../types/office'
 
 const router = useRouter()
+const message = useMessage()
 const appWindow = getAppWindow()
 const view = ref<OfficeView>('home')
 const filter = ref<'recent' | 'starred'>('recent')
@@ -28,7 +31,22 @@ function goHome(): void {
 }
 
 function openEditor(kind: OfficeMode): void {
+  if (kind === 'doc') pendingImport.value = null
   view.value = kind
+}
+
+/** 首页「打开本地文件」：先选文件解析，再切进文档编辑器 */
+const pendingImport = ref<ImportedDocx | null>(null)
+async function importFromHome(): Promise<void> {
+  try {
+    const loaded = await openDocx()
+    if (!loaded) return
+    pendingImport.value = loaded
+    docTitle.value = loaded.title
+    view.value = 'doc'
+  } catch (error) {
+    message.error(`导入失败：${error instanceof Error ? error.message : String(error)}`)
+  }
 }
 </script>
 
@@ -73,11 +91,17 @@ function openEditor(kind: OfficeMode): void {
       <!-- 文档编辑页仿 Office：不显示文件侧栏，AI 面板在编辑器内部左侧 -->
       <OfficeSidebar v-if="view !== 'doc'" v-model:view="view" v-model:filter="filter" />
       <main class="flex min-h-0 min-w-0 flex-1 flex-col">
-        <OfficeHome v-if="view === 'home'" v-model:filter="filter" @open="openEditor" />
+        <OfficeHome
+          v-if="view === 'home'"
+          v-model:filter="filter"
+          @open="openEditor"
+          @import="importFromHome"
+        />
         <WordEditor
           v-else-if="view === 'doc'"
           v-model:title="docTitle"
-          @home="view = 'home'"
+          :initial-import="pendingImport"
+          @home="view = 'home'; pendingImport = null"
         />
         <SheetEditor v-else-if="view === 'sheet'" />
         <SlideEditor v-else-if="view === 'slide'" />

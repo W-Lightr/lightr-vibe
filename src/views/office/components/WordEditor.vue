@@ -14,13 +14,9 @@ import Superscript from '@tiptap/extension-superscript'
 import Subscript from '@tiptap/extension-subscript'
 import { ZoomIn, ZoomOut } from 'lucide-vue-next'
 import type { JSONContent } from '@tiptap/core'
-import {
-  buildDocxBlob,
-  docxFilename,
-  DEFAULT_PAGE_SETUP,
-  twipsToPx,
-} from '../../../services/officeDocx'
+import { buildDocxBlob, docxFilename, DEFAULT_PAGE_SETUP, twipsToPx } from '../../../services/officeDocx'
 import { saveBlob } from '../../../services/fileSave'
+import { openDocx, type ImportedDocx } from '../../../services/openDocx'
 import {
   onOfficeDocumentUpdated,
   registerOfficeDocument,
@@ -46,14 +42,20 @@ type SaveState = 'idle' | 'saving' | 'saved'
 
 const title = defineModel<string>('title', { default: '未命名文档' })
 const emit = defineEmits<{ home: [] }>()
+/** 首页「打开本地文件」导入的结果：挂载时消费一次，避免重复导入 */
+const props = defineProps<{ initialImport?: ImportedDocx | null }>()
 
 const message = useMessage()
 const initialDraft = loadDraft()
 if (initialDraft) title.value = initialDraft.title
 else if (!title.value) title.value = '未命名文档'
+if (props.initialImport) title.value = props.initialImport.title
 
 /** 页面几何由 setup 推导；旧草稿没有 setup 时用 A4 默认值 */
-const pageSetup = ref<PageSetup>({ ...DEFAULT_PAGE_SETUP, ...(initialDraft?.pageSetup ?? {}) })
+const pageSetup = ref<PageSetup>({
+  ...DEFAULT_PAGE_SETUP,
+  ...(props.initialImport?.pageSetup ?? initialDraft?.pageSetup ?? {}),
+})
 const pageSetupOpen = ref(false)
 const paperWidthPx = computed(() => twipsToPx(pageSetup.value.widthTwips))
 const paperHeightPx = computed(() => twipsToPx(pageSetup.value.heightTwips))
@@ -69,6 +71,8 @@ const currentIndent = computed(() => {
 
 const saveState = ref<SaveState>('idle')
 const exporting = ref(false)
+/** 导入状态：避免重复弹对话框 */
+const importing = ref(false)
 /** 自动保存开关：关闭后只标记未保存，由快速访问区的保存按钮手动落盘 */
 const autosave = ref(true)
 const showMarks = ref(false)
@@ -101,7 +105,7 @@ onBeforeUnmount(() => {
 })
 
 const editor = useEditor({
-  content: initialDraft?.content ?? '',
+  content: props.initialImport?.content ?? initialDraft?.content ?? '',
   extensions: [
     StarterKit.configure({
       heading: { levels: [1, 2, 3] },
@@ -311,6 +315,34 @@ function applyRemoteSnapshot(snapshot: OfficeDocumentSnapshot): void {
   persistDraft()
 }
 
+/** 导入 docx：整篇替换当前 Tiptap 文档 + 页面设置 + 标题 */
+async function importWord(): Promise<void> {
+  const current = editor.value
+  if (!current || importing.value) return
+  importing.value = true
+  try {
+    const loaded = await openDocx()
+    if (!loaded) return
+    current.commands.setContent(loaded.content, { emitUpdate: false })
+    title.value = loaded.title
+    pageSetup.value = loaded.pageSetup
+    // 导入后立刻落盘：关窗后草稿与导入内容一致
+    persistDraft()
+    await registerOfficeDocument(OFFICE_DOC_ID, title.value, current.getJSON()).catch(() => undefined)
+    if (loaded.skipped.length > 0) {
+      message.warning(`已导入，${loaded.skipped.join('、')}暂不支持，已跳过`)
+    } else {
+      message.success('已导入 Word 文档')
+    }
+    await nextTick()
+    measurePages()
+  } catch (error) {
+    message.error(`导入失败：${error instanceof Error ? error.message : String(error)}`)
+  } finally {
+    importing.value = false
+  }
+}
+
 function onGlobalKeydown(event: KeyboardEvent): void {
   if (event.key === 'Escape') {
     findOpen.value = false
@@ -334,6 +366,12 @@ onMounted(async () => {
     )
   }
   touchRecent('doc', title.value)
+  if (props.initialImport) {
+    persistDraft()
+    if (props.initialImport.skipped.length > 0) {
+      message.warning(`已导入，${props.initialImport.skipped.join('、')}暂不支持，已跳过`)
+    }
+  }
   measurePages()
   unlistenDocument = await onOfficeDocumentUpdated(applyRemoteSnapshot)
 })
@@ -357,6 +395,7 @@ onMounted(async () => {
       @home="emit('home')"
       @save="saveNow"
       @export="exportWord"
+      @import="importWord"
       @find="findOpen = true"
     />
 

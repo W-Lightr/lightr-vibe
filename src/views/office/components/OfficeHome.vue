@@ -3,13 +3,13 @@
 // why: 进入独立窗口先看到「最近 / 收藏」而不是直接落到空白编辑器，
 // 三类文档与最近记录都在这一页完成选择。
 import { computed, ref } from 'vue'
-import { Clock3, FileText, Presentation, Search, Star, Table2 } from 'lucide-vue-next'
+import { Clock3, FileText, FolderOpen, Presentation, Search, Star, Table2 } from 'lucide-vue-next'
 import type { Component } from 'vue'
 import { officeRecentEntries, toggleRecentStar } from '../../../services/officeRecent'
 import type { OfficeMode } from '../../../types/office'
 
 const filter = defineModel<'recent' | 'starred'>('filter', { required: true })
-const emit = defineEmits<{ open: [kind: OfficeMode] }>()
+const emit = defineEmits<{ open: [kind: OfficeMode]; import: [] }>()
 
 interface KindMeta {
   label: string
@@ -144,6 +144,20 @@ function formatUpdatedAt(timestamp: number): string {
             </span>
           </span>
           <span class="mt-1 text-caption text-neutral-400">{{ kindMeta[kind].ext }}</span>
+        </button>
+
+        <!-- 打开本地文件：与新建卡片同排，导入真实 docx -->
+        <button
+          class="group flex cursor-pointer flex-col items-start rounded-xl border border-line-subtle bg-surface-raised p-4 text-left transition-all hover:-translate-y-0.5 hover:border-line hover:shadow-elev-2"
+          @click="emit('import')"
+        >
+          <span
+            class="flex h-9 w-9 items-center justify-center rounded-lg border border-line bg-surface-panel text-neutral-600"
+          >
+            <FolderOpen class="h-4.5 w-4.5" />
+          </span>
+          <span class="mt-3 text-body font-semibold text-neutral-900">打开本地文件</span>
+          <span class="mt-1 text-caption text-neutral-400">.docx</span>
         </button>
       </div>
 

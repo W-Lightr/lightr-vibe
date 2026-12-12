@@ -338,6 +338,22 @@ Document creation opens in its own Tauri window, mirroring the settings-window p
 - 标尺按 GenOffice 英寸刻度（major 1440 / mid 720 / minor 180 twips），
   左右边距拖柄可改 setup，正文区最小 1440 twips。
 
+### docx 导入（task 12-12-office-docx-import）
+
+- 入口两处：首页「打开本地文件」卡片、Word 文件菜单「打开 Word 文档…」。
+  Tauri 路径 = `dialog.open({ filters: docx })` → `invoke('fs_read_binary', { path })`
+  → `new Blob([Uint8Array])`；浏览器路径 = `<input type=file>`。
+- Rust `fs::fs_read_binary(path)` 与 `fs_write_binary` 对称，路径来自系统对话框、
+  不受项目根限制；office capability 需 `dialog:allow-open`（此前只有 allow-save）。
+- 解析器 `services/officeDocxImport.ts`：JSZip 解 `word/document.xml` + `DOMParser`
+  （命名空间 `w:`），映射段落/标题/列表/表格/超链接 + 粗斜体下划线删除线上下标、
+  字体/字号/颜色/高亮/对齐/缩进/行距；读 `w:sectPr` 恢复页面设置。
+  图片/域/修订等不在 Tiptap 模型内的内容跳过并提示（不静默伪造）。
+- 依赖 `jszip`（项目之前是间接依赖，现显式加入 package.json）。
+- 导入后整篇 `setContent` + 落草稿 + `registerOfficeDocument`，Agent 立刻读到新内容。
+- 回环实测：导出含标题/粗体/列表/3×3 表格的 docx → 重新导入，
+  strong=1 / list=1 / table=1 / cells=9，无报错。
+
 ## Binary export (docx/xlsx/pptx)
 
 **Do not use `<a download>` / `URL.createObjectURL` for user-visible file exports in the

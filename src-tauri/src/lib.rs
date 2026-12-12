@@ -148,6 +148,7 @@ pub fn run() {
             fs::fs_write_file,
             fs::fs_read_text,
             fs::fs_write_text,
+            fs::fs_read_binary,
             fs::fs_write_binary,
             task::task_list,
             task::task_create,
