@@ -7,9 +7,11 @@ import {
   Document,
   ExternalHyperlink,
   HeadingLevel,
+  ImageRun,
   LevelFormat,
   LineRuleType,
   Packer,
+  PageBreak,
   Paragraph,
   Table,
   TableCell,
@@ -49,8 +51,24 @@ const BULLET_REFERENCE = 'office-bullet-list'
 const NUMBER_REFERENCE = 'office-number-list'
 const LIST_LEVELS = 4
 
-type InlineChild = TextRun | ExternalHyperlink
+type InlineChild = TextRun | ExternalHyperlink | ImageRun
 type BlockChild = Paragraph | Table
+
+/** dataURL → Uint8Array + docx 图片类型 */
+function dataUrlToImage(src: string): { data: Uint8Array; type: 'png' | 'jpg' | 'gif' | 'bmp' } | null {
+  const match = /^data:image\/(png|jpeg|jpg|gif|bmp);base64,(.+)$/i.exec(src)
+  if (!match) return null
+  const kind = match[1].toLowerCase()
+  const type = kind === 'jpeg' ? 'jpg' : (kind as 'png' | 'jpg' | 'gif' | 'bmp')
+  try {
+    const binary = atob(match[2])
+    const bytes = new Uint8Array(binary.length)
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i)
+    return { data: bytes, type }
+  } catch {
+    return null
+  }
+}
 
 interface ListContext {
   reference: string
@@ -322,6 +340,25 @@ function blockNodes(
       case 'table': {
         const table = tableFromNode(node)
         if (table) out.push(table)
+        break
+      }
+      case 'pageBreak':
+        out.push(new Paragraph({ children: [new PageBreak()] }))
+        break
+      case 'image': {
+        const src = typeof node.attrs?.src === 'string' ? node.attrs.src : ''
+        const image = dataUrlToImage(src)
+        if (image) {
+          const width = Math.min(225400, Math.max(1, Number(node.attrs?.width) || 320))
+          const height = Math.min(225400, Math.max(1, Number(node.attrs?.height) || 200))
+          out.push(
+            new Paragraph({
+              children: [
+                new ImageRun({ type: image.type, data: image.data, transformation: { width, height } }),
+              ],
+            }),
+          )
+        }
         break
       }
       default:

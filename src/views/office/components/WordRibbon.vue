@@ -10,12 +10,14 @@ import {
   AArrowUp,
   Baseline,
   Bold,
+  Brush,
   ClipboardPaste,
   Code2,
   Copy,
   Eraser,
   FileDown,
   Highlighter,
+  Image as ImageIcon,
   Italic,
   Link2,
   List,
@@ -42,6 +44,8 @@ import {
   ZoomOut,
 } from 'lucide-vue-next'
 
+import WordSymbols from './WordSymbols.vue'
+
 const props = defineProps<{
   editor: Editor | null
   /** 事务计数：仅用于触发 isActive / getAttributes 重新求值 */
@@ -51,6 +55,7 @@ const props = defineProps<{
   autosave: boolean
   showMarks: boolean
   showRuler: boolean
+  brushActive: boolean
 }>()
 
 const emit = defineEmits<{
@@ -59,11 +64,14 @@ const emit = defineEmits<{
   save: []
   find: []
   import: []
+  formatBrush: []
   'update:zoom': [value: number]
   'update:autosave': [value: boolean]
   'update:showMarks': [value: boolean]
   'update:showRuler': [value: boolean]
   pageSetup: []
+  pageBreak: []
+  image: []
 }>()
 
 type Tab = 'home' | 'insert' | 'view'
@@ -72,6 +80,7 @@ const message = useMessage()
 const activeTab = ref<Tab>('home')
 const fileOpen = ref(false)
 const pasteOpen = ref(false)
+const symbolsOpen = ref(false)
 
 const tabs: { id: Tab; label: string }[] = [
   { id: 'home', label: '开始' },
@@ -377,6 +386,15 @@ function closeMenus(): void {
               <button class="small" title="复制" @mousedown.prevent @click="copySelection(false)">
                 <Copy class="h-4 w-4" />
               </button>
+              <button
+                class="small"
+                :class="{ active: brushActive }"
+                :title="brushActive ? '格式刷：点选目标文字应用格式' : '格式刷：先选中源文字再点此复制格式'"
+                @mousedown.prevent
+                @click="emit('formatBrush')"
+              >
+                <Brush class="h-4 w-4" />
+              </button>
             </div>
           </div>
         </div>
@@ -653,7 +671,36 @@ function closeMenus(): void {
               <span class="big-icon"><Table2 class="h-7 w-7" /></span>
               <span>表格</span>
             </button>
+            <button class="big" title="插入图片" @click="emit('image')">
+              <span class="big-icon"><ImageIcon class="h-7 w-7" /></span>
+              <span>图片</span>
+            </button>
           </div>
+        </div>
+
+        <div class="sep" />
+
+        <!-- 分页 / 符号 -->
+        <div class="group relative">
+          <div class="group-items flex-col items-stretch">
+            <div class="flex items-center gap-0.5">
+              <button class="small gap-1 px-2 text-caption" title="插入分页符" @click="emit('pageBreak')">
+                分页符
+              </button>
+              <button
+                class="small gap-1 px-2 text-caption"
+                title="插入符号"
+                @click="symbolsOpen = !symbolsOpen"
+              >
+                Ω 符号
+              </button>
+            </div>
+          </div>
+          <WordSymbols
+            v-if="symbolsOpen"
+            :editor="editor"
+            @close="symbolsOpen = false"
+          />
         </div>
 
         <div class="sep" />

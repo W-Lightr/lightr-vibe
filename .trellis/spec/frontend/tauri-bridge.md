@@ -354,6 +354,28 @@ Document creation opens in its own Tauri window, mirroring the settings-window p
 - 回环实测：导出含标题/粗体/列表/3×3 表格的 docx → 重新导入，
   strong=1 / list=1 / table=1 / cells=9，无报错。
 
+### 基础功能收敛：格式刷 / 分页符 / 符号 / 图片（task 12-12-office-ribbon-parity）
+
+- 用户重新确认只做基础 Word 功能（专业排版交给 WPS）：9 标签页方案作废，
+  只保留「开始 / 插入 / 视图」，不摆假按钮。
+- 格式刷：两步式（选中源文字点按钮复制 marks+paragraph attrs → 选中目标再点应用），
+  状态 `formatBrush` 在 WordEditor 内，按钮激活态由 `brushActive` prop 驱动。
+- 分页符：自定义 `PageBreak` 原子块节点（`editor/PageBreak.ts`）。插入时必须同时
+  插入一个空 paragraph 并把光标放进去，否则后续输入会把节点吃掉。
+  docx 导出 `new Paragraph({ children: [new PageBreak()] })`，导入识别
+  `<w:br w:type="page">` 并提升为块节点。
+- 符号：`WordSymbols.vue` 预设 Unicode 网格（标点/数学/货币/箭头/其他），点击插入。
+- 图片：`@tiptap/extension-image`（`allowBase64: true`），打开走
+  `dialog.open` + `fs_read_binary` → dataURL（浏览器 FileReader），插入前用
+  `window.Image()` 读 naturalWidth/Height 存进 attrs。
+  docx 导出 `ImageRun({ type, data: Uint8Array, transformation })`；注意 Image 是
+  **块节点**，只能在 `blockNodes` 里处理，放 `inlineChildren` 会重复生成；
+  导入从 `word/_rels/document.xml.rels` 把 rId 映射到 `word/media/*` 预加载为 dataURL，
+  从 `a:blip@r:embed` 取 rId、`wp:extent` 取宽高（EMU/9525 = px）。
+- 测试脚本里 `img` 计数要排除 Tiptap 给块节点渲染的
+  `<img class="ProseMirror-separator">`，只数 `img[src^="data:"]`。
+- 回环实测：分页符 1 + 图片 1 + 符号 ÷ 导出再导入全部保留，无报错。
+
 ## Binary export (docx/xlsx/pptx)
 
 **Do not use `<a download>` / `URL.createObjectURL` for user-visible file exports in the

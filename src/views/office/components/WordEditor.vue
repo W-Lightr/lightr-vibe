@@ -12,11 +12,13 @@ import { TableKit } from '@tiptap/extension-table'
 import { TextStyleKit } from '@tiptap/extension-text-style'
 import Superscript from '@tiptap/extension-superscript'
 import Subscript from '@tiptap/extension-subscript'
+import Image from '@tiptap/extension-image'
 import { ZoomIn, ZoomOut } from 'lucide-vue-next'
 import type { JSONContent } from '@tiptap/core'
 import { buildDocxBlob, docxFilename, DEFAULT_PAGE_SETUP, twipsToPx } from '../../../services/officeDocx'
 import { saveBlob } from '../../../services/fileSave'
 import { openDocx, type ImportedDocx } from '../../../services/openDocx'
+import { openImage } from '../../../services/openImage'
 import {
   onOfficeDocumentUpdated,
   registerOfficeDocument,
@@ -27,6 +29,7 @@ import type { OfficeDocDraft, PageSetup } from '../../../types/office'
 import { touchRecent } from '../../../services/officeRecent'
 import { Indent } from '../editor/Indent'
 import { BlockLineHeight } from '../editor/LineHeight'
+import { PageBreak } from '../editor/PageBreak'
 import { FindHighlight } from '../editor/FindHighlight'
 import WordRibbon from './WordRibbon.vue'
 import WordFindPanel from './WordFindPanel.vue'
@@ -122,8 +125,10 @@ const editor = useEditor({
     }),
     Superscript,
     Subscript,
+    Image.configure({ inline: false, allowBase64: true }),
     Indent,
     BlockLineHeight,
+    PageBreak,
     FindHighlight,
   ],
   editorProps: {
@@ -315,6 +320,85 @@ function applyRemoteSnapshot(snapshot: OfficeDocumentSnapshot): void {
   persistDraft()
 }
 
+/** 格式刷：两步式（复制 → 应用），存 marks + 段落 attrs */
+interface FormatBrush {
+  marks: NonNullable<JSONContent['marks']>
+  paragraphAttrs: Record<string, unknown>
+}
+const formatBrush = ref<FormatBrush | null>(null)
+
+function copyFormat(): void {
+  const current = editor.value
+  if (!current) return
+  const { from, to, empty } = current.state.selection
+  if (empty) {
+    message.info('请先选中要复制格式的文字')
+    return
+  }
+  const marks: NonNullable<JSONContent['marks']> = []
+  current.state.doc.nodesBetween(from, to, (node) => {
+    if (node.isText && node.marks.length > 0 && marks.length === 0) {
+      marks.push(...node.marks.map((mark) => ({ type: mark.type.name, attrs: { ...mark.attrs } })))
+    }
+  })
+  formatBrush.value = {
+    marks,
+    paragraphAttrs: { ...current.getAttributes('paragraph') },
+  }
+  message.success('已复制格式，选中目标文字后再点格式刷应用')
+}
+
+function applyFormat(): void {
+  const current = editor.value
+  const brush = formatBrush.value
+  if (!current || !brush) return
+  if (current.state.selection.empty) {
+    message.info('请先选中要应用格式的文字')
+    return
+  }
+  const chain = current.chain().focus().unsetAllMarks()
+  for (const mark of brush.marks) {
+    chain.setMark(mark.type, mark.attrs ?? {})
+  }
+  const attrs = brush.paragraphAttrs
+  if (Object.keys(attrs).length > 0) chain.updateAttributes('paragraph', attrs)
+  chain.run()
+  formatBrush.value = null
+  message.success('已应用格式')
+}
+
+function toggleFormatBrush(): void {
+  if (formatBrush.value) applyFormat()
+  else copyFormat()
+}
+
+async function insertImage(): Promise<void> {
+  const current = editor.value
+  if (!current || importing.value) return
+  try {
+    const image = await openImage()
+    if (!image) return
+    // 读取图片真实尺寸，导出 docx 才能按正确比例放置
+    const size = await new Promise<{ width: number; height: number }>((resolve) => {
+      const img = new window.Image()
+      img.onload = () =>
+        resolve({
+          width: Math.min(640, Math.max(32, img.naturalWidth)),
+          height: Math.min(640, Math.max(32, img.naturalHeight)),
+        })
+      img.onerror = () => resolve({ width: 320, height: 200 })
+      img.src = image.dataUrl
+    })
+    current
+      .chain()
+      .focus()
+      .setImage({ src: image.dataUrl, alt: image.name, ...size })
+      .run()
+  } catch (error) {
+    message.error(`插入图片失败：${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
 /** 导入 docx：整篇替换当前 Tiptap 文档 + 页面设置 + 标题 */
 async function importWord(): Promise<void> {
   const current = editor.value
@@ -381,6 +465,7 @@ onMounted(async () => {
   <section class="flex min-h-0 flex-1 flex-col bg-surface-app">
     <WordRibbon
       :editor="editor ?? null"
+      :brush-active="!!formatBrush"
       :tick="transactionTick"
       :zoom="zoom"
       :exporting="exporting"
@@ -396,6 +481,9 @@ onMounted(async () => {
       @save="saveNow"
       @export="exportWord"
       @import="importWord"
+      @format-brush="toggleFormatBrush"
+      @page-break="editor?.chain().focus().setPageBreak().run()"
+      @image="insertImage"
       @find="findOpen = true"
     />
 
@@ -534,6 +622,22 @@ onMounted(async () => {
   height: 0;
   color: var(--color-neutral-400);
   pointer-events: none;
+}
+
+:deep(.doc-editor .page-break-node) {
+  margin: 1.2em 0;
+  border-top: 1px dashed var(--color-line-strong);
+  text-align: center;
+}
+
+:deep(.doc-editor .page-break-node::after) {
+  content: '分页符';
+  position: relative;
+  top: -0.8em;
+  background: var(--color-surface-raised);
+  padding: 0 0.5em;
+  font-size: 11px;
+  color: var(--color-neutral-400);
 }
 
 :deep(.doc-editor h1) {

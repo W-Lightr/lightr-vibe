@@ -8,6 +8,11 @@ import type { PageSetup } from '../types/office'
 import { DEFAULT_PAGE_SETUP } from './officeDocx'
 
 const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+const A = 'http://schemas.openxmlformats.org/drawingml/2006/main'
+const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+
+/** rId → dataURL；本次导入期间有效 */
+let mediaResolver: (rid: string) => string | null = () => null
 
 interface ImportResult {
   content: JSONContent
@@ -125,7 +130,11 @@ function inlineNodes(p: Element, skipped: Set<string>): JSONContent[] {
           break
         case 'br':
         case 'cr':
-          out.push({ type: 'hardBreak' })
+          if (node.getAttributeNS(W, 'type') === 'page') {
+            out.push({ type: 'pageBreak' })
+          } else {
+            out.push({ type: 'hardBreak' })
+          }
           break
         case 'r': {
           const marks = collectMarks(child(node, 'rPr')) ?? inherited
@@ -138,7 +147,28 @@ function inlineNodes(p: Element, skipped: Set<string>): JSONContent[] {
           walk(node, linkMark ?? inherited)
           break
         }
-        case 'drawing':
+        case 'drawing': {
+          // w:drawing → a:blip[@r:embed] → rels → word/media/*
+          const blip = Array.from(node.getElementsByTagNameNS(A, 'blip'))[0]
+          const rid = blip?.getAttributeNS(R, 'embed') ?? ''
+          const src = rid ? mediaResolver(rid) : null
+          if (src) {
+            const extent = Array.from(node.getElementsByTagNameNS(W, 'extent'))[0]
+            const width = extent ? Math.round(Number(extent.getAttribute('cx') ?? 0) / 9525) : 0
+            const height = extent ? Math.round(Number(extent.getAttribute('cy') ?? 0) / 9525) : 0
+            out.push({
+              type: 'image',
+              attrs: {
+                src,
+                ...(width > 0 ? { width } : {}),
+                ...(height > 0 ? { height } : {}),
+              },
+            })
+          } else {
+            skipped.add('图片')
+          }
+          break
+        }
         case 'pict':
           skipped.add('图片')
           break
@@ -180,6 +210,14 @@ function parseBody(body: Element, skipped: Set<string>): JSONContent[] {
         const ordered = !!numPr && val(child(numPr, 'numFmt')) !== 'bullet'
         const attrs = paragraphAttrs(pPr)
         const content = inlineNodes(node, skipped)
+        // docx 的分页符是自成一个段落的 <w:p><w:r><w:br w:type="page"/></w:r></w:p>，
+        // 而 pageBreak 在编辑器里是块节点，必须先提升为块，再生成空段落占位。
+        if (content.length === 1 && content[0].type === 'pageBreak') {
+          flushList()
+          out.push({ type: 'pageBreak' })
+          out.push({ type: 'paragraph' })
+          break
+        }
         const paragraph: JSONContent = {
           type: 'paragraph',
           ...(Object.keys(attrs).length > 0 ? { attrs } : {}),
@@ -253,6 +291,32 @@ function parsePageSetup(body: Element): PageSetup {
   }
 }
 
+/** 预加载所有图片为 dataURL，供同步 resolver 使用 */
+async function preloadMedia(zip: JSZip): Promise<Map<string, string>> {
+  const relsFile = zip.file('word/_rels/document.xml.rels')
+  const result = new Map<string, string>()
+  if (!relsFile) return result
+  const relsDoc = new DOMParser().parseFromString(await relsFile.async('string'), 'application/xml')
+  const targets: { id: string; path: string }[] = []
+  for (const rel of Array.from(relsDoc.getElementsByTagName('*'))) {
+    if (rel.localName !== 'Relationship') continue
+    const id = rel.getAttribute('Id')
+    const target = rel.getAttribute('Target') ?? ''
+    if (id && /^media\//i.test(target)) targets.push({ id, path: `word/${target}` })
+  }
+  for (const { id, path } of targets) {
+    const file = zip.file(path)
+    if (!file) continue
+    const bytes = await file.async('uint8array')
+    let binary = ''
+    for (const byte of bytes) binary += String.fromCharCode(byte)
+    const ext = path.split('.').pop()?.toLowerCase()
+    const mime = ext === 'jpg' ? 'image/jpeg' : `image/${ext ?? 'png'}`
+    result.set(id, `data:${mime};base64,${btoa(binary)}`)
+  }
+  return result
+}
+
 /** 导入 .docx：返回 Tiptap JSON + 页面设置 + 跳过项提示 */
 export async function importDocx(file: File | Blob): Promise<ImportResult> {
   const zip = await JSZip.loadAsync(file)
@@ -264,6 +328,10 @@ export async function importDocx(file: File | Blob): Promise<ImportResult> {
   if (parseError) throw new Error('document.xml 解析失败')
   const body = child(doc.documentElement, 'body')
   if (!body) throw new Error('document.xml 缺少文档正文')
+
+  // 预加载图片，parseBody 期间通过模块级 resolver 同步取 dataURL
+  const media = await preloadMedia(zip)
+  mediaResolver = (rid: string) => media.get(rid) ?? null
 
   const skipped = new Set<string>()
   const content = parseBody(body, skipped)

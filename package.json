@@ -26,6 +26,7 @@
     "@tauri-apps/plugin-dialog": "^2.8.1",
     "@tauri-apps/plugin-opener": "^2",
     "@tiptap/core": "^3.35.2",
+    "@tiptap/extension-image": "^3.35.2",
     "@tiptap/extension-subscript": "^3.35.2",
     "@tiptap/extension-superscript": "^3.35.2",
     "@tiptap/extension-table": "^3.35.2",
