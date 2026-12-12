@@ -27,6 +27,7 @@ import {
   Redo2,
   Save,
   Scissors,
+  Search,
   Strikethrough,
   Subscript,
   Superscript,
@@ -49,15 +50,19 @@ const props = defineProps<{
   exporting: boolean
   autosave: boolean
   showMarks: boolean
+  showRuler: boolean
 }>()
 
 const emit = defineEmits<{
   home: []
   export: []
   save: []
+  find: []
   'update:zoom': [value: number]
   'update:autosave': [value: boolean]
   'update:showMarks': [value: boolean]
+  'update:showRuler': [value: boolean]
+  pageSetup: []
 }>()
 
 type Tab = 'home' | 'insert' | 'view'
@@ -321,6 +326,14 @@ function closeMenus(): void {
 
       <span class="flex-1" />
 
+      <button
+        class="mode-btn mr-1"
+        title="查找和替换 (Ctrl+F)"
+        @click="emit('find')"
+      >
+        <Search class="h-3.5 w-3.5" />
+        查找
+      </button>
       <button
         class="mode-btn"
         :disabled="exporting"
@@ -712,6 +725,22 @@ function closeMenus(): void {
               @click="emit('update:showMarks', !showMarks)"
             >
               ¶ 段落标记
+            </button>
+            <button
+              class="small gap-1 px-2 text-caption"
+              :class="{ active: showRuler }"
+              title="显示标尺"
+              @mousedown.prevent
+              @click="emit('update:showRuler', !showRuler)"
+            >
+              标尺
+            </button>
+            <button
+              class="small gap-1 px-2 text-caption"
+              title="页面设置"
+              @click="emit('pageSetup')"
+            >
+              页面设置
             </button>
           </div>
         </div>

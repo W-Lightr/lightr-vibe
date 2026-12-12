@@ -16,12 +16,25 @@ export interface OfficeRecentEntry {
   starred: boolean
 }
 
+/** 页面设置：字号单位为 twips（1 英寸 = 1440） */
+export interface PageSetup {
+  widthTwips: number
+  heightTwips: number
+  marginTop: number
+  marginRight: number
+  marginBottom: number
+  marginLeft: number
+  orientation: 'portrait' | 'landscape'
+}
+
 /** Word 文档草稿：Tiptap JSON 是唯一内容模型，HTML 仅作为编辑器内部渲染结果 */
 export interface OfficeDocDraft {
   version: 1
   title: string
   content: JSONContent
   updatedAt: number
+  /** v2 起随草稿保存页面设置；旧草稿缺省时用 A4 默认值 */
+  pageSetup?: PageSetup
 }
 
 /** 幻灯片文本元素（与 Rust SlideDeckState 的 camelCase 字段一致） */

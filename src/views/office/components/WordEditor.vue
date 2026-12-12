@@ -14,7 +14,12 @@ import Superscript from '@tiptap/extension-superscript'
 import Subscript from '@tiptap/extension-subscript'
 import { ZoomIn, ZoomOut } from 'lucide-vue-next'
 import type { JSONContent } from '@tiptap/core'
-import { buildDocxBlob, docxFilename } from '../../../services/officeDocx'
+import {
+  buildDocxBlob,
+  docxFilename,
+  DEFAULT_PAGE_SETUP,
+  twipsToPx,
+} from '../../../services/officeDocx'
 import { saveBlob } from '../../../services/fileSave'
 import {
   onOfficeDocumentUpdated,
@@ -22,22 +27,20 @@ import {
   updateOfficeDocument,
   type OfficeDocumentSnapshot,
 } from '../../../services/officeService'
-import type { OfficeDocDraft } from '../../../types/office'
+import type { OfficeDocDraft, PageSetup } from '../../../types/office'
 import { touchRecent } from '../../../services/officeRecent'
 import { Indent } from '../editor/Indent'
 import { BlockLineHeight } from '../editor/LineHeight'
+import { FindHighlight } from '../editor/FindHighlight'
 import WordRibbon from './WordRibbon.vue'
+import WordFindPanel from './WordFindPanel.vue'
+import WordRuler from './WordRuler.vue'
+import WordPageSetup from './WordPageSetup.vue'
 import OfficeAiPanel from './OfficeAiPanel.vue'
 
 const DRAFT_KEY = 'lightr.office.docDraft.v1'
 /** POC 阶段单窗口单文档：固定 id 便于 Lightr Agent 定位当前文档 */
 const OFFICE_DOC_ID = 'office-window-doc'
-
-/** A4 在 96dpi 下的像素尺寸与默认 1 英寸页边距 */
-const A4_WIDTH = 794
-const A4_HEIGHT = 1123
-const PAGE_PADDING = 96
-const PAGE_CONTENT_HEIGHT = A4_HEIGHT - PAGE_PADDING * 2
 
 type SaveState = 'idle' | 'saving' | 'saved'
 
@@ -49,11 +52,30 @@ const initialDraft = loadDraft()
 if (initialDraft) title.value = initialDraft.title
 else if (!title.value) title.value = '未命名文档'
 
+/** 页面几何由 setup 推导；旧草稿没有 setup 时用 A4 默认值 */
+const pageSetup = ref<PageSetup>({ ...DEFAULT_PAGE_SETUP, ...(initialDraft?.pageSetup ?? {}) })
+const pageSetupOpen = ref(false)
+const paperWidthPx = computed(() => twipsToPx(pageSetup.value.widthTwips))
+const paperHeightPx = computed(() => twipsToPx(pageSetup.value.heightTwips))
+const padXPx = computed(() => twipsToPx(pageSetup.value.marginLeft))
+const padYPx = computed(() => twipsToPx(pageSetup.value.marginTop))
+const contentHeightPx = computed(() =>
+  Math.max(400, paperHeightPx.value - padYPx.value - twipsToPx(pageSetup.value.marginBottom)),
+)
+const currentIndent = computed(() => {
+  void transactionTick.value
+  return Number(editor.value?.getAttributes('paragraph')?.indent ?? 0)
+})
+
 const saveState = ref<SaveState>('idle')
 const exporting = ref(false)
 /** 自动保存开关：关闭后只标记未保存，由快速访问区的保存按钮手动落盘 */
 const autosave = ref(true)
 const showMarks = ref(false)
+/** 标尺与页面设置 */
+const showRuler = ref(true)
+/** 查找面板：Ctrl+F 打开，Esc 关闭；与 AI 面板互不干扰 */
+const findOpen = ref(false)
 /** Tiptap 事务计数：功能区激活态与字数需要在每次选区/文档变化后重新渲染 */
 const transactionTick = ref(0)
 const zoom = ref(100)
@@ -68,6 +90,7 @@ let unlistenDocument: (() => void) | null = null
 // 否则 flushDraft 拿到的已是销毁后的 editor。
 onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', flushDraft)
+  window.removeEventListener('keydown', onGlobalKeydown)
   unlistenDocument?.()
   unlistenDocument = null
   if (saveTimer) {
@@ -97,6 +120,7 @@ const editor = useEditor({
     Subscript,
     Indent,
     BlockLineHeight,
+    FindHighlight,
   ],
   editorProps: {
     attributes: {
@@ -140,14 +164,14 @@ function measurePages(): void {
   if (!dom) return
   const scale = zoom.value / 100 || 1
   const height = dom.getBoundingClientRect().height / scale
-  totalPages.value = Math.max(1, Math.ceil(height / PAGE_CONTENT_HEIGHT))
+  totalPages.value = Math.max(1, Math.ceil(height / contentHeightPx.value))
   if (currentPage.value > totalPages.value) currentPage.value = totalPages.value
 }
 
 function handleCanvasScroll(): void {
   const el = canvasRef.value
   if (!el) return
-  const pageHeight = A4_HEIGHT * (zoom.value / 100)
+  const pageHeight = paperHeightPx.value * (zoom.value / 100)
   const page = 1 + Math.floor(el.scrollTop / pageHeight)
   currentPage.value = Math.min(Math.max(1, page), totalPages.value)
 }
@@ -157,7 +181,7 @@ watch(zoom, async () => {
   measurePages()
 })
 
-watch(transactionTick, async () => {
+watch([transactionTick, pageSetup], async () => {
   await nextTick()
   measurePages()
 })
@@ -198,6 +222,7 @@ function persistDraft(): void {
     title: title.value.trim() || '未命名文档',
     content: current.getJSON(),
     updatedAt: Date.now(),
+    pageSetup: { ...pageSetup.value },
   }
   try {
     localStorage.setItem(DRAFT_KEY, JSON.stringify(draft))
@@ -232,7 +257,11 @@ function scheduleSave(): void {
   saveTimer = setTimeout(persistDraft, 400)
 }
 
-/** 快速访问区的保存按钮：立即落盘 */
+function onSetupChange(next: PageSetup): void {
+  pageSetup.value = next
+  if (autosave.value) scheduleSave()
+}
+
 function saveNow(): void {
   persistDraft()
 }
@@ -252,12 +281,15 @@ async function exportWord(): Promise<void> {
   if (!current || exporting.value) return
   exporting.value = true
   try {
-    const blob = await buildDocxBlob({
-      version: 1,
-      title: title.value.trim() || '未命名文档',
-      content: current.getJSON(),
-      updatedAt: Date.now(),
-    })
+    const blob = await buildDocxBlob(
+      {
+        version: 1,
+        title: title.value.trim() || '未命名文档',
+        content: current.getJSON(),
+        updatedAt: Date.now(),
+      },
+      pageSetup.value,
+    )
     const saved = await saveBlob(blob, docxFilename(title.value))
     if (saved) message.success('已导出 Word 文档')
   } catch (e) {
@@ -279,9 +311,21 @@ function applyRemoteSnapshot(snapshot: OfficeDocumentSnapshot): void {
   persistDraft()
 }
 
+function onGlobalKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape') {
+    findOpen.value = false
+    return
+  }
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
+    event.preventDefault()
+    findOpen.value = !findOpen.value
+  }
+}
+
 onMounted(async () => {
   // 关闭独立窗口时 Vue 卸载钩子不保证执行，补一层 beforeunload 落盘
   window.addEventListener('beforeunload', flushDraft)
+  window.addEventListener('keydown', onGlobalKeydown)
   await nextTick()
   const current = editor.value
   if (current) {
@@ -304,30 +348,52 @@ onMounted(async () => {
       :exporting="exporting"
       :autosave="autosave"
       :show-marks="showMarks"
+      :show-ruler="showRuler"
       @update:zoom="zoom = $event"
       @update:autosave="autosave = $event"
       @update:show-marks="showMarks = $event"
+      @update:show-ruler="showRuler = $event"
+      @page-setup="pageSetupOpen = true"
       @home="emit('home')"
       @save="saveNow"
       @export="exportWord"
+      @find="findOpen = true"
     />
 
-    <div class="flex min-h-0 flex-1">
+    <div class="relative flex min-h-0 flex-1">
+      <WordFindPanel v-if="findOpen" :editor="editor ?? null" @close="findOpen = false" />
       <!-- 左侧 AI 起草面板：仿 GenOffice 文档窗口的排版 -->
       <OfficeAiPanel mode="doc" side="left" />
 
-      <div
-        ref="canvasRef"
-        class="relative min-h-0 flex-1 overflow-auto bg-[#e6e6e6] px-6 pt-[26px] pb-[140px]"
-        @scroll="handleCanvasScroll"
-      >
-        <div class="mx-auto" :style="{ width: `${A4_WIDTH}px`, zoom: zoom / 100 }">
-          <div class="page-sheet" :class="{ 'show-marks': showMarks }">
-            <span class="page-mark" style="top: 88px; left: 88px; border-top: 1px solid; border-left: 1px solid" />
-            <span class="page-mark" style="top: 88px; right: 88px; border-top: 1px solid; border-right: 1px solid" />
-            <span class="page-mark" style="bottom: 88px; left: 88px; border-bottom: 1px solid; border-left: 1px solid" />
-            <span class="page-mark" style="bottom: 88px; right: 88px; border-bottom: 1px solid; border-right: 1px solid" />
-            <EditorContent :editor="editor" />
+      <!-- 画布区：标尺 + 纸张滚动区 -->
+      <div class="flex min-w-0 flex-1 flex-col">
+        <WordRuler
+          v-if="showRuler"
+          :setup="pageSetup"
+          :indent="currentIndent"
+          @update:setup="onSetupChange"
+        />
+
+        <div
+          ref="canvasRef"
+          class="relative min-h-0 flex-1 overflow-auto bg-[#e6e6e6] px-6 pt-[26px] pb-[140px]"
+          @scroll="handleCanvasScroll"
+        >
+          <div class="mx-auto" :style="{ width: `${paperWidthPx}px`, zoom: zoom / 100 }">
+            <div
+              class="page-sheet"
+              :class="{ 'show-marks': showMarks }"
+              :style="{
+                minHeight: `${paperHeightPx}px`,
+                padding: `${padYPx}px ${padXPx}px`,
+              }"
+            >
+              <span class="page-mark" style="top: 88px; left: 88px; border-top: 1px solid; border-left: 1px solid" />
+              <span class="page-mark" style="top: 88px; right: 88px; border-top: 1px solid; border-right: 1px solid" />
+              <span class="page-mark" style="bottom: 88px; left: 88px; border-bottom: 1px solid; border-left: 1px solid" />
+              <span class="page-mark" style="bottom: 88px; right: 88px; border-bottom: 1px solid; border-right: 1px solid" />
+              <EditorContent :editor="editor" />
+            </div>
           </div>
         </div>
       </div>
@@ -368,18 +434,22 @@ onMounted(async () => {
         <span class="tnum min-w-[38px] text-right">{{ zoom }}%</span>
       </div>
     </footer>
+    <WordPageSetup
+      v-if="pageSetupOpen"
+      :setup="pageSetup"
+      @apply="(next) => { onSetupChange(next); pageSetupOpen = false }"
+      @close="pageSetupOpen = false"
+    />
   </section>
 </template>
 
 <style scoped>
 .page-sheet {
   position: relative;
-  /* A4 210×297mm @96dpi = 794×1123px；页边距 1 英寸 = 96px（与脚本常量保持一致） */
-  min-height: 1123px;
+  /* 尺寸与内边距由页面设置内联 style 提供 */
   border: 1px solid rgba(0, 0, 0, 0.08);
   border-radius: 2px;
   background: #ffffff;
-  padding: 96px;
   /* 与 GenOffice docs 的纸张阴影一致（--docs-page-shadow） */
   box-shadow:
     0 1px 3px rgb(0 0 0 / 28%),
@@ -407,6 +477,16 @@ onMounted(async () => {
 :deep(.doc-editor) {
   min-height: 560px;
   outline: none;
+}
+
+:deep(.doc-editor .find-hit) {
+  background: #ffe28a;
+  border-radius: 2px;
+}
+
+:deep(.doc-editor .find-hit-active) {
+  background: #ff9632;
+  color: #fff;
 }
 
 :deep(.doc-editor p.is-editor-empty:first-child::before) {

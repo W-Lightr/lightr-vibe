@@ -320,8 +320,23 @@ Document creation opens in its own Tauri window, mirroring the settings-window p
 - 页面：画布 `#e6e6e6`、纸张阴影与 GenOffice `--docs-page-shadow` 同款、
   A4 794×1123、96px 页边距、四角裁剪标记 `#b4b4b4`；状态栏 24px / 11.5px
   （页码、字数、保存状态、缩放）。
-- 尚未对齐 GenOffice 的能力（后续按需补）：查找/替换、标尺、批注、修订、
-  页面设置（纸张/页边距）、多级列表、边框底纹、排序、图片/页眉页脚、导入 docx。
+- 尚未对齐 GenOffice 的能力（后续按需补）：批注、修订、多级列表、边框底纹、
+  排序、图片/页眉页脚、导入 docx。
+
+### 查找/替换、标尺、页面设置（task 12-12-office-word-tools）
+
+- `Ctrl+F` / 功能区「查找」打开 `WordFindPanel`：查找/替换两个标签、上一个/下一个、
+  区分大小写 / 全字匹配 / 正则、突出显示开关、替换与全部替换。
+- 查找引擎 `editor/find.ts` 是纯函数（码点偏移正确），高亮走
+  `editor/FindHighlight.ts` 的 Tiptap 3 `addDecorations({ update: 'manual' })`
+  + `editor.commands.updateDecorations()`；命中超过 2000 个时只画当前一个。
+- 单个替换用 `chain().command(({ tr }) => tr.insertText(...))` 保持 onUpdate
+  （草稿落盘），直接 `view.dispatch(tr)` 会绕过 Tiptap 的更新回调。
+- 页面设置写进草稿 `pageSetup`（默认 A4），影响纸张宽高/内边距、标尺刻度与
+  导出 docx 的 `sections[0].properties.page.size/margin`；landscape 必须传交换后的
+  宽高 + `PageOrientation.LANDSCAPE`（实测 `w:pgSz w:w=8391 w:h=11906 orient=landscape`）。
+- 标尺按 GenOffice 英寸刻度（major 1440 / mid 720 / minor 180 twips），
+  左右边距拖柄可改 setup，正文区最小 1440 twips。
 
 ## Binary export (docx/xlsx/pptx)
 

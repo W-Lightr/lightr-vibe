@@ -16,10 +16,34 @@ import {
   TableRow,
   TextRun,
   WidthType,
+  PageOrientation,
   convertInchesToTwip,
 } from 'docx'
 import type { JSONContent } from '@tiptap/core'
-import type { OfficeDocDraft } from '../types/office'
+import type { OfficeDocDraft, PageSetup } from '../types/office'
+
+export const DEFAULT_PAGE_SETUP: PageSetup = {
+  /** A4: 210×297mm ≈ 11906×16838 twips */
+  widthTwips: 11906,
+  heightTwips: 16838,
+  /** 1 英寸 = 1440 twips */
+  marginTop: 1440,
+  marginRight: 1440,
+  marginBottom: 1440,
+  marginLeft: 1440,
+  orientation: 'portrait',
+}
+
+/** 每英寸 96 CSS px；twips → px */
+export const twipsToPx = (twips: number): number => (twips / 1440) * 96
+
+/** 常见纸张预设（portrait 尺寸，横向时交换宽高） */
+export const PAPER_PRESETS: { label: string; width: number; height: number }[] = [
+  { label: 'A4', width: 11906, height: 16838 },
+  { label: 'A5', width: 8391, height: 11906 },
+  { label: 'Letter', width: 12240, height: 15840 },
+  { label: 'Legal', width: 12240, height: 20160 },
+]
 
 const BULLET_REFERENCE = 'office-bullet-list'
 const NUMBER_REFERENCE = 'office-number-list'
@@ -309,12 +333,30 @@ function blockNodes(
 }
 
 /** 把 Tiptap 文档转换为 .docx Blob（浏览器可用） */
-export async function buildDocxBlob(doc: OfficeDocDraft): Promise<Blob> {
+export async function buildDocxBlob(doc: OfficeDocDraft, setup: PageSetup = DEFAULT_PAGE_SETUP): Promise<Blob> {
   const title = doc.title.trim() || '未命名文档'
   const docxDocument = new Document({
     numbering: { config: NUMBERING_CONFIG },
     sections: [
       {
+        properties: {
+          page: {
+            size: {
+              orientation:
+                setup.orientation === 'landscape'
+                  ? PageOrientation.LANDSCAPE
+                  : PageOrientation.PORTRAIT,
+              width: setup.widthTwips,
+              height: setup.heightTwips,
+            },
+            margin: {
+              top: setup.marginTop,
+              right: setup.marginRight,
+              bottom: setup.marginBottom,
+              left: setup.marginLeft,
+            },
+          },
+        },
         children: [
           new Paragraph({ text: title, heading: HeadingLevel.TITLE }),
           ...blockNodes(doc.content.content),
