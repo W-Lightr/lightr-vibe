@@ -51,6 +51,9 @@ else if (!title.value) title.value = '未命名文档'
 
 const saveState = ref<SaveState>('idle')
 const exporting = ref(false)
+/** 自动保存开关：关闭后只标记未保存，由快速访问区的保存按钮手动落盘 */
+const autosave = ref(true)
+const showMarks = ref(false)
 /** Tiptap 事务计数：功能区激活态与字数需要在每次选区/文档变化后重新渲染 */
 const transactionTick = ref(0)
 const zoom = ref(100)
@@ -127,8 +130,8 @@ const wordCount = computed(() => {
 
 const saveLabel = computed(() => {
   if (saveState.value === 'saving') return '保存中…'
-  if (saveState.value === 'saved') return '已自动保存'
-  return '本地草稿'
+  if (saveState.value === 'saved') return '已保存'
+  return dirty ? '未保存' : '本地草稿'
 })
 
 /** 按纸张内容高度估算页数；缩放只影响视觉，量测时换算回布局像素 */
@@ -216,10 +219,28 @@ function persistDraft(): void {
 
 function scheduleSave(): void {
   dirty = true
+  if (!autosave.value) {
+    saveState.value = 'idle'
+    if (saveTimer) {
+      clearTimeout(saveTimer)
+      saveTimer = null
+    }
+    return
+  }
   saveState.value = 'saving'
   if (saveTimer) clearTimeout(saveTimer)
   saveTimer = setTimeout(persistDraft, 400)
 }
+
+/** 快速访问区的保存按钮：立即落盘 */
+function saveNow(): void {
+  persistDraft()
+}
+
+watch(autosave, (enabled) => {
+  // 重新打开自动保存时，把关闭期间积压的改动补存一次
+  if (enabled && dirty) scheduleSave()
+})
 
 function flushDraft(): void {
   if (!dirty) return
@@ -280,10 +301,14 @@ onMounted(async () => {
       :editor="editor ?? null"
       :tick="transactionTick"
       :zoom="zoom"
-      :save-label="saveLabel"
       :exporting="exporting"
+      :autosave="autosave"
+      :show-marks="showMarks"
       @update:zoom="zoom = $event"
+      @update:autosave="autosave = $event"
+      @update:show-marks="showMarks = $event"
       @home="emit('home')"
+      @save="saveNow"
       @export="exportWord"
     />
 
@@ -293,11 +318,11 @@ onMounted(async () => {
 
       <div
         ref="canvasRef"
-        class="relative min-h-0 flex-1 overflow-auto bg-[#e9e9ec] px-8 py-8"
+        class="relative min-h-0 flex-1 overflow-auto bg-[#e6e6e6] px-6 pt-[26px] pb-[140px]"
         @scroll="handleCanvasScroll"
       >
         <div class="mx-auto" :style="{ width: `${A4_WIDTH}px`, zoom: zoom / 100 }">
-          <div class="page-sheet">
+          <div class="page-sheet" :class="{ 'show-marks': showMarks }">
             <span class="page-mark" style="top: 88px; left: 88px; border-top: 1px solid; border-left: 1px solid" />
             <span class="page-mark" style="top: 88px; right: 88px; border-top: 1px solid; border-right: 1px solid" />
             <span class="page-mark" style="bottom: 88px; left: 88px; border-bottom: 1px solid; border-left: 1px solid" />
@@ -309,15 +334,16 @@ onMounted(async () => {
     </div>
 
     <footer
-      class="flex h-7 shrink-0 items-center gap-3 border-t border-line bg-surface-raised px-3 text-caption text-neutral-500"
+      class="flex h-6 shrink-0 items-center justify-between border-t border-[#e1e4e8] bg-[#f3f4f6] px-3 text-[11.5px] text-[#605e5c]"
     >
-      <span class="tnum">第 {{ currentPage }} 页 · 共 {{ totalPages }} 页</span>
-      <span class="tnum">{{ wordCount }} 字</span>
-      <span>{{ saveLabel }}</span>
-      <span class="flex-1" />
-      <div class="flex items-center gap-1.5">
+      <div class="flex min-w-0 items-center overflow-hidden whitespace-nowrap">
+        <span class="tnum mr-3.5">第 {{ currentPage }} 页 共 {{ totalPages }} 页</span>
+        <span class="tnum mr-3.5">{{ wordCount }} 字</span>
+        <span class="truncate opacity-85">{{ saveLabel }}</span>
+      </div>
+      <div class="flex shrink-0 items-center gap-1">
         <button
-          class="flex h-5 w-5 cursor-pointer items-center justify-center rounded text-neutral-500 hover:bg-surface-hover hover:text-neutral-900"
+          class="flex h-5 w-5 cursor-pointer items-center justify-center rounded text-[#605e5c] hover:bg-[#e5e7eb]"
           title="缩小"
           @click="zoom = Math.max(50, zoom - 10)"
         >
@@ -329,17 +355,17 @@ onMounted(async () => {
           min="50"
           max="200"
           step="10"
-          class="h-1 w-28 cursor-pointer accent-neutral-700"
+          class="h-[3px] w-[110px] cursor-pointer accent-[#8a8886]"
           aria-label="缩放比例"
         />
         <button
-          class="flex h-5 w-5 cursor-pointer items-center justify-center rounded text-neutral-500 hover:bg-surface-hover hover:text-neutral-900"
+          class="flex h-5 w-5 cursor-pointer items-center justify-center rounded text-[#605e5c] hover:bg-[#e5e7eb]"
           title="放大"
           @click="zoom = Math.min(200, zoom + 10)"
         >
           <ZoomIn class="h-3.5 w-3.5" />
         </button>
-        <span class="tnum w-10 text-right">{{ zoom }}%</span>
+        <span class="tnum min-w-[38px] text-right">{{ zoom }}%</span>
       </div>
     </footer>
   </section>
@@ -350,21 +376,32 @@ onMounted(async () => {
   position: relative;
   /* A4 210×297mm @96dpi = 794×1123px；页边距 1 英寸 = 96px（与脚本常量保持一致） */
   min-height: 1123px;
-  border: 1px solid rgba(17, 24, 39, 0.08);
+  border: 1px solid rgba(0, 0, 0, 0.08);
   border-radius: 2px;
   background: #ffffff;
   padding: 96px;
+  /* 与 GenOffice docs 的纸张阴影一致（--docs-page-shadow） */
   box-shadow:
-    0 1px 2px rgba(16, 24, 40, 0.06),
-    0 8px 24px -12px rgba(16, 24, 40, 0.18);
+    0 1px 3px rgb(0 0 0 / 28%),
+    0 4px 16px rgb(0 0 0 / 10%);
 }
 
 .page-mark {
   position: absolute;
   width: 10px;
   height: 10px;
-  color: #d4d4d8;
+  color: #b4b4b4;
   pointer-events: none;
+}
+
+.page-sheet.show-marks :deep(.doc-editor p)::after,
+.page-sheet.show-marks :deep(.doc-editor h1)::after,
+.page-sheet.show-marks :deep(.doc-editor h2)::after,
+.page-sheet.show-marks :deep(.doc-editor h3)::after {
+  content: '¶';
+  margin-left: 2px;
+  color: #b4b4b4;
+  font-weight: 400;
 }
 
 :deep(.doc-editor) {

@@ -3,7 +3,7 @@
 // POC 阶段直接建立独立 ACP 会话，通过 lightr-office MCP 读写当前文档 JSON。
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useMessage } from 'naive-ui'
-import { Bot, LoaderCircle, Send, Sparkles, Square, Undo2 } from 'lucide-vue-next'
+import { Layers, LoaderCircle, Send, Sparkles, Square, Undo2 } from 'lucide-vue-next'
 import { useOfficeAgent } from '../../../composables/useOfficeAgent'
 import {
   hasActiveOfficeDocument,
@@ -126,13 +126,17 @@ watch(
 
 <template>
   <aside
-    class="flex w-80 shrink-0 flex-col border-line-subtle"
-    :class="side === 'left' ? 'border-r bg-surface-raised' : 'border-l bg-surface-panel'"
+    class="flex w-[360px] shrink-0 flex-col border-[#d9d9d9] bg-white"
+    :class="side === 'left' ? 'border-r' : 'border-l'"
   >
-    <div class="flex h-12 shrink-0 items-center gap-2 border-b border-line-subtle px-4">
-      <Bot class="h-4 w-4 text-neutral-500" />
-      <span class="text-title-sm font-semibold text-neutral-900">Lightr Agent</span>
-      <span class="ml-auto flex items-center gap-1 rounded-md bg-surface-raised px-1.5 py-0.5 text-micro text-neutral-500">
+    <div class="flex shrink-0 items-center gap-2 border-b border-[#e3e6ea] px-3.5 py-2.5">
+      <span
+        class="flex h-[22px] w-[22px] items-center justify-center rounded-[7px] bg-neutral-900 text-white"
+      >
+        <Layers class="h-3.5 w-3.5" />
+      </span>
+      <span class="text-[14px] font-semibold text-neutral-900">Lightr Agent</span>
+      <span class="ml-auto flex items-center gap-1 text-micro text-neutral-500">
         <span
           class="h-1.5 w-1.5 rounded-full"
           :class="status === 'error' ? 'bg-red-500' : status === 'generating' ? 'bg-neutral-900' : 'bg-green-500'"
@@ -140,30 +144,27 @@ watch(
         {{ statusLabel }}
       </span>
       <button
-        class="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-surface-hover hover:text-neutral-900"
+        class="flex h-[26px] w-[26px] shrink-0 cursor-pointer items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-[#f5f5f5] hover:text-neutral-900"
         title="撤销 AI 修改"
         @click="undoLast"
       >
-        <Undo2 class="h-3.5 w-3.5" />
+        <Undo2 class="h-4 w-4" />
       </button>
     </div>
 
-    <div ref="scrollEl" class="min-h-0 flex-1 overflow-auto px-4 py-4">
-      <!-- 文档模式空态：居中的「让 AI 帮你从零起草」+ 起草入口 -->
-      <div
-        v-if="messages.length === 0 && mode === 'doc'"
-        class="flex h-full flex-col items-center justify-center px-2 text-center"
-      >
-        <h2 class="text-[17px] leading-6 font-semibold text-neutral-900">让 AI 帮你从零起草</h2>
-        <p class="mt-2 text-caption leading-5 text-neutral-500">
+    <div ref="scrollEl" class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-8">
+      <!-- 文档模式空态：仿 GenOffice 的「让 AI 帮你从零起草」 -->
+      <div v-if="messages.length === 0 && mode === 'doc'" class="mt-9 px-2.5 text-center">
+        <h2 class="mb-2 text-[15px] font-semibold text-neutral-900">让 AI 帮你从零起草</h2>
+        <p class="text-caption leading-relaxed text-neutral-500">
           描述主题、要点或粘贴参考素材，<br />
           AI 直接为你写出初稿。
         </p>
-        <div class="mt-5 flex w-full max-w-[220px] flex-col gap-2">
+        <div class="mt-4 flex flex-col items-center gap-2">
           <button
             v-for="pill in draftPills"
             :key="pill"
-            class="cursor-pointer rounded-full border border-line bg-surface-raised px-4 py-1.5 text-caption text-neutral-700 transition-colors hover:border-neutral-400 hover:text-neutral-900"
+            class="cursor-pointer rounded-[30px] border border-[#d9d9d9] bg-white px-4 py-2 text-[13px] leading-[1.4] text-neutral-900 transition-colors hover:border-[#b9b9b9] hover:bg-[#f5f5f5] active:scale-[0.98]"
             @click="prompt = pill"
           >
             {{ pill }}
@@ -188,35 +189,34 @@ watch(
         </p>
       </div>
 
-      <div class="flex flex-col gap-3">
+      <template v-for="item in messages" :key="item.id">
         <div
-          v-for="item in messages"
-          :key="item.id"
-          class="max-w-[92%] rounded-card px-3 py-2 text-body-sm leading-6"
-          :class="
-            item.role === 'user'
-              ? 'ml-auto bg-neutral-900 text-white'
-              : item.status === 'error'
-                ? 'bg-red-50 text-red-700'
-                : 'bg-surface-raised text-neutral-700 shadow-elev-1'
-          "
+          v-if="item.role === 'user'"
+          class="ml-auto max-w-[80%] rounded-[14px] bg-[#f5f5f5] px-4 py-2 text-body leading-[1.5] text-neutral-900"
         >
           <p class="whitespace-pre-wrap break-words">{{ item.content || '…' }}</p>
         </div>
-      </div>
+        <div
+          v-else
+          class="text-body leading-relaxed"
+          :class="item.status === 'error' ? 'text-red-600' : 'text-neutral-900'"
+        >
+          <p class="whitespace-pre-wrap break-words">{{ item.content || '…' }}</p>
+        </div>
+      </template>
 
       <div v-if="toolStatus" class="mt-3 flex items-center gap-1.5 text-caption text-neutral-500">
         <LoaderCircle class="h-3.5 w-3.5 animate-spin" />
         {{ toolStatus }}
       </div>
 
-      <div v-if="messages.length > 0" class="mt-4">
+      <div v-if="messages.length > 0">
         <p class="text-caption font-medium text-neutral-500">快捷指令</p>
         <div class="mt-2 flex flex-wrap gap-1.5">
           <button
             v-for="action in quickActions"
             :key="action"
-            class="cursor-pointer rounded-md border border-line-subtle bg-surface-raised px-2 py-1 text-caption text-neutral-600 transition-colors hover:bg-surface-hover hover:text-neutral-900"
+            class="cursor-pointer rounded-[30px] border border-[#d9d9d9] bg-white px-2.5 py-1 text-caption text-neutral-700 transition-colors hover:bg-[#f5f5f5] hover:text-neutral-900"
             @click="useQuickAction(action)"
           >
             {{ action }}
@@ -225,11 +225,12 @@ watch(
       </div>
     </div>
 
-    <div class="shrink-0 border-t border-line-subtle p-3">
-      <div class="rounded-lg border border-line bg-surface-raised p-2 shadow-elev-1">
+    <div class="shrink-0 px-3 pt-2 pb-3">
+      <div class="rounded-2xl border border-[#e3e6ea] bg-white shadow-[0_6px_30px_rgb(0_0_0/8%)]">
         <textarea
           v-model="prompt"
-          class="field-focus min-h-[72px] w-full resize-none rounded-md border border-transparent bg-transparent px-1.5 py-1 text-body text-neutral-800 outline-none placeholder:text-neutral-400"
+          rows="2"
+          class="block min-h-12 w-full resize-none border-none bg-transparent px-3.5 pt-3 pb-1 text-body leading-6 text-neutral-900 outline-none placeholder:text-neutral-400"
           :placeholder="
             mode === 'slide'
               ? '描述你想生成的演示内容，或让 Agent 修改当前幻灯片…'
@@ -239,11 +240,17 @@ watch(
           "
           @keydown.enter.exact.prevent="submit"
         />
-        <div class="mt-1 flex items-center justify-between">
-          <span class="text-micro text-neutral-500">Enter 发送 · Shift+Enter 换行</span>
+        <div class="flex items-center gap-2 px-2.5 pt-1 pb-2">
+          <span
+            class="flex items-center gap-1 rounded-md bg-[#f5f5f5] px-1.5 py-1 text-micro text-neutral-600"
+          >
+            <Sparkles class="h-3 w-3" />
+            Lightr Agent
+          </span>
+          <span class="truncate text-micro text-neutral-400">Enter 发送 · Shift+Enter 换行</span>
           <button
             v-if="status === 'generating'"
-            class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-surface-hover hover:text-neutral-900"
+            class="ml-auto flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-[35%] bg-[#f5f5f5] text-neutral-700 transition-colors hover:bg-[#ececec]"
             title="停止生成"
             @click="stop"
           >
@@ -251,12 +258,12 @@ watch(
           </button>
           <button
             v-else
-            class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border border-line bg-surface-raised text-neutral-700 transition-colors hover:border-neutral-400 hover:text-neutral-900 disabled:cursor-not-allowed disabled:opacity-40"
+            class="ml-auto flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-[35%] bg-neutral-900 text-white transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:bg-neutral-200 disabled:text-neutral-400"
             title="发送"
             :disabled="!canSend"
             @click="submit"
           >
-            <Send class="h-3.5 w-3.5" />
+            <Send class="h-4 w-4" />
           </button>
         </div>
       </div>
