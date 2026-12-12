@@ -8,6 +8,7 @@ mod automation;
 mod browser;
 mod engine;
 mod delegation;
+mod fonts;
 mod fs;
 mod knowledge;
 mod lightr_agent;
@@ -94,6 +95,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             greet,
             open_folder,
+            fonts::system_list_fonts,
             window_apply_rounded,
             agent::agent_detect,
             agent::agent_read_config,

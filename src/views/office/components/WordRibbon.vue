@@ -1,8 +1,8 @@
 <script setup lang="ts">
-// Word 功能区：对齐 GenOffice 的 Office 风格骨架。
-// 结构参考 apps/docs/src/renderer/components/Ribbon.tsx + styles.css：
-// 灰色 ribbon 框 + 白色圆角命令卡、快速访问区、无分组标题、蓝色文件标签。
-import { computed, ref, watch } from 'vue'
+// Word 功能区：对齐 WPS / Office 的「高命令区 + 分组标题 + 样式卡」骨架。
+// 只暴露真实可用的命令；布局页直接改页面设置（页边距 / 方向 / 纸张），
+// 不摆没有实现的假按钮。
+import { computed, onBeforeUnmount, onMounted, ref, type Ref } from 'vue'
 import { useMessage } from 'naive-ui'
 import type { Editor } from '@tiptap/core'
 import {
@@ -11,6 +11,7 @@ import {
   Baseline,
   Bold,
   Brush,
+  ChevronDown,
   ClipboardPaste,
   Code2,
   Copy,
@@ -25,8 +26,12 @@ import {
   ListIndentIncrease,
   ListOrdered,
   Minus,
+  Pilcrow,
   Quote,
+  RectangleHorizontal,
+  RectangleVertical,
   Redo2,
+  Ruler,
   Save,
   Scissors,
   Search,
@@ -44,6 +49,18 @@ import {
   ZoomOut,
 } from 'lucide-vue-next'
 
+import { PAPER_PRESETS } from '../../../services/officeDocx'
+import type { PageSetup } from '../../../types/office'
+import {
+  FONT_STACKS,
+  detectInstalledFontFamilies,
+  discoverSystemFonts,
+  familyFromStack,
+  fontStackFor,
+  sortFontFamilies,
+} from '../systemFonts'
+import RibbonPicker from './RibbonPicker.vue'
+import type { PickerOption } from './pickerOption'
 import WordSymbols from './WordSymbols.vue'
 
 const props = defineProps<{
@@ -56,6 +73,7 @@ const props = defineProps<{
   showMarks: boolean
   showRuler: boolean
   brushActive: boolean
+  setup: PageSetup
 }>()
 
 const emit = defineEmits<{
@@ -69,12 +87,13 @@ const emit = defineEmits<{
   'update:autosave': [value: boolean]
   'update:showMarks': [value: boolean]
   'update:showRuler': [value: boolean]
+  'update:setup': [value: PageSetup]
   pageSetup: []
   pageBreak: []
   image: []
 }>()
 
-type Tab = 'home' | 'insert' | 'view'
+type Tab = 'home' | 'insert' | 'layout' | 'view'
 
 const message = useMessage()
 const activeTab = ref<Tab>('home')
@@ -82,33 +101,58 @@ const fileOpen = ref(false)
 const pasteOpen = ref(false)
 const symbolsOpen = ref(false)
 
+/** 命令区可横向滚动，浮层会被裁切；统一 Teleport 到 body 并用 fixed 定位。 */
+const pasteAnchor = ref({ left: 0, top: 0 })
+const tableAnchor = ref({ left: 0, top: 0 })
+const symbolsAnchor = ref({ left: 0, top: 0 })
+
+/** 表格网格选择器 */
+const tableOpen = ref(false)
+const TABLE_GRID = { rows: 8, cols: 10 }
+const tableHover = ref({ rows: 3, cols: 3 })
+
 const tabs: { id: Tab; label: string }[] = [
   { id: 'home', label: '开始' },
   { id: 'insert', label: '插入' },
+  { id: 'layout', label: '布局' },
   { id: 'view', label: '视图' },
 ]
 
-const FONT_STACKS: Record<string, string> = {
-  Calibri: 'Calibri, "Segoe UI", sans-serif',
-  Arial: 'Arial, "Helvetica Neue", sans-serif',
-  'Times New Roman': '"Times New Roman", Times, serif',
-  微软雅黑: '"Microsoft YaHei", "PingFang SC", sans-serif',
-  宋体: 'SimSun, "Songti SC", serif',
-  黑体: 'SimHei, "Heiti SC", sans-serif',
-  仿宋: 'FangSong, "FangSong_GB2312", serif',
-  楷体: 'KaiTi, "Kaiti SC", serif',
+function buildFontOptions(families: string[]): PickerOption[] {
+  return sortFontFamilies(families).map((family) => ({
+    value: family,
+    label: family,
+    family: fontStackFor(family),
+  }))
 }
 
-const fontNames = Object.keys(FONT_STACKS)
-const fontSizes = [8, 9, 10, 10.5, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72]
+const fontOptions = ref<PickerOption[]>(buildFontOptions(Object.keys(FONT_STACKS)))
+let systemFontsRequested = false
 
-const lineHeights = [
+const sizeOptions: PickerOption[] = [
+  8, 9, 10, 10.5, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72,
+].map((size) => ({ value: String(size), label: String(size) }))
+
+const lineHeightOptions: PickerOption[] = [
   { label: '1.0', value: '1' },
   { label: '1.15', value: '1.15' },
   { label: '1.5', value: '1.5' },
   { label: '2.0', value: '2' },
   { label: '2.5', value: '2.5' },
   { label: '3.0', value: '3' },
+]
+
+const paperOptions: PickerOption[] = PAPER_PRESETS.map((preset) => ({
+  value: preset.label,
+  label: preset.label,
+  hint: `${Math.round((preset.width / 1440) * 2.54)} × ${Math.round((preset.height / 1440) * 2.54)} cm`,
+}))
+
+/** 页边距预设（四边同值，twips） */
+const marginPresets = [
+  { label: '常规', value: 1440 },
+  { label: '窄', value: 720 },
+  { label: '宽', value: 2880 },
 ]
 
 type Chain = ReturnType<Editor['chain']>
@@ -119,37 +163,11 @@ const textStyle = computed(() => {
 })
 
 /** 当前字体名（从 CSS 栈里取第一个族名，并映射回常用字体名） */
-const currentFont = computed(() => {
-  const stack = textStyle.value.fontFamily ?? ''
-  const first = stack.split(',')[0]?.replace(/["']/g, '').trim() ?? ''
-  if (!first) return ''
-  const known = Object.entries(FONT_STACKS).find(([, value]) => {
-    const family = value.split(',')[0]?.replace(/["']/g, '').trim()
-    return family?.toLowerCase() === first.toLowerCase()
-  })
-  return known?.[0] ?? first
-})
+const currentFont = computed(() => familyFromStack(textStyle.value.fontFamily))
 
 const currentSize = computed(() => {
   const size = textStyle.value.fontSize ?? ''
   return Number.parseFloat(size) || ''
-})
-
-/**
- * 字体 / 字号输入框用本地草稿：编辑器事务会触发重渲染，
- * 如果直接 :value 绑定 computed，聚焦时的输入会被下一次渲染清空。
- */
-const fontDraft = ref(currentFont.value)
-const sizeDraft = ref(currentSize.value ? String(currentSize.value) : '')
-const editingFont = ref(false)
-const editingSize = ref(false)
-
-watch(currentFont, (value) => {
-  if (!editingFont.value) fontDraft.value = value
-})
-
-watch(currentSize, (value) => {
-  if (!editingSize.value) sizeDraft.value = value ? String(value) : ''
 })
 
 const textColor = computed(() => textStyle.value.color ?? '#171717')
@@ -160,6 +178,32 @@ const currentLineHeight = computed(() => {
   const paragraph = props.editor?.getAttributes('paragraph') ?? {}
   const heading = props.editor?.getAttributes('heading') ?? {}
   return String(paragraph.lineHeight ?? heading.lineHeight ?? '')
+})
+
+/** 页面设置：当前纸张 / 页边距用于布局页的激活态 */
+const portraitWidth = computed(() => Math.min(props.setup.widthTwips, props.setup.heightTwips))
+const portraitHeight = computed(() => Math.max(props.setup.widthTwips, props.setup.heightTwips))
+
+const currentPaper = computed(() => {
+  const match = PAPER_PRESETS.find(
+    (preset) =>
+      Math.abs(preset.width - portraitWidth.value) < 60 &&
+      Math.abs(preset.height - portraitHeight.value) < 60,
+  )
+  return match?.label ?? ''
+})
+
+const currentMargin = computed(() => {
+  const values = [
+    props.setup.marginTop,
+    props.setup.marginRight,
+    props.setup.marginBottom,
+    props.setup.marginLeft,
+  ]
+  const match = marginPresets.find((preset) =>
+    values.every((value) => Math.abs(value - preset.value) < 10),
+  )
+  return match?.label ?? ''
 })
 
 function active(name: string | Record<string, unknown>, attrs?: Record<string, unknown>): boolean {
@@ -175,39 +219,27 @@ function run(fn: (chain: Chain) => Chain): void {
   fn(current.chain().focus()).run()
 }
 
-function applyFont(): void {
-  const name = fontDraft.value.trim()
+function applyFontName(name: string): void {
   if (!name) {
     run((chain) => chain.unsetFontFamily())
     return
   }
-  run((chain) => chain.setFontFamily(FONT_STACKS[name] ?? name))
+  run((chain) => chain.setFontFamily(fontStackFor(name)))
 }
 
-function applySize(): void {
-  const raw = sizeDraft.value.trim().replace(/pt$/i, '')
-  const value = Number.parseFloat(raw)
-  if (!Number.isFinite(value) || value <= 0) {
+function applyFontSize(value: string): void {
+  const size = Number.parseFloat(value)
+  if (!Number.isFinite(size) || size <= 0) {
     run((chain) => chain.unsetFontSize())
     return
   }
-  run((chain) => chain.setFontSize(`${value}pt`))
+  run((chain) => chain.setFontSize(`${size}pt`))
 }
 
 function stepFontSize(delta: number): void {
   const base = Number(currentSize.value) || 11
   const next = Math.min(72, Math.max(8, Math.round((base + delta) * 2) / 2))
   run((chain) => chain.setFontSize(`${next}pt`))
-}
-
-function commitFontOnEnter(event: KeyboardEvent): void {
-  applyFont()
-  ;(event.target as HTMLInputElement | null)?.blur()
-}
-
-function commitSizeOnEnter(event: KeyboardEvent): void {
-  applySize()
-  ;(event.target as HTMLInputElement | null)?.blur()
 }
 
 function setTextColor(event: Event): void {
@@ -218,8 +250,7 @@ function setHighlight(event: Event): void {
   run((chain) => chain.setBackgroundColor((event.target as HTMLInputElement).value))
 }
 
-function setLineHeight(event: Event): void {
-  const value = (event.target as HTMLSelectElement).value
+function applyLineHeight(value: string): void {
   run((chain) => (value ? chain.setLineHeight(value) : chain.unsetLineHeight()))
 }
 
@@ -284,19 +315,132 @@ function setZoom(value: number): void {
   emit('update:zoom', Math.min(200, Math.max(50, value)))
 }
 
+function insertTable(): void {
+  const rows = tableHover.value.rows
+  const cols = tableHover.value.cols
+  run((chain) => chain.insertTable({ rows, cols, withHeaderRow: true }))
+  tableOpen.value = false
+}
+
+function openTablePicker(event: MouseEvent): void {
+  setAnchorFrom(event, '.big-split', tableAnchor)
+  tableHover.value = { rows: 3, cols: 3 }
+  tableOpen.value = !tableOpen.value
+}
+
+function togglePasteMenu(event: MouseEvent): void {
+  setAnchorFrom(event, '.big-split', pasteAnchor)
+  pasteOpen.value = !pasteOpen.value
+}
+
+function toggleSymbols(event: MouseEvent): void {
+  setAnchorFrom(event, '[data-popover-trigger]', symbolsAnchor)
+  symbolsOpen.value = !symbolsOpen.value
+}
+
+/** 浮层锚点取按钮容器左下角，避免 caret 自身的窄小 rect 让菜单跑偏 */
+function setAnchorFrom(
+  event: MouseEvent,
+  selector: string,
+  target: Ref<{ left: number; top: number }>,
+): void {
+  const source = event.currentTarget as HTMLElement | null
+  const anchor = (source?.closest(selector) as HTMLElement | null) ?? source
+  if (!anchor) return
+  const rect = anchor.getBoundingClientRect()
+  target.value = { left: Math.round(rect.left), top: Math.round(rect.bottom + 5) }
+}
+
+/** 布局：页边距预设，四个方向同值 */
+function applyMargin(value: number): void {
+  emit('update:setup', {
+    ...props.setup,
+    marginTop: value,
+    marginRight: value,
+    marginBottom: value,
+    marginLeft: value,
+  })
+}
+
+/** 布局：纵横向切换，交换纸张宽高 */
+function setOrientation(next: PageSetup['orientation']): void {
+  if (props.setup.orientation === next) return
+  emit('update:setup', {
+    ...props.setup,
+    widthTwips: props.setup.heightTwips,
+    heightTwips: props.setup.widthTwips,
+    orientation: next,
+  })
+}
+
+/** 布局：纸张大小，保持当前方向 */
+function setPaper(label: string): void {
+  const preset = PAPER_PRESETS.find((item) => item.label === label)
+  if (!preset) return
+  const landscape = props.setup.orientation === 'landscape'
+  emit('update:setup', {
+    ...props.setup,
+    widthTwips: landscape ? preset.height : preset.width,
+    heightTwips: landscape ? preset.width : preset.height,
+  })
+}
+
 function closeMenus(): void {
   fileOpen.value = false
   pasteOpen.value = false
+  tableOpen.value = false
+  symbolsOpen.value = false
 }
+
+function onDocumentPointerDown(event: PointerEvent): void {
+  const target = event.target as HTMLElement | null
+  if (!target) return
+  if (symbolsOpen.value && !target.closest('.symbol-popover') && !target.closest('.symbol-trigger')) {
+    symbolsOpen.value = false
+  }
+  if (target.closest('.popover') || target.closest('.floating-anchor') || target.closest('[data-popover-trigger]')) {
+    return
+  }
+  closeMenus()
+}
+
+function onWindowKeydown(event: KeyboardEvent): void {
+  if (event.key !== 'Escape') return
+  closeMenus()
+  symbolsOpen.value = false
+}
+
+/** 首次打开字体下拉时再枚举桌面端完整字体（Rust GDI，无授权弹窗） */
+async function ensureSystemFonts(): Promise<void> {
+  if (systemFontsRequested) return
+  systemFontsRequested = true
+  const families = await discoverSystemFonts(true)
+  fontOptions.value = buildFontOptions(families)
+}
+
+onMounted(() => {
+  // 先同步探测常见系统字体（浏览器 dev 也生效），完整列表在首次打开下拉时再取
+  fontOptions.value = buildFontOptions([
+    ...Object.keys(FONT_STACKS),
+    ...detectInstalledFontFamilies(),
+  ])
+  document.addEventListener('pointerdown', onDocumentPointerDown)
+  window.addEventListener('keydown', onWindowKeydown)
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', onDocumentPointerDown)
+  window.removeEventListener('keydown', onWindowKeydown)
+})
 </script>
 
 <template>
-  <div class="ribbon" @click.self="closeMenus">
-    <!-- 标签行：文件 / 快速访问 / 自动保存 / 标签页 -->
+  <div class="ribbon">
+    <!-- 标签行：文件 / 快速访问 / 自动保存 / 标签页 / 右侧动作 -->
     <div class="ribbon-tabs">
       <div class="relative">
-        <button class="tab-file" @click.stop="fileOpen = !fileOpen">文件</button>
-        <div v-if="fileOpen" class="file-menu" @click.stop>
+        <button class="tab-file" data-popover-trigger @click.stop="fileOpen = !fileOpen">文件</button>
+        <div v-if="fileOpen" class="popover file-menu" @click.stop>
           <button @click="emit('home'); closeMenus()">返回最近文件</button>
           <button @click="emit('import'); closeMenus()">打开 Word 文档…</button>
           <button @click="emit('save'); closeMenus()">保存草稿</button>
@@ -304,15 +448,17 @@ function closeMenus(): void {
         </div>
       </div>
 
-      <button class="qa-btn" title="保存草稿" @mousedown.prevent @click="emit('save')">
-        <Save class="h-4 w-4" />
-      </button>
-      <button class="qa-btn" title="撤销" @mousedown.prevent @click="run((chain) => chain.undo())">
-        <Undo2 class="h-4 w-4" />
-      </button>
-      <button class="qa-btn" title="重做" @mousedown.prevent @click="run((chain) => chain.redo())">
-        <Redo2 class="h-4 w-4" />
-      </button>
+      <div class="qa-group">
+        <button class="qa-btn" title="保存草稿 (Ctrl+S)" @mousedown.prevent @click="emit('save')">
+          <Save class="h-4 w-4" />
+        </button>
+        <button class="qa-btn" title="撤销 (Ctrl+Z)" @mousedown.prevent @click="run((chain) => chain.undo())">
+          <Undo2 class="h-4 w-4" />
+        </button>
+        <button class="qa-btn" title="重做 (Ctrl+Y)" @mousedown.prevent @click="run((chain) => chain.redo())">
+          <Redo2 class="h-4 w-4" />
+        </button>
+      </div>
 
       <label class="autosave" :class="{ on: autosave }" title="自动保存草稿">
         <span class="knob" />
@@ -325,61 +471,61 @@ function closeMenus(): void {
         />
       </label>
 
-      <button
-        v-for="tab in tabs"
-        :key="tab.id"
-        class="ribbon-tab"
-        :class="{ active: activeTab === tab.id }"
-        @click="activeTab = tab.id"
-      >
-        {{ tab.label }}
-      </button>
+      <div class="tabs">
+        <button
+          v-for="tab in tabs"
+          :key="tab.id"
+          class="ribbon-tab"
+          :class="{ active: activeTab === tab.id }"
+          @click="activeTab = tab.id; closeMenus()"
+        >
+          {{ tab.label }}
+        </button>
+      </div>
 
       <span class="flex-1" />
 
-      <button
-        class="mode-btn mr-1"
-        title="查找和替换 (Ctrl+F)"
-        @click="emit('find')"
-      >
-        <Search class="h-3.5 w-3.5" />
-        查找
-      </button>
-      <button
-        class="mode-btn"
-        :disabled="exporting"
-        @click="emit('export')"
-      >
+      <button class="mode-btn" :disabled="exporting" title="导出为 .docx" @click="emit('export')">
         <FileDown class="h-3.5 w-3.5" />
         {{ exporting ? '导出中…' : '导出 Word' }}
       </button>
     </div>
 
-    <!-- 命令卡 -->
+    <!-- 命令区：白色面板 + 纵向分组线 + 分组标题 -->
     <div class="ribbon-body">
       <template v-if="activeTab === 'home'">
         <!-- 剪贴板 -->
         <div class="group">
           <div class="group-items">
-            <div class="relative flex flex-col items-center">
-              <button class="big" title="粘贴" @mousedown.prevent @click="pasteClipboard('auto')">
+            <div class="relative big-split">
+              <button class="big" title="粘贴 (Ctrl+V)" @mousedown.prevent @click="pasteClipboard('auto')">
                 <span class="big-icon"><ClipboardPaste class="h-7 w-7" /></span>
-                <span class="flex items-center gap-0.5">
+                <span class="big-label">
                   粘贴
                   <span
-                    class="caret"
+                    class="inline-caret"
+                    data-popover-trigger
                     title="粘贴选项"
                     @mousedown.prevent
-                    @click.stop="pasteOpen = !pasteOpen"
-                  >▾</span>
+                    @click.stop="togglePasteMenu"
+                  >
+                    <ChevronDown class="h-3 w-3" />
+                  </span>
                 </span>
               </button>
-              <div v-if="pasteOpen" class="paste-menu" @click.stop>
-                <button @click="pasteClipboard('auto')">保留源格式</button>
-                <button @click="pasteClipboard('text')">只保留文本</button>
-              </div>
+              <Teleport to="body">
+                <div
+                  v-if="pasteOpen"
+                  class="popover floating paste-menu"
+                  :style="{ left: `${pasteAnchor.left}px`, top: `${pasteAnchor.top}px` }"
+                  @click.stop
+                >
+                  <button @click="pasteClipboard('auto')">保留源格式</button>
+                  <button @click="pasteClipboard('text')">只保留文本</button>
+                </div>
+              </Teleport>
             </div>
-            <div class="flex flex-col">
+            <div class="mini-stack">
               <button class="small" title="剪切" @mousedown.prevent @click="copySelection(true)">
                 <Scissors class="h-4 w-4" />
               </button>
@@ -397,40 +543,37 @@ function closeMenus(): void {
               </button>
             </div>
           </div>
+          <span class="group-label">剪贴板</span>
         </div>
 
         <div class="sep" />
 
         <!-- 字体 -->
         <div class="group">
-          <div class="group-items flex-col items-stretch">
-            <div class="flex items-center gap-1">
-              <input
-                v-model="fontDraft"
-                class="combo w-[118px]"
-                list="ribbon-font-names"
+          <div class="group-items stack">
+            <div class="row">
+              <RibbonPicker
+                :model-value="currentFont"
+                :options="fontOptions"
                 placeholder="字体"
                 title="字体"
-                @focus="editingFont = true"
-                @blur="editingFont = false; applyFont()"
-                @keydown.enter.prevent="commitFontOnEnter"
+                :width="148"
+                :panel-width="232"
+                searchable
+                preview-font
+                @open="ensureSystemFonts"
+                @update:model-value="applyFontName"
               />
-              <datalist id="ribbon-font-names">
-                <option v-for="name in fontNames" :key="name" :value="name" />
-              </datalist>
-              <input
-                v-model="sizeDraft"
-                class="combo w-[52px] text-center"
-                list="ribbon-font-sizes"
+              <RibbonPicker
+                :model-value="currentSize ? String(currentSize) : ''"
+                :options="sizeOptions"
                 placeholder="字号"
                 title="字号"
-                @focus="editingSize = true"
-                @blur="editingSize = false; applySize()"
-                @keydown.enter.prevent="commitSizeOnEnter"
+                :width="72"
+                :panel-width="142"
+                @update:model-value="applyFontSize"
               />
-              <datalist id="ribbon-font-sizes">
-                <option v-for="size in fontSizes" :key="size" :value="size" />
-              </datalist>
+
               <button class="small" title="增大字号" @mousedown.prevent @click="stepFontSize(1)">
                 <AArrowUp class="h-4 w-4" />
               </button>
@@ -446,11 +589,11 @@ function closeMenus(): void {
                 <Eraser class="h-4 w-4" />
               </button>
             </div>
-            <div class="flex items-center gap-0.5">
+            <div class="row">
               <button
                 class="small"
                 :class="{ active: active('bold') }"
-                title="加粗"
+                title="加粗 (Ctrl+B)"
                 @mousedown.prevent
                 @click="run((chain) => chain.toggleBold())"
               >
@@ -459,7 +602,7 @@ function closeMenus(): void {
               <button
                 class="small"
                 :class="{ active: active('italic') }"
-                title="斜体"
+                title="斜体 (Ctrl+I)"
                 @mousedown.prevent
                 @click="run((chain) => chain.toggleItalic())"
               >
@@ -468,7 +611,7 @@ function closeMenus(): void {
               <button
                 class="small"
                 :class="{ active: active('underline') }"
-                title="下划线"
+                title="下划线 (Ctrl+U)"
                 @mousedown.prevent
                 @click="run((chain) => chain.toggleUnderline())"
               >
@@ -503,32 +646,27 @@ function closeMenus(): void {
                 <Subscript class="h-4 w-4" />
               </button>
               <span class="v-sep" />
-              <label class="small relative cursor-pointer" title="文字颜色">
+              <label class="small color-btn" title="文字颜色">
                 <Baseline class="h-4 w-4" />
-                <span
-                  class="absolute inset-x-1 bottom-0.5 h-[3px] rounded-full"
-                  :style="{ backgroundColor: textColor }"
-                />
+                <span class="color-bar" :style="{ backgroundColor: textColor }" />
                 <input type="color" class="sr-only" :value="textColor" @input="setTextColor" />
               </label>
-              <label class="small relative cursor-pointer" title="高亮颜色">
+              <label class="small color-btn" title="高亮颜色">
                 <Highlighter class="h-4 w-4" />
-                <span
-                  class="absolute inset-x-1 bottom-0.5 h-[3px] rounded-full"
-                  :style="{ backgroundColor: highlightColor }"
-                />
+                <span class="color-bar" :style="{ backgroundColor: highlightColor }" />
                 <input type="color" class="sr-only" :value="highlightColor" @input="setHighlight" />
               </label>
             </div>
           </div>
+          <span class="group-label">字体</span>
         </div>
 
         <div class="sep" />
 
         <!-- 段落 -->
         <div class="group">
-          <div class="group-items flex-col items-stretch">
-            <div class="flex items-center gap-0.5">
+          <div class="group-items stack">
+            <div class="row">
               <button
                 class="small"
                 :class="{ active: active('bulletList') }"
@@ -548,36 +686,24 @@ function closeMenus(): void {
                 <ListOrdered class="h-4 w-4" />
               </button>
               <span class="v-sep" />
-              <button
-                class="small"
-                title="减少缩进"
-                @mousedown.prevent
-                @click="run((chain) => chain.outdent())"
-              >
+              <button class="small" title="减少缩进" @mousedown.prevent @click="run((chain) => chain.outdent())">
                 <ListIndentDecrease class="h-4 w-4" />
               </button>
-              <button
-                class="small"
-                title="增加缩进"
-                @mousedown.prevent
-                @click="run((chain) => chain.indent())"
-              >
+              <button class="small" title="增加缩进" @mousedown.prevent @click="run((chain) => chain.indent())">
                 <ListIndentIncrease class="h-4 w-4" />
               </button>
               <span class="v-sep" />
-              <select
-                class="combo w-[62px]"
-                :value="currentLineHeight"
+              <RibbonPicker
+                :model-value="currentLineHeight"
+                :options="lineHeightOptions"
+                placeholder="行距"
                 title="行距"
-                @change="setLineHeight"
-              >
-                <option value="">行距</option>
-                <option v-for="item in lineHeights" :key="item.value" :value="item.value">
-                  {{ item.label }}
-                </option>
-              </select>
+                :width="78"
+                :panel-width="150"
+                @update:model-value="applyLineHeight"
+              />
             </div>
-            <div class="flex items-center gap-0.5">
+            <div class="row">
               <button
                 class="small"
                 :class="{ active: active({ textAlign: 'left' }) }"
@@ -614,8 +740,19 @@ function closeMenus(): void {
               >
                 <TextAlignJustify class="h-4 w-4" />
               </button>
+              <span class="v-sep" />
+              <button
+                class="small"
+                :class="{ active: showMarks }"
+                title="显示 / 隐藏段落标记"
+                @mousedown.prevent
+                @click="emit('update:showMarks', !showMarks)"
+              >
+                <Pilcrow class="h-4 w-4" />
+              </button>
             </div>
           </div>
+          <span class="group-label">段落</span>
         </div>
 
         <div class="sep" />
@@ -626,91 +763,120 @@ function closeMenus(): void {
             <button
               class="style-card"
               :class="{ active: active('paragraph') }"
+              title="正文样式"
               @mousedown.prevent
               @click="run((chain) => chain.setParagraph())"
             >
               正文
             </button>
             <button
-              class="style-card heading"
+              class="style-card h1"
               :class="{ active: active('heading', { level: 1 }) }"
+              title="标题 1"
               @mousedown.prevent
               @click="run((chain) => chain.toggleHeading({ level: 1 }))"
             >
               标题 1
             </button>
             <button
-              class="style-card heading"
+              class="style-card h2"
               :class="{ active: active('heading', { level: 2 }) }"
+              title="标题 2"
               @mousedown.prevent
               @click="run((chain) => chain.toggleHeading({ level: 2 }))"
             >
               标题 2
             </button>
             <button
-              class="style-card heading"
+              class="style-card h3"
               :class="{ active: active('heading', { level: 3 }) }"
+              title="标题 3"
               @mousedown.prevent
               @click="run((chain) => chain.toggleHeading({ level: 3 }))"
             >
               标题 3
             </button>
           </div>
+          <span class="group-label">样式</span>
+        </div>
+
+        <div class="sep" />
+
+        <!-- 编辑 -->
+        <div class="group">
+          <div class="group-items">
+            <button class="big" title="查找和替换 (Ctrl+F)" @mousedown.prevent @click="emit('find')">
+              <span class="big-icon"><Search class="h-6 w-6" /></span>
+              <span class="big-label">查找替换</span>
+            </button>
+          </div>
+          <span class="group-label">编辑</span>
         </div>
       </template>
 
       <template v-else-if="activeTab === 'insert'">
+        <!-- 表格 -->
         <div class="group">
           <div class="group-items">
-            <button
-              class="big"
-              title="插入 3×3 表格"
-              @mousedown.prevent
-              @click="run((chain) => chain.insertTable({ rows: 3, cols: 3, withHeaderRow: true }))"
-            >
-              <span class="big-icon"><Table2 class="h-7 w-7" /></span>
-              <span>表格</span>
-            </button>
-            <button class="big" title="插入图片" @click="emit('image')">
-              <span class="big-icon"><ImageIcon class="h-7 w-7" /></span>
-              <span>图片</span>
-            </button>
-          </div>
-        </div>
-
-        <div class="sep" />
-
-        <!-- 分页 / 符号 -->
-        <div class="group relative">
-          <div class="group-items flex-col items-stretch">
-            <div class="flex items-center gap-0.5">
-              <button class="small gap-1 px-2 text-caption" title="插入分页符" @click="emit('pageBreak')">
-                分页符
+            <div class="relative big-split">
+              <button class="big" data-popover-trigger title="插入表格" @mousedown.prevent @click="openTablePicker">
+                <span class="big-icon"><Table2 class="h-7 w-7" /></span>
+                <span class="big-label">表格</span>
               </button>
-              <button
-                class="small gap-1 px-2 text-caption"
-                title="插入符号"
-                @click="symbolsOpen = !symbolsOpen"
-              >
-                Ω 符号
-              </button>
+              <Teleport to="body">
+                <div
+                  v-if="tableOpen"
+                  class="popover floating table-popover"
+                  :style="{ left: `${tableAnchor.left}px`, top: `${tableAnchor.top}px` }"
+                  @click.stop
+                >
+                  <p class="table-hint">{{ tableHover.rows }} × {{ tableHover.cols }} 表格</p>
+                  <div class="table-grid">
+                    <div v-for="r in TABLE_GRID.rows" :key="r" class="table-row">
+                      <span
+                        v-for="c in TABLE_GRID.cols"
+                        :key="c"
+                        class="table-cell"
+                        :class="{ on: r <= tableHover.rows && c <= tableHover.cols }"
+                        @mouseenter="tableHover = { rows: r, cols: c }"
+                        @click="insertTable"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </Teleport>
             </div>
           </div>
-          <WordSymbols
-            v-if="symbolsOpen"
-            :editor="editor"
-            @close="symbolsOpen = false"
-          />
+          <span class="group-label">表格</span>
         </div>
 
         <div class="sep" />
 
+        <!-- 插图 -->
         <div class="group">
-          <div class="group-items flex-col items-stretch">
-            <div class="flex items-center gap-0.5">
-              <button class="small" title="插入链接" @mousedown.prevent @click="insertLink">
-                <Link2 class="h-4 w-4" />
-              </button>
+          <div class="group-items">
+            <button class="big" title="插入图片" @click="emit('image')">
+              <span class="big-icon"><ImageIcon class="h-7 w-7" /></span>
+              <span class="big-label">图片</span>
+            </button>
+            <button class="big" title="插入链接" @mousedown.prevent @click="insertLink">
+              <span class="big-icon"><Link2 class="h-6 w-6" /></span>
+              <span class="big-label">链接</span>
+            </button>
+          </div>
+          <span class="group-label">插图</span>
+        </div>
+
+        <div class="sep" />
+
+        <!-- 文本 -->
+        <div class="group relative">
+          <div class="group-items stack">
+            <div class="row">
+              <button class="chip" title="插入分页符" @click="emit('pageBreak')">分页符</button>
+              <button class="chip symbol-trigger" data-popover-trigger title="插入符号" @click="toggleSymbols">Ω 符号</button>
+            </div>
+            <div class="row">
               <button
                 class="small"
                 title="分割线"
@@ -737,61 +903,174 @@ function closeMenus(): void {
               >
                 <Code2 class="h-4 w-4" />
               </button>
+              <button class="chip" title="插入当前日期" @click="run((chain) => chain.insertContent(new Date().toLocaleDateString('zh-CN')))">
+                日期
+              </button>
             </div>
           </div>
+          <span class="group-label">文本</span>
+          <Teleport to="body">
+            <div
+              v-if="symbolsOpen"
+              class="floating-anchor"
+              :style="{ left: `${symbolsAnchor.left}px`, top: `${symbolsAnchor.top}px` }"
+            >
+              <WordSymbols :editor="editor" @close="symbolsOpen = false" />
+            </div>
+          </Teleport>
         </div>
       </template>
 
-      <template v-else>
+      <template v-else-if="activeTab === 'layout'">
+        <!-- 页边距 -->
         <div class="group">
-          <div class="group-items flex-col items-stretch">
-            <div class="flex items-center gap-1">
-              <button class="small" title="缩小" @click="setZoom(zoom - 10)">
-                <ZoomOut class="h-4 w-4" />
-              </button>
-              <span class="tnum w-10 text-center text-caption">{{ zoom }}%</span>
-              <button class="small" title="放大" @click="setZoom(zoom + 10)">
-                <ZoomIn class="h-4 w-4" />
+          <div class="group-items stack">
+            <div class="row">
+              <button
+                v-for="preset in marginPresets"
+                :key="preset.label"
+                class="chip wide"
+                :class="{ active: currentMargin === preset.label }"
+                :title="`页边距：${preset.label}（${(preset.value / 1440).toFixed(2)} 英寸）`"
+                @click="applyMargin(preset.value)"
+              >
+                {{ preset.label }}
               </button>
             </div>
-            <div class="flex items-center gap-1">
-              <button class="small px-2 text-caption" @click="setZoom(100)">100%</button>
-              <button class="small px-2 text-caption" @click="setZoom(125)">125%</button>
-              <button class="small px-2 text-caption" @click="setZoom(150)">150%</button>
-            </div>
+            <button class="chip full" title="自定义页边距与纸张" @click="emit('pageSetup')">
+              自定义页边距…
+            </button>
           </div>
+          <span class="group-label">页边距</span>
         </div>
 
         <div class="sep" />
 
+        <!-- 纸张方向 -->
+        <div class="group">
+          <div class="group-items stack">
+            <div class="row">
+              <button
+                class="chip wide vertical"
+                :class="{ active: setup.orientation === 'portrait' }"
+                title="纵向"
+                @click="setOrientation('portrait')"
+              >
+                <RectangleVertical class="h-3.5 w-3.5" />
+                纵向
+              </button>
+              <button
+                class="chip wide vertical"
+                :class="{ active: setup.orientation === 'landscape' }"
+                title="横向"
+                @click="setOrientation('landscape')"
+              >
+                <RectangleHorizontal class="h-3.5 w-3.5" />
+                横向
+              </button>
+            </div>
+          </div>
+          <span class="group-label">纸张方向</span>
+        </div>
+
+        <div class="sep" />
+
+        <!-- 纸张大小 -->
         <div class="group">
           <div class="group-items">
-            <button
-              class="small gap-1 px-2 text-caption"
-              :class="{ active: showMarks }"
-              title="显示段落标记"
-              @mousedown.prevent
-              @click="emit('update:showMarks', !showMarks)"
-            >
-              ¶ 段落标记
+            <RibbonPicker
+              :model-value="currentPaper"
+              :options="paperOptions"
+              placeholder="纸张大小"
+              title="纸张大小"
+              :width="112"
+              :panel-width="180"
+              @update:model-value="setPaper"
+            />
+          </div>
+          <span class="group-label">纸张大小</span>
+        </div>
+
+        <div class="sep" />
+
+        <!-- 页面 -->
+        <div class="group">
+          <div class="group-items">
+            <button class="big" title="页面设置" @click="emit('pageSetup')">
+              <span class="big-icon"><Ruler class="h-6 w-6" /></span>
+              <span class="big-label">页面设置</span>
             </button>
-            <button
-              class="small gap-1 px-2 text-caption"
-              :class="{ active: showRuler }"
-              title="显示标尺"
-              @mousedown.prevent
-              @click="emit('update:showRuler', !showRuler)"
-            >
-              标尺
-            </button>
-            <button
-              class="small gap-1 px-2 text-caption"
-              title="页面设置"
-              @click="emit('pageSetup')"
-            >
-              页面设置
+            <button class="big" title="插入分页符" @click="emit('pageBreak')">
+              <span class="big-icon"><FileDown class="h-6 w-6 rotate-90" /></span>
+              <span class="big-label">分页符</span>
             </button>
           </div>
+          <span class="group-label">页面</span>
+        </div>
+      </template>
+
+      <template v-else>
+        <!-- 缩放 -->
+        <div class="group">
+          <div class="group-items stack">
+            <div class="row">
+              <button class="small" title="缩小" @click="setZoom(zoom - 10)">
+                <ZoomOut class="h-4 w-4" />
+              </button>
+              <span class="tnum zoom-value">{{ zoom }}%</span>
+              <button class="small" title="放大" @click="setZoom(zoom + 10)">
+                <ZoomIn class="h-4 w-4" />
+              </button>
+            </div>
+            <div class="row">
+              <button class="chip" @click="setZoom(100)">100%</button>
+              <button class="chip" @click="setZoom(125)">125%</button>
+              <button class="chip" @click="setZoom(150)">150%</button>
+            </div>
+          </div>
+          <span class="group-label">缩放</span>
+        </div>
+
+        <div class="sep" />
+
+        <!-- 显示 -->
+        <div class="group">
+          <div class="group-items stack">
+            <div class="row">
+              <button
+                class="chip wide vertical"
+                :class="{ active: showRuler }"
+                title="显示 / 隐藏标尺"
+                @click="emit('update:showRuler', !showRuler)"
+              >
+                <Ruler class="h-3.5 w-3.5" />
+                标尺
+              </button>
+              <button
+                class="chip wide vertical"
+                :class="{ active: showMarks }"
+                title="显示 / 隐藏段落标记"
+                @click="emit('update:showMarks', !showMarks)"
+              >
+                <Pilcrow class="h-3.5 w-3.5" />
+                段落标记
+              </button>
+            </div>
+          </div>
+          <span class="group-label">显示</span>
+        </div>
+
+        <div class="sep" />
+
+        <!-- 页面 -->
+        <div class="group">
+          <div class="group-items">
+            <button class="big" title="页面设置" @click="emit('pageSetup')">
+              <span class="big-icon"><Ruler class="h-6 w-6" /></span>
+              <span class="big-label">页面设置</span>
+            </button>
+          </div>
+          <span class="group-label">页面</span>
         </div>
       </template>
     </div>
@@ -801,23 +1080,31 @@ function closeMenus(): void {
 <style scoped>
 .ribbon {
   flex-shrink: 0;
-  background: #eeeff1;
-  border-bottom: 1px solid #d9d9d9;
+  background: #f0f1f3;
+  border-bottom: 1px solid #d8dade;
   user-select: none;
-  color: #232425;
+  color: #232528;
 }
+
+.ribbon svg {
+  stroke-width: 1.7;
+}
+
+/* ---------- 标签行 ---------- */
 
 .ribbon-tabs {
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 5px 10px 0;
+  height: 36px;
+  padding: 0 10px;
 }
 
 .tab-file {
+  height: 28px;
   border-radius: 4px;
   background: #185abd;
-  padding: 6px 16px;
+  padding: 0 15px;
   margin-right: 6px;
   font-size: 13px;
   font-weight: 600;
@@ -829,31 +1116,10 @@ function closeMenus(): void {
   background: #124a9e;
 }
 
-.file-menu {
-  position: absolute;
-  top: calc(100% + 2px);
-  left: 0;
-  z-index: 60;
-  min-width: 170px;
-  border: 1px solid #d9d9d9;
-  border-radius: 6px;
-  background: #fff;
-  padding: 5px;
-  box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
-}
-
-.file-menu button {
-  display: block;
-  width: 100%;
-  border-radius: 4px;
-  padding: 6px 10px;
-  text-align: left;
-  font-size: 12.5px;
-  color: #232425;
-}
-
-.file-menu button:hover {
-  background: #f5f5f5;
+.qa-group {
+  display: flex;
+  align-items: center;
+  gap: 1px;
 }
 
 .qa-btn {
@@ -863,18 +1129,19 @@ function closeMenus(): void {
   align-items: center;
   justify-content: center;
   border-radius: 4px;
-  color: #323130;
+  color: #3a3d42;
+  cursor: pointer;
 }
 
 .qa-btn:hover {
-  background: #e1e1e1;
+  background: #e2e4e8;
 }
 
 .autosave {
   display: flex;
   align-items: center;
   gap: 5px;
-  margin: 0 8px 0 4px;
+  margin: 0 10px 0 6px;
   font-size: 11.5px;
   color: #605e5c;
   cursor: pointer;
@@ -910,14 +1177,21 @@ function closeMenus(): void {
   transform: translateX(12px);
 }
 
+.tabs {
+  display: flex;
+  height: 100%;
+  align-items: stretch;
+  margin-left: 4px;
+}
+
 .ribbon-tab {
   position: relative;
-  border-bottom: 2.5px solid transparent;
-  border-radius: 4px 4px 0 0;
-  padding: 7px 9px 6px;
+  border-bottom: 2px solid transparent;
+  padding: 0 11px;
   font-size: 13px;
-  font-weight: 600;
-  color: #232425;
+  font-weight: 500;
+  color: #3a3d42;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -927,6 +1201,7 @@ function closeMenus(): void {
 
 .ribbon-tab.active {
   color: #185abd;
+  font-weight: 600;
   border-bottom-color: #185abd;
 }
 
@@ -935,7 +1210,7 @@ function closeMenus(): void {
   align-items: center;
   gap: 5px;
   height: 26px;
-  border: 1px solid #d9d9d9;
+  border: 1px solid #d5d7db;
   border-radius: 4px;
   background: #fff;
   padding: 0 10px;
@@ -954,17 +1229,17 @@ function closeMenus(): void {
   cursor: default;
 }
 
+/* ---------- 命令区 ---------- */
+
 .ribbon-body {
   display: flex;
   align-items: stretch;
-  height: 80px;
-  margin: 2px 8px 6px;
-  border-radius: 8px;
+  height: 106px;
+  margin: 0;
+  border-top: 1px solid #e0e2e6;
+  border-bottom: 1px solid #e0e2e6;
   background: #fff;
-  padding: 6px 12px 1px;
-  box-shadow:
-    0 1px 3px rgb(0 0 0 / 10%),
-    0 0 0 1px rgb(0 0 0 / 5%);
+  padding: 1px 6px 0;
   overflow-x: auto;
   overflow-y: hidden;
 }
@@ -981,153 +1256,333 @@ function closeMenus(): void {
 .group {
   display: flex;
   flex-direction: column;
-  justify-content: center;
   flex-shrink: 0;
-  padding: 2px 4px;
+  padding: 2px 5px 0;
 }
 
 .group-items {
   display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 3px;
+  min-height: 0;
+}
+
+.group-items.stack {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 5px;
+}
+
+.group-label {
+  display: block;
+  height: 16px;
+  line-height: 16px;
+  text-align: center;
+  font-size: 10.5px;
+  color: #8b9099;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+}
+
+.row {
+  display: flex;
   align-items: center;
   gap: 2px;
-  flex: 1;
 }
 
 .sep {
   width: 1px;
   flex-shrink: 0;
-  margin: 2px 6px;
-  background: #e3e6ea;
+  margin: 7px 7px 20px;
+  background: #e6e8eb;
 }
 
 .v-sep {
   width: 1px;
   height: 18px;
-  margin: 0 3px;
-  background: #e3e6ea;
+  margin: 0 4px;
+  background: #e6e8eb;
 }
+
+/* ---------- 按钮 ---------- */
 
 .big {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
+  justify-content: center;
+  gap: 3px;
+  width: 58px;
+  height: 82px;
   border-radius: 4px;
-  padding: 3px 7px;
-  font-size: 12px;
-  color: #232425;
+  font-size: 11.5px;
+  color: #232528;
   cursor: pointer;
 }
 
 .big:hover {
-  background: #f3f3f3;
+  background: #eef0f3;
 }
 
 .big-icon {
   display: flex;
-  min-height: 28px;
+  height: 32px;
   align-items: center;
   justify-content: center;
-  padding: 0 4px;
 }
 
-.caret {
-  font-size: 8px;
-  line-height: 8px;
-  color: #605e5c;
-  padding: 0 2px;
+.big-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.inline-caret {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 14px;
+  width: 14px;
+  border-radius: 3px;
+  color: #6b6f76;
   cursor: pointer;
 }
 
-.caret:hover {
+.inline-caret:hover {
+  background: #e3e5e8;
   color: #185abd;
 }
 
-.paste-menu {
-  position: absolute;
-  top: 100%;
-  left: 0;
-  z-index: 60;
-  min-width: 140px;
-  border: 1px solid #d9d9d9;
-  border-radius: 6px;
-  background: #fff;
-  padding: 5px;
-  box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
+.big-split {
+  display: inline-flex;
 }
 
-.paste-menu button {
-  display: block;
-  width: 100%;
-  border-radius: 4px;
-  padding: 6px 10px;
-  text-align: left;
-  font-size: 12.5px;
-}
-
-.paste-menu button:hover {
-  background: #f5f5f5;
+.mini-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .small {
   display: inline-flex;
-  height: 22px;
-  min-width: 22px;
+  height: 26px;
+  min-width: 26px;
   align-items: center;
   justify-content: center;
-  border-radius: 4px;
+  border-radius: 3px;
   padding: 0 4px;
-  color: #323130;
+  color: #323438;
   cursor: pointer;
 }
 
 .small:hover {
-  background: #f3f3f3;
+  background: #eef0f3;
 }
 
 .small.active {
-  background: #eaeaea;
-  color: #111;
+  background: #dce8f9;
+  color: #185abd;
+  box-shadow: inset 0 0 0 1px rgb(24 90 189 / 22%);
 }
 
-.combo {
-  height: 24px;
-  border: 1px solid #d9d9d9;
+.color-btn {
+  position: relative;
+  overflow: hidden;
+}
+
+.color-bar {
+  position: absolute;
+  right: 4px;
+  bottom: 3px;
+  left: 4px;
+  height: 3px;
   border-radius: 2px;
-  background: #fff;
-  padding: 0 4px;
-  font-size: 12px;
-  color: #232425;
-  outline: none;
 }
 
-.combo:focus {
-  border-color: #185abd;
+.chip {
+  display: inline-flex;
+  height: 26px;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border: 1px solid #dcdfe3;
+  border-radius: 3px;
+  background: #fff;
+  padding: 0 9px;
+  font-size: 11.5px;
+  color: #323438;
+  white-space: nowrap;
+  cursor: pointer;
 }
+
+.chip:hover {
+  border-color: #185abd;
+  color: #185abd;
+}
+
+.chip.active {
+  border-color: #185abd;
+  background: #e8f0fe;
+  color: #185abd;
+}
+
+.chip.wide {
+  min-width: 54px;
+}
+
+.chip.full {
+  align-self: stretch;
+}
+
+.chip.vertical {
+  flex-direction: column;
+  height: 40px;
+  gap: 1px;
+  padding: 0 8px;
+}
+
+/* ---------- 下拉框 ---------- */
+
+.zoom-value {
+  min-width: 44px;
+  text-align: center;
+  font-size: 12px;
+  color: #323438;
+}
+
+/* ---------- 样式卡 ---------- */
 
 .style-card {
-  height: 56px;
-  width: 62px;
-  border: 1px solid #e3e6ea;
+  display: flex;
+  height: 72px;
+  width: 64px;
+  align-items: flex-start;
+  justify-content: flex-start;
+  border: 1px solid #dcdfe3;
   border-radius: 4px;
   background: #fff;
-  padding: 6px 8px;
+  padding: 7px;
   text-align: left;
   font-size: 12px;
-  color: #232425;
+  color: #232528;
   cursor: pointer;
 }
 
 .style-card:hover {
   border-color: #185abd;
+  background: #f7faff;
 }
 
 .style-card.active {
   border-color: #185abd;
-  box-shadow: 0 0 0 1px #185abd inset;
+  background: #eef4fd;
+  color: #185abd;
+  box-shadow: inset 0 0 0 1px #185abd;
 }
 
-.style-card.heading {
+.style-card.h1 {
+  font-size: 16px;
   font-weight: 600;
+}
+
+.style-card.h2 {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.style-card.h3 {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* ---------- 浮层 ---------- */
+
+.popover {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 70;
+  border: 1px solid #d8dade;
+  border-radius: 8px;
+  background: #fff;
+  padding: 5px;
+  box-shadow: 0 10px 30px rgb(0 0 0 / 16%);
+}
+
+.popover.floating {
+  position: fixed;
+  z-index: 90;
+}
+
+.floating-anchor {
+  position: fixed;
+  z-index: 90;
+  width: 0;
+  height: 0;
+}
+
+.file-menu {
+  min-width: 178px;
+}
+
+.file-menu button,
+.paste-menu button {
+  display: block;
+  width: 100%;
+  border-radius: 4px;
+  padding: 7px 10px;
+  text-align: left;
+  font-size: 12.5px;
+  color: #232528;
+  cursor: pointer;
+}
+
+.file-menu button:hover,
+.paste-menu button:hover {
+  background: #f2f4f7;
+}
+
+.paste-menu {
+  top: calc(100% - 6px);
+  min-width: 132px;
+}
+
+.table-popover {
+  padding: 8px 10px 10px;
+}
+
+.table-hint {
+  margin: 0 0 6px;
+  font-size: 11.5px;
+  color: #185abd;
+}
+
+.table-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.table-row {
+  display: flex;
+  gap: 2px;
+}
+
+.table-cell {
+  width: 15px;
+  height: 15px;
+  border: 1px solid #d7dade;
+  border-radius: 2px;
+  background: #fff;
+  cursor: pointer;
+}
+
+.table-cell.on {
+  border-color: #8fb4e6;
+  background: #cfe0f6;
 }
 </style>

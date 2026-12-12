@@ -3,7 +3,7 @@
 // POC 阶段直接建立独立 ACP 会话，通过 lightr-office MCP 读写当前文档 JSON。
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useMessage } from 'naive-ui'
-import { Layers, LoaderCircle, Send, Sparkles, Square, Undo2 } from 'lucide-vue-next'
+import { Layers, LoaderCircle, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Send, Sparkles, Square, Undo2 } from 'lucide-vue-next'
 import { useOfficeAgent } from '../../../composables/useOfficeAgent'
 import {
   hasActiveOfficeDocument,
@@ -14,6 +14,7 @@ import {
   undoSlideDeck,
 } from '../../../services/officeService'
 import { isTauri } from '../../../utils/isTauri'
+import type { SelectionEditRequest } from './selectionEdit'
 
 const props = defineProps<{ mode?: 'doc' | 'slide' | 'sheet'; side?: 'left' | 'right' }>()
 const mode = props.mode ?? 'doc'
@@ -27,6 +28,29 @@ onMounted(() => {
 const prompt = ref('')
 const scrollEl = ref<HTMLDivElement | null>(null)
 const { status, messages, toolStatus, send, stop } = useOfficeAgent(mode)
+
+/** 面板折叠：偏好写进 localStorage，重开窗口后保持 */
+const COLLAPSE_KEY = 'lightr.office.aiPanelCollapsed'
+const collapsed = ref(readCollapsed())
+
+function readCollapsed(): boolean {
+  try {
+    return localStorage.getItem(COLLAPSE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+watch(collapsed, (value) => {
+  try {
+    localStorage.setItem(COLLAPSE_KEY, value ? '1' : '0')
+  } catch {
+    // 隐私模式 / 配额不足时忽略，折叠仍在本窗口生效
+  }
+})
+
+const collapseIcon = side === 'left' ? PanelLeftClose : PanelRightClose
+const expandIcon = side === 'left' ? PanelLeftOpen : PanelRightOpen
 
 const quickActions =
   mode === 'slide'
@@ -113,6 +137,46 @@ async function submit(): Promise<void> {
   await send(text)
 }
 
+/**
+ * 选区气泡的「AI 修改」入口：把选中范围 + 要求交给 Agent。
+ * 由 WordEditor 通过 ref 调用；折叠状态会先展开面板。
+ */
+async function sendSelectionEdit(request: SelectionEditRequest): Promise<void> {
+  if (!isDesktop.value) {
+    toast.info('AI 修改需要在桌面端使用')
+    return
+  }
+  if (status.value === 'generating') {
+    toast.info('Agent 正在生成，请稍后再试')
+    return
+  }
+  const instruction = request.instruction.trim()
+  const selected = request.text.trim()
+  if (!instruction || !selected) return
+
+  if (collapsed.value) collapsed.value = false
+
+  const blocks =
+    request.blockFrom === request.blockTo
+      ? `块 #${request.blockFrom}`
+      : `块 #${request.blockFrom}–#${request.blockTo}`
+  const quoted = selected.length > 3000 ? `${selected.slice(0, 3000)}…` : selected
+  const promptText = [
+    `请修改我选中的内容（${blocks}）。`,
+    '',
+    '选中文字：',
+    `「${quoted}」`,
+    '',
+    `修改要求：${instruction}`,
+    '',
+    '只修改选中的范围，其他内容保持不变。',
+  ].join('\n')
+
+  await send(promptText)
+}
+
+defineExpose({ sendSelectionEdit })
+
 watch(
   messages,
   async () => {
@@ -126,10 +190,30 @@ watch(
 
 <template>
   <aside
-    class="flex w-[360px] shrink-0 flex-col border-[#d9d9d9] bg-white"
-    :class="side === 'left' ? 'border-r' : 'border-l'"
+    class="flex shrink-0 flex-col overflow-hidden border-[#d9d9d9] bg-white transition-[width] duration-200 ease-out"
+    :class="[side === 'left' ? 'border-r' : 'border-l', collapsed ? 'w-12' : 'w-[360px]']"
   >
-    <div class="flex shrink-0 items-center gap-2 border-b border-[#e3e6ea] px-3.5 py-2.5">
+    <!-- 折叠态：只留一条窄轨，按钮可展开 -->
+    <div v-if="collapsed" class="flex h-full w-12 flex-col items-center gap-2 py-2">
+      <button
+        class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-[#f5f5f5] hover:text-neutral-900"
+        :title="`展开${panelTitle}`"
+        @click="collapsed = false"
+      >
+        <component :is="expandIcon" class="h-4 w-4" />
+      </button>
+      <span class="flex h-7 w-7 items-center justify-center rounded-[7px] bg-neutral-900 text-white">
+        <Layers class="h-3.5 w-3.5" />
+      </span>
+      <span
+        class="h-1.5 w-1.5 rounded-full"
+        :class="status === 'error' ? 'bg-red-500' : status === 'generating' ? 'bg-neutral-900' : 'bg-green-500'"
+        :title="statusLabel"
+      />
+    </div>
+
+    <div v-else class="flex h-full w-[360px] min-h-0 flex-col">
+      <div class="flex shrink-0 items-center gap-2 border-b border-[#e3e6ea] px-3.5 py-2.5">
       <span
         class="flex h-[22px] w-[22px] items-center justify-center rounded-[7px] bg-neutral-900 text-white"
       >
@@ -149,6 +233,13 @@ watch(
         @click="undoLast"
       >
         <Undo2 class="h-4 w-4" />
+      </button>
+      <button
+        class="flex h-[26px] w-[26px] shrink-0 cursor-pointer items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-[#f5f5f5] hover:text-neutral-900"
+        :title="`收起${panelTitle}`"
+        @click="collapsed = true"
+      >
+        <component :is="collapseIcon" class="h-4 w-4" />
       </button>
     </div>
 
@@ -267,6 +358,7 @@ watch(
           </button>
         </div>
       </div>
+    </div>
     </div>
   </aside>
 </template>

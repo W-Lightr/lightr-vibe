@@ -305,23 +305,61 @@ Document creation opens in its own Tauri window, mirroring the settings-window p
   `setMark('textStyle')`，选区不完整时不生效）。
 - 纸张：A4 794×1123px @96dpi、96px 页边距；缩放用 CSS `zoom`，页数按
   `getBoundingClientRect().height / zoom` 估算，滚动位置换算当前页。
-- 骨架对齐 GenOffice（`apps/docs/src/renderer/components/Ribbon.tsx` + `styles.css`）：
-  灰色 ribbon 框 `#eeeff1` + 白色圆角命令卡（80px、margin 2/8/6、elev 阴影）、
-  标签行左侧「文件」蓝标签 + 快速访问（保存/撤销/重做/自动保存开关）、
-  标签 13px 半粗 + 2.5px 蓝色下划线、**不显示分组标题**。
-- 开始页分组：剪贴板（粘贴 / 粘贴选项 / 剪切 / 复制）、字体（可输入字体与字号、
-  A+/A-、清除格式、粗斜体下划线删除线、上下标、文字颜色、高亮）、段落
-  （项目符号/编号、增减缩进、四种对齐、行距）、样式（正文/标题 1-3）。
-  插入页：表格、链接、分割线、引用、代码块；视图页：缩放、显示段落标记。
-- 字体/字号输入框用本地草稿（`fontDraft` / `sizeDraft`），不能直接 `:value`
-  绑 computed：编辑器事务会触发重渲染，聚焦时的输入会被下一次渲染清空。
+- `OfficeAiPanel` 可折叠：header 右侧 `PanelLeftClose` / `PanelRightClose` 收起为
+  48px 窄轨（展开按钮 + Logo + 状态点）；折叠偏好写 localStorage
+  `lightr.office.aiPanelCollapsed`，重开窗口保持。
+- 骨架对齐 WPS / Office：灰色标签行 `#f0f1f3` + **白色通栏命令区**（106px、
+  上下 1px 边框、无左右留白，按钮组从最左侧排起）、标签行「文件」蓝标签 +
+  快速访问（保存/撤销/重做/自动保存开关）、标签 13px 半粗 + 2px 蓝色下划线、
+  每个分组底部 10.5px 分组标题（剪贴板/字体/段落/样式/编辑…），组间 1px 竖线。
+  多行分组（字体/段落/文本）统一 `align-items: flex-start`，第二行与第一行左对齐，
+  不再因为居中而左侧空一截；样式卡文字改为左上对齐。
+- Ribbon 下拉统一用 `RibbonPicker.vue`（Codex 风格：12px 圆角浮层、搜索、
+  选中勾、键盘上下/Enter/Esc、Teleport 到 body + fixed 定位），**不再使用原生
+  `<select>` / `<datalist>`**。当前接入字体（字体本身预览 + 搜索）、字号、行距、
+  纸张大小；触发按钮 26px 高、带 chevron。
+- 字体列表来源：内置常用（`FONT_STACKS`）+ canvas 探测（`systemFonts.ts`）
+  + Rust 完整枚举。桌面端 `fonts::system_list_fonts`（Windows GDI
+  `EnumFontFamiliesExW`）只读枚举，**不需要用户授权、不弹权限框**；前端唯一
+  invoke 入口是 `services/systemFontsService.ts`（`isTauri()` 双通道，浏览器 dev
+  返回空数组）。字体下拉首次打开时再取完整列表，失败则回退探测结果；过滤 `@`
+  竖排、图标/Emoji/符号字体。
+- 字体选择器按 `FONT_STACKS` 映射 CSS 栈；字号写 `TextStyle`，行距写
+  `BlockLineHeight`，纸张写 `PageSetup`（`update:setup` → `onSetupChange`）。
+- 开始页分组：剪贴板（粘贴拆分为主按钮 + 内联 caret 粘贴选项、剪切/复制/格式刷）、
+  字体（可输入字体与字号、A+/A-、清除格式、粗斜体下划线删除线、上下标、
+  文字颜色、高亮）、段落（项目符号/编号、增减缩进、行距、四种对齐、段落标记）、
+  样式（正文/标题 1-3，按各自字号渲染预览）、编辑（查找替换）。
+  插入页：表格（8×10 网格选择器）、图片、链接、文本（分页符/符号/分割线/引用/
+  代码块/日期）；布局页：页边距预设（常规/窄/宽）、纸张方向、纸张大小、页面设置；
+  视图页：缩放、标尺、段落标记、页面设置。
+- 布局页直接产出 `PageSetup`（`update:setup` → `WordEditor.onSetupChange` →
+  草稿 `pageSetup`）：页边距四边同值、方向切换交换宽高、纸张预设保持方向；
+  激活态由当前 setup 反推（±60 twips 容差）。
+- 命令区可横向滚动，`overflow` 会裁切浮层；粘贴/表格/符号/`RibbonPicker` 浮层统一
+  `Teleport to="body"` + `position: fixed`，点击按钮时按 `getBoundingClientRect()`
+  记锚点，`pointerdown` 点击外部关闭。
+- 字体/字号/行距/纸张全部走 `RibbonPicker`，没有输入态草稿：浮层是独立组件，
+  编辑器事务重渲染只更新触发按钮的显示值。
+- 编辑器键位（`editor/EditorShortcuts.ts`）：Tab 段落 +1 级缩进 / 列表
+  `sinkListItem`、Shift+Tab 反缩进 / 列表 `liftListItem`、代码块 Tab 插入两个空格、
+  `Mod+Enter` 插入分页符；表格内 Tab 返回 false，交给 prosemirror-tables 跳格。
+  `Ctrl/Cmd+S` 在 `WordEditor.onGlobalKeydown` 立即落草稿。
+- 选区气泡（`WordSelectionBubble.vue`）：非空选区时在选区上方显示当前字体/字号
+  （`familyFromStack` + `textStyle.fontSize`）和「AI 修改」；点击后在选区下方展开
+  输入框，Enter 发送、Shift+Enter 换行。浮层 Teleport 到 body + fixed 定位，
+  外部点击 / 滚动 / Esc 关闭，选区变化时自动更新。
+- 选区 AI 修改走 `OfficeAiPanel` 暴露的 `sendSelectionEdit(request)`：折叠面板会先
+  展开，然后把「块 #from–#to + 选中文字 + 修改要求」拼成 prompt 交给 `send()`；
+  Agent 侧用 `office_get_document` 读块、`office_apply_ops` 的 `replace_text` /
+  `replace_paragraph` 只改选中范围。左侧面板会显示这条用户消息与流式结果。
 - 自动保存开关：关闭后只标记「未保存」，由快速访问区的保存按钮落盘；
   离开页面时仍会补写一次草稿，避免丢内容。
 - 页面：画布 `#e6e6e6`、纸张阴影与 GenOffice `--docs-page-shadow` 同款、
   A4 794×1123、96px 页边距、四角裁剪标记 `#b4b4b4`；状态栏 24px / 11.5px
   （页码、字数、保存状态、缩放）。
-- 尚未对齐 GenOffice 的能力（后续按需补）：批注、修订、多级列表、边框底纹、
-  排序、图片/页眉页脚、导入 docx。
+- 尚未对齐 WPS 的能力（后续按需补）：批注、修订、多级列表、边框底纹、
+  排序、页眉页脚、目录与域。
 
 ### 查找/替换、标尺、页面设置（task 12-12-office-word-tools）
 
@@ -337,6 +375,21 @@ Document creation opens in its own Tauri window, mirroring the settings-window p
   宽高 + `PageOrientation.LANDSCAPE`（实测 `w:pgSz w:w=8391 w:h=11906 orient=landscape`）。
 - 标尺按 GenOffice 英寸刻度（major 1440 / mid 720 / minor 180 twips），
   左右边距拖柄可改 setup，正文区最小 1440 twips。
+
+### 系统字体枚举（2026-12 字体下拉）
+
+- Rust `src-tauri/src/fonts.rs`：`system_list_fonts` 用 Windows GDI
+  `EnumFontFamiliesExW`（`DEFAULT_CHARSET`）枚举字体族，跳过
+  `SYMBOL_CHARSET` 与 `@` 竖排变体，按名称大小写不敏感去重；无用户授权、
+  无网络。`windows` crate 需 `Win32_Graphics_Gdi` feature，命令在
+  `lib.rs` 的 `invoke_handler` 注册。
+- 前端唯一 invoke 入口：`services/systemFontsService.ts` 的 `listHostFonts()`，
+  用 `isTauri()` 双通道；浏览器 dev 返回空数组，由 `systemFonts.ts` 的
+  canvas 探测兜底。**不再使用 `queryLocalFonts()`**，因此桌面端不会弹权限框。
+- 字体下拉首次打开时才请求完整列表（`RibbonPicker` 的 `open` 事件），
+  列表 = 内置常用 + canvas 探测 + Rust 枚举；图标/Emoji/符号字体在合并时过滤，
+  常用字体置顶、其余按 `Intl.Collator('zh-Hans-CN')` 排序。
+- 任意字体名经 `fontStackFor()` 转成带引号的 CSS 栈；导出 docx 取第一个族名。
 
 ### docx 导入（task 12-12-office-docx-import）
 
@@ -357,7 +410,7 @@ Document creation opens in its own Tauri window, mirroring the settings-window p
 ### 基础功能收敛：格式刷 / 分页符 / 符号 / 图片（task 12-12-office-ribbon-parity）
 
 - 用户重新确认只做基础 Word 功能（专业排版交给 WPS）：9 标签页方案作废，
-  只保留「开始 / 插入 / 视图」，不摆假按钮。
+  只保留「开始 / 插入 / 布局 / 视图」，全部映射真实功能，不摆假按钮。
 - 格式刷：两步式（选中源文字点按钮复制 marks+paragraph attrs → 选中目标再点应用），
   状态 `formatBrush` 在 WordEditor 内，按钮激活态由 `brushActive` prop 驱动。
 - 分页符：自定义 `PageBreak` 原子块节点（`editor/PageBreak.ts`）。插入时必须同时

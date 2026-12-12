@@ -30,12 +30,15 @@ import { touchRecent } from '../../../services/officeRecent'
 import { Indent } from '../editor/Indent'
 import { BlockLineHeight } from '../editor/LineHeight'
 import { PageBreak } from '../editor/PageBreak'
+import { EditorShortcuts } from '../editor/EditorShortcuts'
 import { FindHighlight } from '../editor/FindHighlight'
 import WordRibbon from './WordRibbon.vue'
 import WordFindPanel from './WordFindPanel.vue'
 import WordRuler from './WordRuler.vue'
 import WordPageSetup from './WordPageSetup.vue'
 import OfficeAiPanel from './OfficeAiPanel.vue'
+import WordSelectionBubble from './WordSelectionBubble.vue'
+import type { SelectionEditRequest } from './selectionEdit'
 
 const DRAFT_KEY = 'lightr.office.docDraft.v1'
 /** POC 阶段单窗口单文档：固定 id 便于 Lightr Agent 定位当前文档 */
@@ -129,6 +132,7 @@ const editor = useEditor({
     Indent,
     BlockLineHeight,
     PageBreak,
+    EditorShortcuts,
     FindHighlight,
   ],
   editorProps: {
@@ -327,6 +331,18 @@ interface FormatBrush {
 }
 const formatBrush = ref<FormatBrush | null>(null)
 
+/** OfficeAiPanel 暴露的选区 AI 修改入口 */
+interface AiPanelExpose {
+  sendSelectionEdit: (request: SelectionEditRequest) => Promise<void>
+}
+const aiPanelRef = ref<AiPanelExpose | null>(null)
+
+function handleSelectionEdit(request: SelectionEditRequest): void {
+  const panel = aiPanelRef.value
+  if (!panel) return
+  void panel.sendSelectionEdit(request)
+}
+
 function copyFormat(): void {
   const current = editor.value
   if (!current) return
@@ -435,6 +451,11 @@ function onGlobalKeydown(event: KeyboardEvent): void {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
     event.preventDefault()
     findOpen.value = !findOpen.value
+    return
+  }
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+    event.preventDefault()
+    saveNow()
   }
 }
 
@@ -472,10 +493,12 @@ onMounted(async () => {
       :autosave="autosave"
       :show-marks="showMarks"
       :show-ruler="showRuler"
+      :setup="pageSetup"
       @update:zoom="zoom = $event"
       @update:autosave="autosave = $event"
       @update:show-marks="showMarks = $event"
       @update:show-ruler="showRuler = $event"
+      @update:setup="onSetupChange"
       @page-setup="pageSetupOpen = true"
       @home="emit('home')"
       @save="saveNow"
@@ -490,7 +513,7 @@ onMounted(async () => {
     <div class="relative flex min-h-0 flex-1">
       <WordFindPanel v-if="findOpen" :editor="editor ?? null" @close="findOpen = false" />
       <!-- 左侧 AI 起草面板：仿 GenOffice 文档窗口的排版 -->
-      <OfficeAiPanel mode="doc" side="left" />
+      <OfficeAiPanel ref="aiPanelRef" mode="doc" side="left" />
 
       <!-- 画布区：标尺 + 纸张滚动区 -->
       <div class="flex min-w-0 flex-1 flex-col">
@@ -567,6 +590,7 @@ onMounted(async () => {
       @apply="(next) => { onSetupChange(next); pageSetupOpen = false }"
       @close="pageSetupOpen = false"
     />
+    <WordSelectionBubble :editor="editor ?? null" @ai-edit="handleSelectionEdit" />
   </section>
 </template>
 
