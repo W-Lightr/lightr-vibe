@@ -1,9 +1,8 @@
 <script setup lang="ts">
-// Univer Sheets 表格编辑器：可视化编辑 + 导出当前工作表为 .xlsx。
-// why: 表格模式先打通「可编辑 + 可导出」，不引入 Univer 商业 exchange。
+// Univer Sheets 表格编辑器 + WPS 风格功能区 + 左侧 AI 面板。
+// 功能区按钮走 Univer Facade；AI 任务交给同一个 OfficeAiPanel（mode=sheet）。
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useMessage } from 'naive-ui'
-import { FileDown } from 'lucide-vue-next'
 import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets'
 import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core'
 import UniverPresetSheetsCoreZhCN from '@univerjs/preset-sheets-core/locales/zh-CN'
@@ -17,6 +16,9 @@ import {
 } from '../../../services/officeService'
 import type { SheetSnapshot } from '../../../types/office'
 import { touchRecent } from '../../../services/officeRecent'
+import OfficeAiPanel from './OfficeAiPanel.vue'
+import SheetFormulaBar from './SheetFormulaBar.vue'
+import SheetRibbon from './SheetRibbon.vue'
 
 const CONTAINER_ID = 'univer-sheet-container'
 const SHEET_ID = 'office-sheet'
@@ -27,6 +29,11 @@ interface SheetDraft {
   version: 1
   values: unknown[][]
   updatedAt: number
+}
+
+interface SheetAiPanelExpose {
+  runSheetAction: (instruction: string) => Promise<void>
+  focusPrompt: () => void
 }
 
 function loadSheetDraft(): SheetDraft | null {
@@ -57,11 +64,14 @@ type UniverApi = ReturnType<typeof createUniver>['univerAPI']
 
 const toast = useMessage()
 const exporting = ref(false)
+/** 选区 / 命令计数：驱动 SheetRibbon 的 active state */
+const sheetTick = ref(0)
+const aiPanelRef = ref<SheetAiPanelExpose | null>(null)
 let univer: UniverInstance | null = null
 let univerAPI: UniverApi | null = null
 let syncTimer: ReturnType<typeof setTimeout> | null = null
 let unlistenSheet: (() => void) | null = null
-let commandDisposable: { dispose: () => void } | null = null
+let commandDisposables: { dispose: () => void }[] = []
 let applyingRemote = false
 
 function currentSheet() {
@@ -111,6 +121,14 @@ function applyRemoteSheet(snapshot: SheetSnapshot): void {
   touchRecent('sheet', SHEET_TITLE)
 }
 
+function handleAiRequest(instruction: string): void {
+  void aiPanelRef.value?.runSheetAction(instruction)
+}
+
+function openAiPanel(): void {
+  aiPanelRef.value?.focusPrompt()
+}
+
 onMounted(async () => {
   const created = createUniver({
     locale: LocaleType.ZH_CN,
@@ -120,6 +138,10 @@ onMounted(async () => {
     presets: [
       UniverSheetsCorePreset({
         container: CONTAINER_ID,
+        // 用我们自己的功能区 / 标题栏；保留 Univer 的公式栏与底部工作表栏
+        header: false,
+        toolbar: false,
+        menu: {},
       }),
     ],
   })
@@ -150,9 +172,19 @@ onMounted(async () => {
     // 首次打开也落一份草稿：之后 AI 修改 / 撤销都有基线可恢复
     persistSheetDraft(sheet.getDataRange().getValues() as unknown[][])
   }
-  commandDisposable = univerAPI.addEvent(univerAPI.Event.CommandExecuted, () => {
-    scheduleSync()
-  })
+
+  const active = univerAPI.getActiveWorkbook()
+  if (active) {
+    commandDisposables = [
+      active.onSelectionChange(() => {
+        sheetTick.value += 1
+      }),
+      active.onCommandExecuted(() => {
+        sheetTick.value += 1
+        scheduleSync()
+      }),
+    ]
+  }
   unlistenSheet = await onSheetUpdated(applyRemoteSheet)
 })
 
@@ -163,8 +195,8 @@ onBeforeUnmount(() => {
     syncTimer = null
     syncSheet()
   }
-  commandDisposable?.dispose()
-  commandDisposable = null
+  commandDisposables.forEach((item) => item.dispose())
+  commandDisposables = []
   unlistenSheet?.()
   unlistenSheet = null
   univer?.dispose()
@@ -202,25 +234,21 @@ async function exportXlsx(): Promise<void> {
 
 <template>
   <section class="flex min-h-0 flex-1 flex-col bg-surface-app">
-    <div class="flex h-12 shrink-0 items-center gap-3 border-b border-line-subtle bg-surface-raised px-4">
-      <span class="text-title font-semibold text-neutral-900">表格</span>
-      <span class="text-caption text-neutral-500">Univer Sheets</span>
-      <span class="flex-1" />
-      <button
-        class="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-surface-raised px-2.5 py-1.5 text-caption font-medium text-neutral-700 transition-colors hover:bg-surface-hover hover:text-neutral-900 disabled:cursor-not-allowed disabled:opacity-40"
-        :disabled="exporting"
-        @click="exportXlsx"
-      >
-        <FileDown class="h-3.5 w-3.5" />
-        {{ exporting ? '导出中…' : '导出 Excel' }}
-      </button>
+    <SheetRibbon
+      :api="univerAPI"
+      :tick="sheetTick"
+      :exporting="exporting"
+      @export="exportXlsx"
+      @ai-request="handleAiRequest"
+      @open-ai="openAiPanel"
+    />
+
+    <div class="flex min-h-0 flex-1">
+      <OfficeAiPanel ref="aiPanelRef" mode="sheet" side="left" />
+      <div class="flex min-h-0 min-w-0 flex-1 flex-col bg-white">
+        <SheetFormulaBar :api="univerAPI" :tick="sheetTick" />
+        <div :id="CONTAINER_ID" class="min-h-0 flex-1 overflow-hidden" />
+      </div>
     </div>
-
-    <div :id="CONTAINER_ID" class="min-h-0 flex-1 overflow-hidden" />
-
-    <footer class="flex h-8 shrink-0 items-center justify-between border-t border-line-subtle bg-surface-raised px-4 text-caption text-neutral-500">
-      <span>表格模式 · 支持单元格编辑、公式与格式</span>
-      <span>导出当前工作表</span>
-    </footer>
   </section>
 </template>

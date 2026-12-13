@@ -26,6 +26,7 @@ onMounted(() => {
   isDesktop.value = isTauri()
 })
 const prompt = ref('')
+const promptRef = ref<HTMLTextAreaElement | null>(null)
 const scrollEl = ref<HTMLDivElement | null>(null)
 const { status, messages, toolStatus, send, stop } = useOfficeAgent(mode)
 
@@ -59,8 +60,22 @@ const quickActions =
       ? ['汇总 B 列', '新增汇总行', '生成图表数据', '检查空值']
       : ['生成大纲', '润色全文', '扩写选中内容', '检查错别字']
 
-/** 文档模式空态的三个起草入口（仿 GenOffice 左栏） */
-const draftPills = ['帮我写一份项目周报', '写一篇产品发布公告', '列一个活动策划提纲']
+/** 空态起草入口：文档/表格复用同一套气泡按钮 */
+const draftPills =
+  mode === 'sheet'
+    ? ['汇总金额列', '找出空值和重复项', '生成月度统计']
+    : mode === 'slide'
+      ? ['生成标题页', '添加要点页', '精简文案']
+      : ['帮我写一份项目周报', '写一篇产品发布公告', '列一个活动策划提纲']
+
+const emptyTitle =
+  mode === 'sheet' ? '让 AI 帮你处理这个工作簿' : mode === 'slide' ? '让 AI 帮你完善演示' : '让 AI 帮你从零起草'
+const emptyDescription =
+  mode === 'sheet'
+    ? '描述想要的修改，或询问数据。'
+    : mode === 'slide'
+      ? '描述想要的版式或文案，AI 直接修改当前幻灯片。'
+      : '描述主题、要点或粘贴参考素材，\nAI 直接为你写出初稿。'
 
 const panelTitle =
   mode === 'slide' ? '演示创作助手' : mode === 'sheet' ? '表格创作助手' : 'Office 创作助手'
@@ -175,7 +190,29 @@ async function sendSelectionEdit(request: SelectionEditRequest): Promise<void> {
   await send(promptText)
 }
 
-defineExpose({ sendSelectionEdit })
+/** 表格功能区 AI 按钮：直接向 Agent 发送一条任务 */
+async function runSheetAction(instruction: string): Promise<void> {
+  if (!isDesktop.value) {
+    toast.info('AI 分析需要在桌面端使用')
+    return
+  }
+  if (status.value === 'generating') {
+    toast.info('Agent 正在生成，请稍后再试')
+    return
+  }
+  const text = instruction.trim()
+  if (!text) return
+  if (collapsed.value) collapsed.value = false
+  await send(text)
+}
+
+/** 点击功能区「Lightr AI」：展开面板并聚焦输入框 */
+function focusPrompt(): void {
+  if (collapsed.value) collapsed.value = false
+  void nextTick(() => promptRef.value?.focus())
+}
+
+defineExpose({ sendSelectionEdit, runSheetAction, focusPrompt })
 
 watch(
   messages,
@@ -244,12 +281,11 @@ watch(
     </div>
 
     <div ref="scrollEl" class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-8">
-      <!-- 文档模式空态：仿 GenOffice 的「让 AI 帮你从零起草」 -->
-      <div v-if="messages.length === 0 && mode === 'doc'" class="mt-9 px-2.5 text-center">
-        <h2 class="mb-2 text-[15px] font-semibold text-neutral-900">让 AI 帮你从零起草</h2>
-        <p class="text-caption leading-relaxed text-neutral-500">
-          描述主题、要点或粘贴参考素材，<br />
-          AI 直接为你写出初稿。
+      <!-- 文档 / 表格空态：仿 GenOffice 的「让 AI 帮你…」 -->
+      <div v-if="messages.length === 0 && mode !== 'slide'" class="mt-9 px-2.5 text-center">
+        <h2 class="mb-2 text-[15px] font-semibold text-neutral-900">{{ emptyTitle }}</h2>
+        <p class="whitespace-pre-line text-caption leading-relaxed text-neutral-500">
+          {{ emptyDescription }}
         </p>
         <div class="mt-4 flex flex-col items-center gap-2">
           <button
@@ -267,7 +303,7 @@ watch(
       </div>
 
       <div
-        v-if="messages.length === 0 && mode !== 'doc'"
+        v-if="messages.length === 0 && mode === 'slide'"
         class="rounded-card border border-line-subtle bg-surface-raised p-3 shadow-elev-1"
       >
         <div class="flex items-center gap-2">
@@ -319,6 +355,7 @@ watch(
     <div class="shrink-0 px-3 pt-2 pb-3">
       <div class="rounded-2xl border border-[#e3e6ea] bg-white shadow-[0_6px_30px_rgb(0_0_0/8%)]">
         <textarea
+          ref="promptRef"
           v-model="prompt"
           rows="2"
           class="block min-h-12 w-full resize-none border-none bg-transparent px-3.5 pt-3 pb-1 text-body leading-6 text-neutral-900 outline-none placeholder:text-neutral-400"

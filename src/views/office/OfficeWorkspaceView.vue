@@ -82,14 +82,17 @@ async function importFromHome(): Promise<void> {
       >
         · {{ docTitle }}
       </span>
+      <span v-else-if="view === 'sheet'" class="text-caption text-neutral-500">
+        · 未命名表格
+      </span>
       <span v-else class="text-caption text-neutral-500">AI Office</span>
       <span class="flex-1" />
       <WindowControls />
     </header>
 
     <div class="flex min-h-0 flex-1">
-      <!-- 文档编辑页仿 Office：不显示文件侧栏，AI 面板在编辑器内部左侧 -->
-      <OfficeSidebar v-if="view !== 'doc'" v-model:view="view" v-model:filter="filter" />
+      <!-- 文档/表格编辑页仿 Office：不显示文件侧栏，AI 面板在编辑器内部；演示仍用侧栏 -->
+      <OfficeSidebar v-if="view === 'home' || view === 'slide'" v-model:view="view" v-model:filter="filter" />
       <main class="flex min-h-0 min-w-0 flex-1 flex-col">
         <OfficeHome
           v-if="view === 'home'"
@@ -106,8 +109,7 @@ async function importFromHome(): Promise<void> {
         <SheetEditor v-else-if="view === 'sheet'" />
         <SlideEditor v-else-if="view === 'slide'" />
       </main>
-      <OfficeAiPanel v-if="view === 'sheet'" mode="sheet" />
-      <OfficeAiPanel v-else-if="view === 'slide'" mode="slide" />
+      <OfficeAiPanel v-if="view === 'slide'" mode="slide" />
     </div>
   </div>
 </template>

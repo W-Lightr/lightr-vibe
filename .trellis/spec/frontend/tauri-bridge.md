@@ -293,10 +293,9 @@ Document creation opens in its own Tauri window, mirroring the settings-window p
 
 ### Word 编辑页（task 12-12-office-word-ribbon）
 
-- 布局仿 Office：功能区（`WordRibbon.vue`）→ 左侧 AI 面板 + A4 纸张画布 →
-  底部状态栏。文档模式下 `OfficeWorkspaceView` **不渲染 `OfficeSidebar`**，
-  `OfficeAiPanel` 由 `WordEditor` 内部渲染（`side="left"`）；表格/演示仍是
-  右侧面板 + 文件侧栏。
+- 布局仿 Office：功能区 → 左 AI 面板 + 画布 → 状态栏。**文档 / 表格模式下
+  `OfficeWorkspaceView` 不渲染 `OfficeSidebar`**；`OfficeAiPanel` 由 `WordEditor`
+  或 `SheetEditor` 内部渲染（`side="left"`）；演示仍是右侧面板 + 文件侧栏。
 - 返回首页有两条路：功能区最左的蓝色「文件」标签（`@home`）和窗口栏返回箭头。
 - 标题由编辑器回传（`v-model:title`），显示在窗口栏「文档创作 · {标题}」。
 - 新增 Tiptap 扩展：`TextStyleKit`（字体/字号/文字颜色/高亮；`lineHeight: false`）、
@@ -390,6 +389,31 @@ Document creation opens in its own Tauri window, mirroring the settings-window p
   列表 = 内置常用 + canvas 探测 + Rust 枚举；图标/Emoji/符号字体在合并时过滤，
   常用字体置顶、其余按 `Intl.Collator('zh-Hans-CN')` 排序。
 - 任意字体名经 `fontStackFor()` 转成带引号的 CSS 栈；导出 docx 取第一个族名。
+
+### 表格编辑页与 xlsx 功能区（2026-12）
+
+- 布局：`SheetRibbon`（通栏功能区）→ 左 `OfficeAiPanel(mode="sheet")` +
+  `SheetFormulaBar` + Univer 画布 + Univer 工作表栏/缩放。表格模式同样不渲染
+  `OfficeSidebar`；AI 面板复用 Word 的折叠样式与空态气泡按钮。
+- Univer 配置：`UniverSheetsCorePreset({ container, header:false, toolbar:false,
+  menu:{} })` 去掉自带 header / 工具栏 / 菜单；公式栏由 `SheetFormulaBar.vue`
+  自绘（名称框支持 `A1` / `A1:C3` 跳转，fx 按钮补 `=`，Enter 写公式或值），
+  底部保留 Univer footer（Sheet1 工作表栏 + 缩放）。
+- `SheetRibbon` 标签：开始 / 插入 / 公式 / 数据 / 视图。按钮全部映射真实
+  Univer Facade：`FRange` 的字体/字号/粗斜体下划线删除线/文字色/填充/边框/
+  对齐/换行/合并/数字格式/清除，`FWorksheet` 的行列插入删除/冻结/网格线，
+  `FWorkbook` 的插入工作表；排序、删除重复项、查找按当前选区值实现。
+- 开始页 AI 组：`Lightr AI`（展开并聚焦左侧输入）、`AI 校验`、`AI 分析`
+  → `emit('ai-request')` → `OfficeAiPanel` 的 `runSheetAction()` 自动发送任务；
+  面板折叠时会先展开。`OfficeAiPanel` 的 sheet 空态使用与 Word 相同的
+  标题 + 描述 + 三个气泡按钮（汇总金额列 / 找空值重复项 / 生成月度统计）。
+- 功能区 active state：`SheetEditor` 订阅 `activeWorkbook.onSelectionChange` /
+  `onCommandExecuted` 递增 `sheetTick`，`SheetRibbon` 与 `SheetFormulaBar`
+  依赖 tick 读取 `getCellStyleData()` / `getNumberFormat()` / `getFormula()`。
+- 数字格式走 `FRange.setNumberFormat(pattern)`：常规（空串）/ `"¥"#,##0.00` /
+  `0.00%` / `#,##0.00` / `yyyy-mm-dd`；小数位 +/- 在现有 pattern 上增减。
+- 选中单元格的 AI 修改气泡目前只在 Word 页；表格页的 AI 入口是功能区三个
+  按钮和左侧对话框（表格没有文本选区）。
 
 ### docx 导入（task 12-12-office-docx-import）
 
