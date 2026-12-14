@@ -1,8 +1,11 @@
-// 最近文件索引：只保存元数据（类型 / 标题 / 时间 / 收藏），文档本体仍由各编辑器草稿键持有。
-// why: 首页「最近使用」要在三个编辑器之间共享，并且重开窗口后仍然存在。
+// 最近文件索引：只保存元数据（id / 类型 / 标题 / 时间 / 收藏），文档本体按 id
+// 存在各编辑器的草稿键里。首页卡片=新建（新 id），最近列表=打开对应 id。
+// 旧版（每种类型只有一份固定草稿）在加载时迁移成 legacy-<kind> 文档。
 
 import { ref } from 'vue'
+import { createId } from '../utils/id'
 import type { OfficeMode, OfficeRecentEntry } from '../types/office'
+import { legacyDraftKey, migrateLegacyDraft } from './officeDrafts'
 
 const RECENT_KEY = 'lightr.office.recent.v1'
 const MAX_ENTRIES = 20
@@ -13,6 +16,8 @@ export const OFFICE_KIND_TITLES: Record<OfficeMode, string> = {
   sheet: '工作簿',
   slide: '演示文稿',
 }
+
+const OFFICE_MODES: OfficeMode[] = ['doc', 'sheet', 'slide']
 
 function isOfficeMode(value: unknown): value is OfficeMode {
   return value === 'doc' || value === 'sheet' || value === 'slide'
@@ -25,20 +30,61 @@ function isEntry(value: unknown): value is OfficeRecentEntry {
     isOfficeMode(entry.kind) &&
     typeof entry.title === 'string' &&
     typeof entry.updatedAt === 'number' &&
-    typeof entry.starred === 'boolean'
+    typeof entry.starred === 'boolean' &&
+    (entry.id === undefined || typeof entry.id === 'string')
   )
+}
+
+function entryId(kind: OfficeMode, id: unknown): string {
+  return typeof id === 'string' && id.trim().length > 0 ? id : `legacy-${kind}`
+}
+
+/** v1 固定草稿 → v2 文档草稿；顺带补齐没有 id 的最近记录，避免内容失联。 */
+function migrateEntries(raw: OfficeRecentEntry[]): OfficeRecentEntry[] {
+  const seen = new Set<string>()
+  const entries: OfficeRecentEntry[] = []
+  for (const entry of raw) {
+    const id = entryId(entry.kind, entry.id)
+    if (seen.has(id)) continue
+    seen.add(id)
+    migrateLegacyDraft(entry.kind, id)
+    entries.push({ ...entry, id })
+  }
+
+  for (const kind of OFFICE_MODES) {
+    if (entries.some((entry) => entry.kind === kind)) continue
+    let legacy: string | null = null
+    try {
+      legacy = localStorage.getItem(legacyDraftKey(kind))
+    } catch {
+      legacy = null
+    }
+    if (!legacy) continue
+    const id = `legacy-${kind}`
+    migrateLegacyDraft(kind, id)
+
+    let title = OFFICE_KIND_TITLES[kind]
+    let updatedAt = Date.now()
+    try {
+      const parsed = JSON.parse(legacy) as { title?: unknown; updatedAt?: unknown }
+      if (typeof parsed.title === 'string' && parsed.title.trim()) title = parsed.title.trim()
+      if (typeof parsed.updatedAt === 'number') updatedAt = parsed.updatedAt
+    } catch {
+      // 旧草稿损坏时保留默认标题；打开后编辑器会按空文档处理
+    }
+    entries.push({ id, kind, title, updatedAt, starred: false })
+  }
+
+  return entries.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, MAX_ENTRIES)
 }
 
 function load(): OfficeRecentEntry[] {
   try {
     const raw = localStorage.getItem(RECENT_KEY)
-    if (!raw) return []
+    if (!raw) return migrateEntries([])
     const parsed: unknown = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return []
-    return parsed
-      .filter(isEntry)
-      .sort((a, b) => b.updatedAt - a.updatedAt)
-      .slice(0, MAX_ENTRIES)
+    if (!Array.isArray(parsed)) return migrateEntries([])
+    return migrateEntries(parsed.filter(isEntry))
   } catch {
     return []
   }
@@ -46,6 +92,7 @@ function load(): OfficeRecentEntry[] {
 
 /** 模块级共享状态：同一窗口内首页与编辑器读同一份列表 */
 export const officeRecentEntries = ref<OfficeRecentEntry[]>(load())
+persist()
 
 function persist(): void {
   try {
@@ -55,41 +102,50 @@ function persist(): void {
   }
 }
 
-/** 记录一次编辑：保留收藏标记，同类型只保留一条并置顶 */
-export function touchRecent(kind: OfficeMode, title: string): void {
-  const trimmed = title.trim() || OFFICE_KIND_TITLES[kind]
-  const previous = officeRecentEntries.value.find((entry) => entry.kind === kind)
-  const next: OfficeRecentEntry = {
+/** 新建文档：立即在最近列表占位，避免回到首页后找不到刚建的文件。 */
+export function createRecentEntry(kind: OfficeMode, title?: string): string {
+  const id = createId(kind)
+  const entry: OfficeRecentEntry = {
+    id,
     kind,
-    title: trimmed,
+    title: (title?.trim() || OFFICE_KIND_TITLES[kind]).trim(),
+    updatedAt: Date.now(),
+    starred: false,
+  }
+  officeRecentEntries.value = [entry, ...officeRecentEntries.value].slice(0, MAX_ENTRIES)
+  persist()
+  return id
+}
+
+/** 记录一次编辑：按文档 id 更新标题/时间，保留收藏标记并置顶。 */
+export function touchRecent(kind: OfficeMode, title: string, id: string): void {
+  if (!id) return
+  const trimmedTitle = title.trim() || OFFICE_KIND_TITLES[kind]
+  const previous = officeRecentEntries.value.find((entry) => entry.id === id)
+  const next: OfficeRecentEntry = {
+    id,
+    kind,
+    title: trimmedTitle,
     updatedAt: Date.now(),
     starred: previous?.starred ?? false,
   }
   officeRecentEntries.value = [
     next,
-    ...officeRecentEntries.value.filter((entry) => entry.kind !== kind),
+    ...officeRecentEntries.value.filter((entry) => entry.id !== id),
   ].slice(0, MAX_ENTRIES)
   persist()
 }
 
-/** 切换收藏；未记录过的类型先补一条，收藏后能在「收藏」视图里看到 */
-export function toggleRecentStar(kind: OfficeMode): void {
-  const existing = officeRecentEntries.value.find((entry) => entry.kind === kind)
-  if (!existing) {
-    touchRecent(kind, OFFICE_KIND_TITLES[kind])
-    officeRecentEntries.value = officeRecentEntries.value.map((entry) =>
-      entry.kind === kind ? { ...entry, starred: true } : entry,
-    )
-  } else {
-    officeRecentEntries.value = officeRecentEntries.value.map((entry) =>
-      entry.kind === kind ? { ...entry, starred: !entry.starred } : entry,
-    )
-  }
+/** 切换收藏。 */
+export function toggleRecentStar(id: string): void {
+  officeRecentEntries.value = officeRecentEntries.value.map((entry) =>
+    entry.id === id ? { ...entry, starred: !entry.starred } : entry,
+  )
   persist()
 }
 
-/** 从最近列表移除（不影响编辑器里的草稿内容） */
-export function removeRecent(kind: OfficeMode): void {
-  officeRecentEntries.value = officeRecentEntries.value.filter((entry) => entry.kind !== kind)
+/** 从最近列表移除（不删除对应草稿）。 */
+export function removeRecent(id: string): void {
+  officeRecentEntries.value = officeRecentEntries.value.filter((entry) => entry.id !== id)
   persist()
 }

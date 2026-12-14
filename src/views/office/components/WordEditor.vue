@@ -27,6 +27,7 @@ import {
 } from '../../../services/officeService'
 import type { OfficeDocDraft, PageSetup } from '../../../types/office'
 import { touchRecent } from '../../../services/officeRecent'
+import { officeDraftKey } from '../../../services/officeDrafts'
 import { Indent } from '../editor/Indent'
 import { BlockLineHeight } from '../editor/LineHeight'
 import { PageBreak } from '../editor/PageBreak'
@@ -40,16 +41,17 @@ import OfficeAiPanel from './OfficeAiPanel.vue'
 import WordSelectionBubble from './WordSelectionBubble.vue'
 import type { SelectionEditRequest } from './selectionEdit'
 
-const DRAFT_KEY = 'lightr.office.docDraft.v1'
-/** POC 阶段单窗口单文档：固定 id 便于 Lightr Agent 定位当前文档 */
-const OFFICE_DOC_ID = 'office-window-doc'
-
 type SaveState = 'idle' | 'saving' | 'saved'
 
 const title = defineModel<string>('title', { default: '未命名文档' })
 const emit = defineEmits<{ home: [] }>()
 /** 首页「打开本地文件」导入的结果：挂载时消费一次，避免重复导入 */
-const props = defineProps<{ initialImport?: ImportedDocx | null }>()
+const props = defineProps<{ docId: string; initialImport?: ImportedDocx | null }>()
+
+/** 每个文档一份草稿；id 由首页/最近列表分配 */
+const DRAFT_KEY = officeDraftKey('doc', props.docId)
+/** Agent 用文档 id 定位当前文档，多文档下必须逐文档区分 */
+const OFFICE_DOC_ID = `office-doc-${props.docId}`
 
 const message = useMessage()
 const initialDraft = loadDraft()
@@ -242,7 +244,7 @@ function persistDraft(): void {
     saveState.value = 'saved'
     dirty = false
     // 首页「最近使用」读这份元数据，标题随输入实时更新
-    touchRecent('doc', draft.title)
+    touchRecent('doc', draft.title, props.docId)
   } catch {
     // 写入失败（隐私模式 / 配额）时保留 dirty，卸载时还能再试一次
     saveState.value = 'idle'
@@ -470,7 +472,7 @@ onMounted(async () => {
       () => undefined,
     )
   }
-  touchRecent('doc', title.value)
+  touchRecent('doc', title.value, props.docId)
   if (props.initialImport) {
     persistDraft()
     if (props.initialImport.skipped.length > 0) {

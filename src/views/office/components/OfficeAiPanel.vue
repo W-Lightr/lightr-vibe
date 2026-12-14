@@ -15,8 +15,16 @@ import {
 } from '../../../services/officeService'
 import { isTauri } from '../../../utils/isTauri'
 import type { SelectionEditRequest } from './selectionEdit'
+import SlideWizard, { type SlideWizardResult } from './SlideWizard.vue'
+import { planDeckForBrief } from './deckPlan'
+import { attachDeckImages } from './deckImages'
+import type { DeckSpec } from './deckTemplates'
 
-const props = defineProps<{ mode?: 'doc' | 'slide' | 'sheet'; side?: 'left' | 'right' }>()
+const props = defineProps<{
+  mode?: 'doc' | 'slide' | 'sheet'
+  side?: 'left' | 'right'
+  slideDeckHandler?: (result: SlideWizardResult, spec?: DeckSpec | null) => Promise<void> | void
+}>()
 const mode = props.mode ?? 'doc'
 const side = props.side ?? 'right'
 const toast = useMessage()
@@ -27,6 +35,9 @@ onMounted(() => {
 })
 const prompt = ref('')
 const promptRef = ref<HTMLTextAreaElement | null>(null)
+const wizardOpen = ref(false)
+const wizardTopic = ref('')
+const planningLabel = ref<string | null>(null)
 const scrollEl = ref<HTMLDivElement | null>(null)
 const { status, messages, toolStatus, send, stop } = useOfficeAgent(mode)
 
@@ -60,31 +71,29 @@ const quickActions =
       ? ['汇总 B 列', '新增汇总行', '生成图表数据', '检查空值']
       : ['生成大纲', '润色全文', '扩写选中内容', '检查错别字']
 
-/** 空态起草入口：文档/表格复用同一套气泡按钮 */
+/** 空态起草入口：文档/表格/演示复用同一套气泡按钮 */
 const draftPills =
   mode === 'sheet'
     ? ['汇总金额列', '找出空值和重复项', '生成月度统计']
     : mode === 'slide'
-      ? ['生成标题页', '添加要点页', '精简文案']
+      ? ['帮我做一份项目季度汇报', '做一份产品发布会演示', '做一份新人入职培训课件']
       : ['帮我写一份项目周报', '写一篇产品发布公告', '列一个活动策划提纲']
 
 const emptyTitle =
-  mode === 'sheet' ? '让 AI 帮你处理这个工作簿' : mode === 'slide' ? '让 AI 帮你完善演示' : '让 AI 帮你从零起草'
+  mode === 'sheet'
+    ? '让 AI 帮你处理这个工作簿'
+    : mode === 'slide'
+      ? '让 AI 为你生成演示文稿'
+      : '让 AI 帮你从零起草'
 const emptyDescription =
   mode === 'sheet'
     ? '描述想要的修改，或询问数据。'
     : mode === 'slide'
-      ? '描述想要的版式或文案，AI 直接修改当前幻灯片。'
+      ? '描述主题、场合和大致页数，\nAI 直接生成整份幻灯片。'
       : '描述主题、要点或粘贴参考素材，\nAI 直接为你写出初稿。'
 
 const panelTitle =
   mode === 'slide' ? '演示创作助手' : mode === 'sheet' ? '表格创作助手' : 'Office 创作助手'
-const panelDescription =
-  mode === 'slide'
-    ? '让 Lightr Agent 读取当前幻灯片，生成标题页、要点页或调整文案与版式。修改会直接落到画布。'
-    : mode === 'sheet'
-      ? '让 Lightr Agent 读取当前工作表，写入数据、补公式结果或整理汇总。修改会直接落到表格。'
-      : '让 Lightr Agent 读取当前文档、起草内容、调整结构或润色文字。修改会直接落到编辑器。'
 
 const statusLabel = computed(() => {
   switch (status.value) {
@@ -102,7 +111,11 @@ const statusLabel = computed(() => {
 })
 
 const canSend = computed(
-  () => isDesktop.value && status.value !== 'generating' && prompt.value.trim().length > 0,
+  () =>
+    isDesktop.value &&
+    status.value !== 'generating' &&
+    planningLabel.value === null &&
+    prompt.value.trim().length > 0,
 )
 
 function useQuickAction(text: string): void {
@@ -129,7 +142,7 @@ async function submit(): Promise<void> {
     toast.info('Lightr Agent 需要在桌面端运行')
     return
   }
-  if (status.value === 'generating') return
+  if (status.value === 'generating' || planningLabel.value) return
   const text = prompt.value.trim()
   if (!text) return
   const active =
@@ -190,10 +203,10 @@ async function sendSelectionEdit(request: SelectionEditRequest): Promise<void> {
   await send(promptText)
 }
 
-/** 表格功能区 AI 按钮：直接向 Agent 发送一条任务 */
-async function runSheetAction(instruction: string): Promise<void> {
+/** 表格 / 演示功能区 AI 按钮：直接向 Agent 发送一条任务 */
+async function runPanelAction(instruction: string): Promise<void> {
   if (!isDesktop.value) {
-    toast.info('AI 分析需要在桌面端使用')
+    toast.info('AI 功能需要在桌面端使用')
     return
   }
   if (status.value === 'generating') {
@@ -206,13 +219,86 @@ async function runSheetAction(instruction: string): Promise<void> {
   await send(text)
 }
 
+const runSheetAction = runPanelAction
+const runSlideAction = runPanelAction
+
 /** 点击功能区「Lightr AI」：展开面板并聚焦输入框 */
 function focusPrompt(): void {
   if (collapsed.value) collapsed.value = false
   void nextTick(() => promptRef.value?.focus())
 }
 
-defineExpose({ sendSelectionEdit, runSheetAction, focusPrompt })
+function chooseDraftPill(pill: string): void {
+  if (mode !== 'slide') {
+    prompt.value = pill
+    return
+  }
+  if (collapsed.value) collapsed.value = false
+  wizardTopic.value = pill
+  wizardOpen.value = true
+}
+
+async function submitWizard(result: SlideWizardResult): Promise<void> {
+  if (status.value === 'generating' || planningLabel.value) {
+    toast.info('Agent 正在生成，请稍后再试')
+    return
+  }
+  wizardOpen.value = false
+  // 桌面端：先让 LLM 规划结构，再按开关自动配图（失败都回退本地/占位排版）。
+  let spec: DeckSpec | null = null
+  if (isDesktop.value) {
+    planningLabel.value = '正在规划演示结构…'
+    try {
+      const plan = await planDeckForBrief(result)
+      if (plan.source === 'llm') spec = plan.spec
+      else if (plan.reason) toast.warning(`AI 规划未生效，已使用本地模板：${plan.reason}`)
+
+      if (spec && result.imageSearch) {
+        planningLabel.value = '正在搜索配图…'
+        const enriched = await attachDeckImages(spec, (progress) => {
+          planningLabel.value = `正在搜索配图（${progress.index + 1}/${progress.total}）…`
+        })
+        spec = enriched.spec
+        if (enriched.attached > 0) {
+          toast.success(`已自动配图 ${enriched.attached} 张，来源与授权已写入页面备注`)
+        }
+        if (enriched.failed > 0) {
+          toast.info(`${enriched.failed} 张配图未找到，已保留原排版`)
+        }
+      }
+    } catch (error) {
+      toast.warning(`自动配图失败：${error instanceof Error ? error.message : String(error)}`)
+    } finally {
+      planningLabel.value = null
+    }
+  }
+  await props.slideDeckHandler?.(result, spec)
+  const theme = result.theme
+  const promptText = [
+    spec
+      ? `画布已按 AI 规划生成 ${spec.pages.length} 页，主题已应用。页面结构：\n${spec.pages
+          .map((page, index) => `${index + 1}. ${page.title}（${page.kind}）`)
+          .join('\n')}`
+      : '画布已根据问卷生成 8 页骨架（封面、目录、项目概况、目标与进展、关键里程碑、数据与增长、风险与下一步、结尾），主题已应用。',
+    spec?.pages.some((page) => page.imageSrc)
+      ? '封面/正文页已自动配图，署名写在页面备注；不要删除、替换或新增图片，只打磨文字。'
+      : '',
+    `主题：${result.topic}`,
+    `项目类型：${result.projectType}`,
+    `汇报对象：${result.audience}`,
+    `重点内容：${result.focus.join('、')}`,
+    `风格：${theme.name}（背景 ${theme.background}，主色 ${theme.accent}，文字 ${theme.text}）。`,
+    spec
+      ? '请先调用 slide_get 读取现有页面，然后用 set_slide_text / set_slide_element 打磨标题与要点文案；保持现有页数与版式，不要新增或删除页面。'
+      : '请先调用 slide_get 读取现有页面，然后逐页用 set_slide_text / set_slide_element 补全真实文字与要点；不要重复生成已经存在的页面，需要时最多补充 1–2 页。',
+    '每页标题不超过 18 字，正文要点 3–5 条；数据不确定时使用示例数据并注明“示例”，不要编造精确数字。',
+  ]
+    .filter((line) => line !== '')
+    .join('\n')
+  await runPanelAction(promptText)
+}
+
+defineExpose({ sendSelectionEdit, runSheetAction, runSlideAction, focusPrompt })
 
 watch(
   messages,
@@ -280,9 +366,24 @@ watch(
       </button>
     </div>
 
-    <div ref="scrollEl" class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-8">
-      <!-- 文档 / 表格空态：仿 GenOffice 的「让 AI 帮你…」 -->
-      <div v-if="messages.length === 0 && mode !== 'slide'" class="mt-9 px-2.5 text-center">
+    <div ref="scrollEl" class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4" :class="wizardOpen ? 'py-4' : 'py-8'">
+      <SlideWizard
+        v-if="mode === 'slide' && wizardOpen"
+        :topic="wizardTopic"
+        @cancel="wizardOpen = false"
+        @submit="submitWizard"
+      />
+
+      <div
+        v-if="planningLabel"
+        class="flex items-center gap-2 rounded-lg border border-[#e3e6ea] bg-[#f7f8fa] px-3 py-2.5 text-caption text-neutral-600"
+      >
+        <LoaderCircle class="h-3.5 w-3.5 animate-spin" />
+        {{ planningLabel }}（失败会自动回退）
+      </div>
+
+      <!-- 文档 / 表格 / 演示空态：仿 GenOffice 的「让 AI 帮你…」 -->
+      <div v-if="messages.length === 0 && !wizardOpen && !planningLabel" class="mt-9 px-2.5 text-center">
         <h2 class="mb-2 text-[15px] font-semibold text-neutral-900">{{ emptyTitle }}</h2>
         <p class="whitespace-pre-line text-caption leading-relaxed text-neutral-500">
           {{ emptyDescription }}
@@ -292,26 +393,12 @@ watch(
             v-for="pill in draftPills"
             :key="pill"
             class="cursor-pointer rounded-[30px] border border-[#d9d9d9] bg-white px-4 py-2 text-[13px] leading-[1.4] text-neutral-900 transition-colors hover:border-[#b9b9b9] hover:bg-[#f5f5f5] active:scale-[0.98]"
-            @click="prompt = pill"
+            @click="chooseDraftPill(pill)"
           >
             {{ pill }}
           </button>
         </div>
         <p v-if="!isDesktop" class="mt-4 text-micro text-neutral-400">
-          浏览器预览不启动 Agent；请在桌面端使用。
-        </p>
-      </div>
-
-      <div
-        v-if="messages.length === 0 && mode === 'slide'"
-        class="rounded-card border border-line-subtle bg-surface-raised p-3 shadow-elev-1"
-      >
-        <div class="flex items-center gap-2">
-          <Sparkles class="h-4 w-4 text-neutral-500" />
-          <span class="text-body-sm font-medium text-neutral-800">{{ panelTitle }}</span>
-        </div>
-        <p class="mt-2 text-caption leading-5 text-neutral-500">{{ panelDescription }}</p>
-        <p v-if="!isDesktop" class="mt-2 text-caption text-neutral-500">
           浏览器预览不启动 Agent；请在桌面端使用。
         </p>
       </div>

@@ -9,7 +9,7 @@ import { officeRecentEntries, toggleRecentStar } from '../../../services/officeR
 import type { OfficeMode } from '../../../types/office'
 
 const filter = defineModel<'recent' | 'starred'>('filter', { required: true })
-const emit = defineEmits<{ open: [kind: OfficeMode]; import: [] }>()
+const emit = defineEmits<{ create: [kind: OfficeMode]; open: [kind: OfficeMode, id: string]; import: [] }>()
 
 interface KindMeta {
   label: string
@@ -127,7 +127,7 @@ function formatUpdatedAt(timestamp: number): string {
           v-for="kind in cards"
           :key="kind"
           class="group flex cursor-pointer flex-col items-start rounded-xl border border-line-subtle bg-surface-raised p-4 text-left transition-all hover:-translate-y-0.5 hover:border-line hover:shadow-elev-2"
-          @click="emit('open', kind)"
+          @click="emit('create', kind)"
         >
           <span
             class="flex h-9 w-9 items-center justify-center rounded-lg text-white shadow-elev-1"
@@ -198,10 +198,10 @@ function formatUpdatedAt(timestamp: number): string {
       <div v-if="visibleEntries.length > 0" class="mt-5 flex flex-col gap-2">
         <div
           v-for="entry in visibleEntries"
-          :key="entry.kind"
+          :key="entry.id"
           class="group flex items-center gap-3 rounded-xl border border-line-subtle bg-surface-raised px-4 py-3 transition-colors hover:border-line hover:bg-surface-hover"
         >
-          <button class="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left" @click="emit('open', entry.kind)">
+          <button class="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left" @click="emit('open', entry.kind, entry.id)">
             <span
               class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-white"
               :class="kindMeta[entry.kind].color"
@@ -224,7 +224,7 @@ function formatUpdatedAt(timestamp: number): string {
             class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-surface-active"
             :class="entry.starred ? 'text-amber-500' : 'text-neutral-300 hover:text-neutral-500'"
             :title="entry.starred ? '取消收藏' : '收藏'"
-            @click="toggleRecentStar(entry.kind)"
+            @click="toggleRecentStar(entry.id)"
           >
             <Star class="h-4 w-4" :fill="entry.starred ? 'currentColor' : 'none'" />
           </button>
@@ -236,7 +236,7 @@ function formatUpdatedAt(timestamp: number): string {
         <FileText class="h-10 w-10 text-neutral-300" />
         <p class="text-caption text-neutral-400">{{ emptyText }}</p>
         <p v-if="filter === 'recent' && !query" class="text-micro text-neutral-400">
-          三个入口各自保留一份草稿，点卡片即可继续。
+          点上方卡片新建文档；最近文件在下面继续编辑。
         </p>
       </div>
     </div>

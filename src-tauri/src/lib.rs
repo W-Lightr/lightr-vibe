@@ -10,6 +10,7 @@ mod engine;
 mod delegation;
 mod fonts;
 mod fs;
+mod image_search;
 mod knowledge;
 mod lightr_agent;
 mod links;
@@ -112,6 +113,9 @@ pub fn run() {
             lightr_agent::lightr_set_approval_mode_for_session,
             lightr_agent::lightr_agent_skills_dir,
             lightr_agent::lightr_agent_models_fetch,
+            lightr_agent::lightr_agent_complete,
+            image_search::image_search,
+            image_search::image_fetch,
             // 技能管理（task 11-25-skills-mcp-management Step 2）
             skills::skills_list,
             skills::skills_create,

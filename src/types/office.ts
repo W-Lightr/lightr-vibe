@@ -10,6 +10,8 @@ export type OfficeView = 'home' | OfficeMode
 
 /** 最近文件条目：每类文档目前只有一个实例，kind 即稳定键 */
 export interface OfficeRecentEntry {
+  /** 文档 id：草稿按 id 存，最近列表与编辑器用它定位同一份文件 */
+  id: string
   kind: OfficeMode
   title: string
   updatedAt: number
@@ -46,6 +48,40 @@ export interface SlideTextElement {
   text: string
   fontSize: number
   fill: string
+  /** 字体族；旧快照没有时按 Arial 渲染 */
+  fontFamily?: string
+  bold?: boolean
+  italic?: boolean
+  underline?: boolean
+  align?: 'left' | 'center' | 'right'
+}
+
+/** 幻灯片图片元素：本地文件以 dataURL 存进草稿和快照 */
+export interface SlideImageElement {
+  id: string
+  src: string
+  x: number
+  y: number
+  width: number
+  height: number
+  /** 0..1，缺省 1 */
+  opacity?: number
+}
+
+/** 幻灯片形状：矩形 / 圆角矩形 / 椭圆 / 直线 */
+export interface SlideShapeElement {
+  id: string
+  kind: 'rect' | 'roundRect' | 'ellipse' | 'line'
+  x: number
+  y: number
+  width: number
+  height: number
+  fill: string
+  stroke?: string
+  strokeWidth?: number
+  radius?: number
+  /** 0..1，缺省 1 */
+  opacity?: number
 }
 
 /** 单页幻灯片 */
@@ -53,6 +89,16 @@ export interface SlidePage {
   id: string
   title: string
   elements: SlideTextElement[]
+  /** 装饰形状层：背景之上、图片与文本之下 */
+  shapes?: SlideShapeElement[]
+  /** 图片层：画在背景之上、文本之下 */
+  images?: SlideImageElement[]
+  /** 形状/图片共用的绘制顺序（从下到上） */
+  layerOrder?: string[]
+  /** 演讲者备注，随草稿和 pptx 保存 */
+  notes?: string
+  /** 页面背景色；旧快照没有时白色 */
+  background?: string
 }
 
 /** 幻灯片 deck 快照：前端与 Lightr Agent 共享 */

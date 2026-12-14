@@ -281,21 +281,24 @@ Document creation opens in its own Tauri window, mirroring the settings-window p
 - `OfficeWorkspaceView` 默认 `view = 'home'`：左栏 `OfficeSidebar` + 主区 `OfficeHome`；
   只有进入 `doc` / `sheet` / `slide` 才挂载编辑器与 `OfficeAiPanel`。
 - `src/services/officeRecent.ts` 是最近文件的唯一数据源：模块级 `ref` + localStorage
-  `lightr.office.recent.v1`（`{ kind, title, updatedAt, starred }`，每类只保留一条）。
-  编辑器在挂载、落草稿、以及收到 Agent 快照时调用 `touchRecent()`；首页直接读同一个 ref。
-- 三类草稿键：`lightr.office.docDraft.v1`（Tiptap JSON）、
-  `lightr.office.sheetDraft.v1`（二维 `values`）、`lightr.office.slideDraft.v1`
-  （`slides` + `activeSlideId`）。表格 / 演示此前不落盘，视图切换会丢内容；
-  现在 `onBeforeUnmount` 会先 flush 防抖中的同步再销毁 Univer / Konva 实例。
+  `lightr.office.recent.v1`（`{ id, kind, title, updatedAt, starred }`，同一类型可有
+  多份文档）。首页卡片=新建（`createRecentEntry` 分配新 id 并占位），最近列表=打开
+  对应 id；编辑器在挂载、落草稿、以及收到 Agent 快照时调用 `touchRecent(kind,title,id)`。
+- 草稿按文档 id 存：`lightr.office.{doc|sheet|slide}Draft.v2.<id>`（`officeDrafts.ts`）。
+  v1 的固定键 `lightr.office.docDraft.v1` / `sheetDraft.v1` / `slideDraft.v1` 只在首次
+  加载时迁移成 `legacy-<kind>` 文档，并补一条最近记录，避免旧内容失联。
+- 三类编辑器都接收 `docId`：Word 的 Agent 文档 id、表格的 sheetId、演示的 deckId 都带
+  文档 id，避免多文档互相覆盖；`onBeforeUnmount` 仍先 flush 防抖再销毁实例。
+- 恢复表格草稿时把 `null` 单元格映射成 `''` 再 `setValues`，否则 Univer 会拒绝空值。
 - 恢复表格草稿时把 `null` 单元格映射成 `''` 再 `setValues`，否则 Univer 会拒绝空值。
 - 首页不提供 Markdown / HTML / PDF 与「打开本地文件」入口：没有对应编辑器时
   不放不可用的假入口。
 
 ### Word 编辑页（task 12-12-office-word-ribbon）
 
-- 布局仿 Office：功能区 → 左 AI 面板 + 画布 → 状态栏。**文档 / 表格模式下
-  `OfficeWorkspaceView` 不渲染 `OfficeSidebar`**；`OfficeAiPanel` 由 `WordEditor`
-  或 `SheetEditor` 内部渲染（`side="left"`）；演示仍是右侧面板 + 文件侧栏。
+- 布局仿 Office：功能区 → 左 AI 面板 + 画布 → 状态栏。**文档 / 表格 / 演示模式下
+  `OfficeWorkspaceView` 不渲染 `OfficeSidebar`**；`OfficeAiPanel` 由 `WordEditor`、
+  `SheetEditor` 或 `SlideEditor` 在内部左侧渲染（`side="left"`）。
 - 返回首页有两条路：功能区最左的蓝色「文件」标签（`@home`）和窗口栏返回箭头。
 - 标题由编辑器回传（`v-model:title`），显示在窗口栏「文档创作 · {标题}」。
 - 新增 Tiptap 扩展：`TextStyleKit`（字体/字号/文字颜色/高亮；`lineHeight: false`）、
@@ -414,6 +417,69 @@ Document creation opens in its own Tauri window, mirroring the settings-window p
   `0.00%` / `#,##0.00` / `yyyy-mm-dd`；小数位 +/- 在现有 pattern 上增减。
 - 选中单元格的 AI 修改气泡目前只在 Word 页；表格页的 AI 入口是功能区三个
   按钮和左侧对话框（表格没有文本选区）。
+
+### 演示编辑页与 PPT 功能区（2026-12）
+
+- 布局：`SlideRibbon`（通栏）→ 左 `OfficeAiPanel(mode="slide")` + 幻灯片缩略图条
+  + Konva 画布/演讲者备注 → 底部状态栏。演示模式同样不渲染 `OfficeSidebar`。
+- `SlideRibbon` 标签：开始 / 插入 / 设计 / 放映 / 视图；AI 组（Lightr AI / AI 美化 /
+  AI 核查 / AI 配图）通过 `runSlideAction()` 交给左侧 Agent。其余全部是真实操作：
+  文本元素复制/剪切/粘贴、新建幻灯片、从当前页放映、字体/字号/粗斜体下划线/颜色、
+  段落对齐、文本查找、页面背景、缩放与备注开关。插入页：文本框、本机图片、
+  矩形/圆角矩形/椭圆/直线、新幻灯片（形状浮层 Teleport 到 body，避免被命令区裁切）。
+- Konva 画布逻辑尺寸 960×540，缩放通过 `Stage` 的 `scaleX/scaleY`（非 CSS zoom）；
+  文本可拖拽，双击在画布上叠加 textarea 就地编辑（Enter 提交、Esc 取消）。
+  图片/形状在 Konva 层可拖拽、点击选中、Delete 删除；选中后画布上叠加四角
+  缩放柄，可拖动调整大小；上方资产条提供形状填充/描边、图片替换、透明度、
+  图层上移/下移和删除。`SlidePage.layerOrder` 是形状/图片共用的绘制顺序，
+  未设置时默认形状 → 图片；图片按 cover 居中裁剪。绘制顺序为背景 → 素材
+  layerOrder → 文本。`SlidePreview.vue` 用 HTML 按 960×540 等比渲染图片/形状/
+  文本，用于缩略图和放映，避免为缩略图创建额外 Konva 实例。
+- `SlidePage` 新增可选 `notes` / `background` / `images` / `shapes` / `layerOrder`，
+  `SlideTextElement` 新增 `fontFamily` / `bold` / `italic` / `underline` / `align`，
+  新增 `SlideImageElement`（dataURL，可带 opacity）与 `SlideShapeElement`
+  （可带 opacity）；旧草稿缺省白底、Arial、18pt。缩略图页码在卡片内部左下角，
+  红框包住整张缩略图，活动页自动滚入可视区。
+- 生成前问卷：`SlideWizard.vue` 在左侧面板问项目类型/汇报对象/重点内容（多选）/
+  风格，风格映射 `slideTheme.ts` 的 4 套主题（商务深蓝/科技蓝/极简白/暖色活力）。
+  提交时先应用主题到整份 deck，再让 `OfficeAiPanel` 发结构化 prompt；Agent 新增页
+  由 `applyThemeToRemote` 自动补主题背景/文字色。`theme` 随草稿保存，重开窗口后
+  新页仍沿用同一风格。
+- `deckTemplates.ts` 把问卷转成 `DeckSpec` → `SlidePage`：本地 8 页骨架（封面/
+  目录/项目概况/目标与进展/关键里程碑/数据与增长/风险/结尾），版式覆盖
+  cover / agenda / content / kpi / comparison / timeline / quote / section /
+  closing；KPI 按 2–4 张卡片自适应列宽，时间线 3–6 个节点（多节点缩字号），
+  空 columns/milestones 自动回退正文版式。封面标题会把「帮我做一份…」收成短标题。
+- **LLM 结构规划**：`deckPlan.ts` 用 `lightr_agent_complete` 一次性生成
+  `DeckSpec` JSON（`pages[{kind,title,points|cards|columns|milestones|quote...}]`），
+  `extractJsonObject` 容忍代码块/前后寒暄，`normalizeDeckPlan` 做别名归一
+  （toc→agenda、data→kpi、roadmap→timeline…）、条数上限、缺封面/结尾自动补齐、
+  不足 4 页或解析失败回退 `buildDeckSpec`。桌面端生成时左侧显示「正在规划
+  演示结构」；浏览器端/未配置模型直接走本地骨架并给出原因 toast。规划成功后
+  仍把页面清单交给 Agent 打磨文案，但要求保持页数与版式、不要新增/删除页面。
+- **公共图库配图**：`deckImages.ts` 按每页 `imageQuery` 调用
+  `image_search` / `image_fetch`，只处理 cover/content，最多 4 张；Rust
+  `image_search.rs` 先试 Openverse（匿名 CC 图库），不可达/空结果时回退
+  Wikimedia Commons，结果与图片都本地缓存。下载只允许 http(s)、拒绝内网地址
+  （SSRF），限 8MB，统一压到 1280px / JPEG 82 后转 dataURL；作者/来源/授权
+  写进 `SlideSpec.imageCredit` → 页面小字署名 + 演讲者备注。向导里「自动搜索配图」
+  可关闭；检索失败不阻断生成，保留原占位排版。功能区「AI 配图」用一次性补全把
+  当前页标题/要点转成英文关键词，为当前页插入一张图（可再拖动/替换/删除）。
+- 提交后先落页面并 `updateSlideDeck`，再让 Agent `set_slide_text` 补全，
+  避免重复 add_slide。
+- 演讲者备注在画布下方编辑，随草稿保存；pptx 导出写 `slide.addNotes()`，并导出
+  背景色、字体、粗斜体下划线、对齐、图片与矩形/椭圆/直线形状。`SlideShow.vue`
+  提供黑底全屏放映，方向键/空格翻页、Esc 退出。状态栏显示页码、备注开关、放映、
+  上下页和 30–120% 缩放。
+- 设计页背景预设：深色背景自动把当前页文字改为浅色；切回浅色时只把浅色文字改回
+  深色，保留用户自定义颜色。
+- GenOffice 生成管线研究见 `.trellis/research/genoffice-slides-pipeline.md`：
+  问卷 → Style Skill(JSON) → Outline → Page Spec(shape/text/image/table/chart) →
+  自动图片搜索/生成 → 布局 QC。当前 Lightr 已复刻问卷/主题/LLM DeckSpec/
+  9 种本地版式/公共图库配图/图片形状编辑/导航，尚无图片生成、表格/图表/
+  SmartArt/媒体与布局 QC。
+- 未实现：切换 / 动画 / 审阅（core 模型没有对应能力）、表格/图表/SmartArt/视频/音频；
+  不摆假标签。
 
 ### docx 导入（task 12-12-office-docx-import）
 
@@ -2213,6 +2279,15 @@ goose 只扫描 `<GOOSE_PATH_ROOT>/config/skills` 等固定根。设置页展示
 - `lightr_agent_models_fetch(baseUrl, apiKey)`：`GET <base>/v1/models`（`Authorization:
   Bearer`），返回 `{ id, contextWindow?, maxTokens? }[]`。base URL 规范化：去尾部 `/`、
   去 `/chat/completions`·`/models` 后缀，path 为空才补 `/v1`（已带版本段不重复拼）。
+- `lightr_agent_complete(system, prompt, maxTokens?, temperature?)`：一次性非流式补全，
+  复用设置卡里的 provider / apiKey / baseUrl（密钥不经过 WebView）。OpenAI 兼容走
+  `<base>/v1/chat/completions`，`anthropic`·`claude` 走 `<base>/v1/messages`
+  （`x-api-key` + `anthropic-version`）。返回 `{ text, model, provider }`；未配置模型、
+  HTTP 非 2xx、无 `choices[0].message.content`（或 Anthropic 的 text block）都返回
+  可展示错误。Office 的演示结构规划（`deckPlan.ts`）用它，失败/浏览器端回退本地模板。
+- `image_search(query, count?)` / `image_fetch(url)`（`image_search.rs`）：公共图库
+  检索（Openverse → Wikimedia 兜底）与图片下载，返回统一 `ImageHit` / dataURL；
+  拒绝内网地址、限制 8MB、压到 1280px。详见 PPT「公共图库配图」。
 - 前端唯一入口 `services/lightrAgentService.ts`（Tauri/mock 双通道）；
   详情组件 `LightrAgentDetail.vue`，由 `AgentManageView` 按 wire 分流。
 - **窗口/输出上限是“随时可读”的**：不写进程级 env（spawn 后无法修改），而是每会话一份

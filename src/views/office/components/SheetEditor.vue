@@ -16,13 +16,15 @@ import {
 } from '../../../services/officeService'
 import type { SheetSnapshot } from '../../../types/office'
 import { touchRecent } from '../../../services/officeRecent'
+import { officeDraftKey } from '../../../services/officeDrafts'
 import OfficeAiPanel from './OfficeAiPanel.vue'
 import SheetFormulaBar from './SheetFormulaBar.vue'
 import SheetRibbon from './SheetRibbon.vue'
 
 const CONTAINER_ID = 'univer-sheet-container'
-const SHEET_ID = 'office-sheet'
-const SHEET_DRAFT_KEY = 'lightr.office.sheetDraft.v1'
+const props = defineProps<{ docId: string }>()
+const SHEET_ID = `office-sheet-${props.docId}`
+const SHEET_DRAFT_KEY = officeDraftKey('sheet', props.docId)
 const SHEET_TITLE = '工作簿'
 
 interface SheetDraft {
@@ -85,7 +87,7 @@ function syncSheet(): void {
   const values = sheet.getDataRange().getValues() as unknown[][]
   void updateSheetSnapshot(SHEET_ID, sheet.getSheetName(), values).catch(() => undefined)
   persistSheetDraft(values)
-  touchRecent('sheet', SHEET_TITLE)
+  touchRecent('sheet', SHEET_TITLE, props.docId)
 }
 
 function scheduleSync(): void {
@@ -118,7 +120,7 @@ function applyRemoteSheet(snapshot: SheetSnapshot): void {
   }
   // AI 修改 / 撤销后同样落草稿，否则回到首页再进来会读到旧数据
   persistSheetDraft(snapshot.values)
-  touchRecent('sheet', SHEET_TITLE)
+  touchRecent('sheet', SHEET_TITLE, props.docId)
 }
 
 function handleAiRequest(instruction: string): void {
@@ -168,7 +170,7 @@ onMounted(async () => {
       sheet.getSheetName(),
       sheet.getDataRange().getValues() as unknown[][],
     ).catch(() => undefined)
-    touchRecent('sheet', SHEET_TITLE)
+    touchRecent('sheet', SHEET_TITLE, props.docId)
     // 首次打开也落一份草稿：之后 AI 修改 / 撤销都有基线可恢复
     persistSheetDraft(sheet.getDataRange().getValues() as unknown[][])
   }

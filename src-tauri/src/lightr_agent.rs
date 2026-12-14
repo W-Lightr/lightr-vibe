@@ -1002,6 +1002,154 @@ pub async fn lightr_agent_models_fetch(
     Ok(models)
 }
 
+// ---------- 一次性补全（Office「生成演示」用） ----------
+//
+// Office 的 DeckSpec 生成只需要「一次请求拿一段 JSON」，不需要 goose 的
+// 会话/工具循环。这里复用设置卡里的 provider / apiKey / baseUrl，直接请求
+// 上游补全接口；密钥不经过 WebView，浏览器端也不会拿到。
+
+/// 一次性补全结果。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LightrCompletion {
+    pub text: String,
+    pub model: String,
+    pub provider: String,
+}
+
+/// 补全端点：base 没有版本段时补 `/v1`；Anthropic 走 `/messages`，其余走
+/// OpenAI 兼容的 `/chat/completions`。
+fn chat_endpoint(base_url: &str, provider: &str) -> Result<String, String> {
+    let base = normalize_api_base(base_url)
+        .ok_or_else(|| "请先在设置里填写 Base URL（或使用默认 provider 地址）".to_string())?;
+    let anthropic = matches!(
+        provider.trim().to_ascii_lowercase().as_str(),
+        "anthropic" | "claude"
+    );
+    let target = if anthropic { "messages" } else { "chat/completions" };
+    if url_path(&base).is_empty() {
+        Ok(format!("{}/v1/{}", base, target))
+    } else {
+        Ok(format!("{}/{}", base, target))
+    }
+}
+
+/// 把 Anthropic `content[]` 或 OpenAI `choices[0].message.content` 取成纯文本。
+fn completion_text(parsed: &Value, anthropic: bool) -> Option<String> {
+    if anthropic {
+        let text = parsed
+            .get("content")?
+            .as_array()?
+            .iter()
+            .filter_map(|block| block.get("text").and_then(|text| text.as_str()))
+            .collect::<Vec<_>>()
+            .join("");
+        return (!text.trim().is_empty()).then_some(text);
+    }
+    let content = parsed.pointer("/choices/0/message/content")?;
+    if let Some(text) = content.as_str() {
+        return (!text.trim().is_empty()).then_some(text.to_string());
+    }
+    // 少数网关按 array-of-parts 返回
+    let text = content
+        .as_array()?
+        .iter()
+        .filter_map(|part| part.get("text").and_then(|text| text.as_str()))
+        .collect::<Vec<_>>()
+        .join("");
+    (!text.trim().is_empty()).then_some(text)
+}
+
+/// 一次性补全（非流式）。用于 Office 生成 DeckSpec / 大纲等「要一段结构化文本」
+/// 的场景；失败时返回可展示的错误，调用方负责回退本地模板。
+#[tauri::command]
+pub async fn lightr_agent_complete(
+    system: String,
+    prompt: String,
+    max_tokens: Option<u64>,
+    temperature: Option<f64>,
+) -> Result<LightrCompletion, String> {
+    let settings = read_settings();
+    if !settings.is_configured() {
+        return Err("尚未配置 Lightr Agent：请先在设置里选择模型".to_string());
+    }
+    let provider = settings.provider.trim().to_string();
+    let model = settings.model.trim().to_string();
+    let base_url = if settings.base_url.trim().is_empty() {
+        default_base_url(&provider)
+            .ok_or_else(|| format!("provider {} 没有默认地址，请填写 Base URL", provider))?
+            .to_string()
+    } else {
+        settings.base_url.clone()
+    };
+    let endpoint = chat_endpoint(&base_url, &provider)?;
+    let anthropic = matches!(provider.to_ascii_lowercase().as_str(), "anthropic" | "claude");
+    let max_tokens = max_tokens.unwrap_or(2048).clamp(64, 32_000);
+    let temperature = temperature.unwrap_or(0.4);
+
+    let body = if anthropic {
+        json!({
+            "model": model,
+            "max_tokens": max_tokens,
+            "temperature": temperature,
+            "system": system,
+            "messages": [{ "role": "user", "content": prompt }],
+        })
+    } else {
+        json!({
+            "model": model,
+            "max_tokens": max_tokens,
+            "temperature": temperature,
+            "messages": [
+                { "role": "system", "content": system },
+                { "role": "user", "content": prompt },
+            ],
+        })
+    };
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(120))
+        .build()
+        .map_err(|e| format!("创建 HTTP 客户端失败: {}", e))?;
+    let mut request = client.post(&endpoint).json(&body);
+    let api_key = settings.api_key.trim();
+    if anthropic {
+        if !api_key.is_empty() {
+            request = request.header("x-api-key", api_key);
+        }
+        request = request.header("anthropic-version", "2023-06-01");
+    } else if !api_key.is_empty() {
+        request = request.bearer_auth(api_key);
+    }
+
+    let response = request
+        .send()
+        .await
+        .map_err(|e| format!("请求补全失败（{}）：{}", endpoint, e))?;
+    let status = response.status();
+    let raw = response
+        .text()
+        .await
+        .map_err(|e| format!("读取补全响应失败: {}", e))?;
+    if !status.is_success() {
+        return Err(format!(
+            "上游返回 HTTP {}（{}）：{}",
+            status.as_u16(),
+            endpoint,
+            body_snippet(&raw)
+        ));
+    }
+    let parsed: Value = serde_json::from_str(&raw)
+        .map_err(|e| format!("上游返回的不是合法 JSON：{}（{}）", e, body_snippet(&raw)))?;
+    let text = completion_text(&parsed, anthropic)
+        .ok_or_else(|| format!("上游没有返回文本内容：{}", body_snippet(&raw)))?;
+    Ok(LightrCompletion {
+        text,
+        model,
+        provider,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
