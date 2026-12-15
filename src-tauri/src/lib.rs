@@ -8,11 +8,14 @@ mod automation;
 mod browser;
 mod engine;
 mod delegation;
+mod fonts;
 mod fs;
+mod image_search;
 mod knowledge;
 mod lightr_agent;
 mod links;
 mod mcp;
+mod office;
 mod skills;
 mod storage;
 mod task;
@@ -93,6 +96,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             greet,
             open_folder,
+            fonts::system_list_fonts,
             window_apply_rounded,
             agent::agent_detect,
             agent::agent_read_config,
@@ -109,6 +113,9 @@ pub fn run() {
             lightr_agent::lightr_set_approval_mode_for_session,
             lightr_agent::lightr_agent_skills_dir,
             lightr_agent::lightr_agent_models_fetch,
+            lightr_agent::lightr_agent_complete,
+            image_search::image_search,
+            image_search::image_fetch,
             // 技能管理（task 11-25-skills-mcp-management Step 2）
             skills::skills_list,
             skills::skills_create,
@@ -126,11 +133,29 @@ pub fn run() {
             mcp::mcp_delete,
             mcp::mcp_set_enabled,
             mcp::mcp_assign,
+            // Office 文档注册表 + Lightr Agent 结构化编辑（task 12-11-office-agent-poc）
+            office::office_doc_register,
+            office::office_doc_update,
+            office::office_doc_active,
+            office::office_doc_apply_ops,
+            office::slide_deck_register,
+            office::slide_deck_update,
+            office::slide_deck_active,
+            office::slide_deck_apply_ops,
+            office::sheet_sync_register,
+            office::sheet_sync_update,
+            office::sheet_sync_active,
+            office::sheet_apply_cells,
+            office::office_doc_undo,
+            office::slide_deck_undo,
+            office::sheet_undo,
             fs::fs_list_dir,
             fs::fs_read_file,
             fs::fs_write_file,
             fs::fs_read_text,
             fs::fs_write_text,
+            fs::fs_read_binary,
+            fs::fs_write_binary,
             task::task_list,
             task::task_create,
             task::task_update,

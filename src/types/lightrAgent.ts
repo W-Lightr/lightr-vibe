@@ -35,6 +35,21 @@ export interface LightrRemoteModel {
   maxTokens?: number | null
 }
 
+/** 一次性补全请求（Office 生成大纲/DeckSpec 等）。 */
+export interface LightrCompletionRequest {
+  system: string
+  prompt: string
+  maxTokens?: number
+  temperature?: number
+}
+
+/** 一次性补全结果。 */
+export interface LightrCompletion {
+  text: string
+  model: string
+  provider: string
+}
+
 /** 全新设置的空值（不要复用同一对象引用）。 */
 export function emptyLightrAgentSettings(): LightrAgentSettings {
   return { provider: '', model: '', apiKey: '', baseUrl: '', models: [] }

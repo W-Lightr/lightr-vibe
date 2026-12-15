@@ -255,6 +255,358 @@ Settings opens in its own Tauri window instead of navigating the main window.
 - **Back button**: on `settings-window` it closes the window (`getAppWindow()?.close()`,
   title 「关闭设置窗口」); on `/settings` it keeps the historical back/home behavior.
 
+## Standalone office window (`office-window`, task 12-11-office-doc-creation)
+
+Document creation opens in its own Tauri window, mirroring the settings-window pattern:
+
+- **Single entry**: `openOfficeWindow()` (`src/utils/officeWindow.ts`) — `1280×860`,
+  min `1000×680`, frameless, centered, module-level `inFlight` dedupe; an existing window
+  is `unminimize` + `show` + `setFocus`; off-Tauri returns `false` and the caller
+  (`HomeView`) falls back to `router.push('/office')`. `window_apply_rounded` is invoked
+  after `tauri://created`, same as settings.
+- **Route**: `/office-window` is top-level (no `WorkspaceShell`) and shares
+  `views/office/OfficeWorkspaceView.vue` with the browser fallback `/office`.
+- **Capability**: `capabilities/office.json` must grant `core:default` plus
+  start-dragging / toggle-maximize / minimize / close (and `opener:default`). A
+  runtime-created label matches **no** capability by default, so without this file the
+  drag region and the window buttons fail with
+  `window.start_dragging not allowed on window "office-window"`.
+- **Boot split**: `main.ts` skips `initAppData`, project/session load,
+  `initAcpListeners`, delegation projection and `wireTaskSessionBridge` for this label —
+  same reason as the settings window: two webviews subscribing to the same ACP events
+  would write one session's data twice.
+
+### Home view, recent files and draft persistence (task 12-11-office-home-redesign)
+
+- `OfficeWorkspaceView` 默认 `view = 'home'`：左栏 `OfficeSidebar` + 主区 `OfficeHome`；
+  只有进入 `doc` / `sheet` / `slide` 才挂载编辑器与 `OfficeAiPanel`。
+- `src/services/officeRecent.ts` 是最近文件的唯一数据源：模块级 `ref` + localStorage
+  `lightr.office.recent.v1`（`{ id, kind, title, updatedAt, starred }`，同一类型可有
+  多份文档）。首页卡片=新建（`createRecentEntry` 分配新 id 并占位），最近列表=打开
+  对应 id；编辑器在挂载、落草稿、以及收到 Agent 快照时调用 `touchRecent(kind,title,id)`。
+- 草稿按文档 id 存：`lightr.office.{doc|sheet|slide}Draft.v2.<id>`（`officeDrafts.ts`）。
+  v1 的固定键 `lightr.office.docDraft.v1` / `sheetDraft.v1` / `slideDraft.v1` 只在首次
+  加载时迁移成 `legacy-<kind>` 文档，并补一条最近记录，避免旧内容失联。
+- 三类编辑器都接收 `docId`：Word 的 Agent 文档 id、表格的 sheetId、演示的 deckId 都带
+  文档 id，避免多文档互相覆盖；`onBeforeUnmount` 仍先 flush 防抖再销毁实例。
+- 恢复表格草稿时把 `null` 单元格映射成 `''` 再 `setValues`，否则 Univer 会拒绝空值。
+- 恢复表格草稿时把 `null` 单元格映射成 `''` 再 `setValues`，否则 Univer 会拒绝空值。
+- 首页不提供 Markdown / HTML / PDF 与「打开本地文件」入口：没有对应编辑器时
+  不放不可用的假入口。
+
+### Word 编辑页（task 12-12-office-word-ribbon）
+
+- 布局仿 Office：功能区 → 左 AI 面板 + 画布 → 状态栏。**文档 / 表格 / 演示模式下
+  `OfficeWorkspaceView` 不渲染 `OfficeSidebar`**；`OfficeAiPanel` 由 `WordEditor`、
+  `SheetEditor` 或 `SlideEditor` 在内部左侧渲染（`side="left"`）。
+- 返回首页有两条路：功能区最左的蓝色「文件」标签（`@home`）和窗口栏返回箭头。
+- 标题由编辑器回传（`v-model:title`），显示在窗口栏「文档创作 · {标题}」。
+- 新增 Tiptap 扩展：`TextStyleKit`（字体/字号/文字颜色/高亮；`lineHeight: false`）、
+  `Superscript`、`Subscript`、自定义 `Indent`（`data-indent` + `margin-left`）、
+  自定义 `BlockLineHeight`（行距写成段落/标题节点属性——内置 LineHeight 只会
+  `setMark('textStyle')`，选区不完整时不生效）。
+- 纸张：A4 794×1123px @96dpi、96px 页边距；缩放用 CSS `zoom`，页数按
+  `getBoundingClientRect().height / zoom` 估算，滚动位置换算当前页。
+- `OfficeAiPanel` 可折叠：header 右侧 `PanelLeftClose` / `PanelRightClose` 收起为
+  48px 窄轨（展开按钮 + Logo + 状态点）；折叠偏好写 localStorage
+  `lightr.office.aiPanelCollapsed`，重开窗口保持。
+- 生成中要有明确动效：header 状态点变蓝并脉冲（窄轨同样），面板顶部一条 2px
+  流光条循环扫过，**会话底部**显示三点跳动 + 「正在工作」；发送按钮切换为
+  红色停止按钮（白色小方块 + 呼吸光晕），点击调用 `stop()`。
+  `prefers-reduced-motion` 下关闭动画、保留静态高亮。注意：首次发送会先
+  `ensureSession`（连接 + session/new），这段不能把 `generating` 覆盖成
+  `connecting` / `ready`，否则第一轮消息全程没有工作动画（第二次因会话已存在才出现）。
+- 对话渲染对齐主 Agent：助手正文用 `coding/components/MarkdownContent.vue`
+  （marked，支持代码块/列表/引用/表格）。一条助手消息先渲染**过程区**：标题行
+  「正在工作 / 正在编辑文件 …」或结束后「工作了 X 秒」+ 下划线 + 折叠箭头；
+  思考（`agent_thought_chunk`）与工具卡片（`tool_call` / `tool_call_update`）都在
+  过程区里，运行中默认展开、结束后自动收起（用户点过则尊重用户选择）。
+  思考与工具是**两个平级折叠块**：思考卡片（运行中展开、结束后收起）在上，
+  「N 个工具 · 运行中/已完成/含失败」工具组在下，各自独立展开；不要把工具
+  缩进到思考卡片底下。工具按 `toolCallId` 累积成
+  `ToolCallPartData`（标题/kind/参数/输出/状态），展开后复用 `ToolCallPart`，
+  参数与输出各自限高。**最终回答恒在过程区下方、不参与折叠**；耗时从发送到
+  prompt 返回计算，取消/失败也会落耗时。
+- 骨架对齐 WPS / Office：灰色标签行 `#f0f1f3` + **白色通栏命令区**（106px、
+  上下 1px 边框、无左右留白，按钮组从最左侧排起）、标签行「文件」蓝标签 +
+  快速访问（保存/撤销/重做/自动保存开关）、标签 13px 半粗 + 2px 蓝色下划线、
+  每个分组底部 10.5px 分组标题（剪贴板/字体/段落/样式/编辑…），组间 1px 竖线。
+  多行分组（字体/段落/文本）统一 `align-items: flex-start`，第二行与第一行左对齐，
+  不再因为居中而左侧空一截；样式卡文字改为左上对齐。
+- Ribbon 下拉统一用 `RibbonPicker.vue`（Codex 风格：12px 圆角浮层、搜索、
+  选中勾、键盘上下/Enter/Esc、Teleport 到 body + fixed 定位），**不再使用原生
+  `<select>` / `<datalist>`**。当前接入字体（字体本身预览 + 搜索）、字号、行距、
+  纸张大小；触发按钮 26px 高、带 chevron。
+- 字体列表来源：内置常用（`FONT_STACKS`）+ canvas 探测（`systemFonts.ts`）
+  + Rust 完整枚举。桌面端 `fonts::system_list_fonts`（Windows GDI
+  `EnumFontFamiliesExW`）只读枚举，**不需要用户授权、不弹权限框**；前端唯一
+  invoke 入口是 `services/systemFontsService.ts`（`isTauri()` 双通道，浏览器 dev
+  返回空数组）。字体下拉首次打开时再取完整列表，失败则回退探测结果；过滤 `@`
+  竖排、图标/Emoji/符号字体。
+- 字体选择器按 `FONT_STACKS` 映射 CSS 栈；字号写 `TextStyle`，行距写
+  `BlockLineHeight`，纸张写 `PageSetup`（`update:setup` → `onSetupChange`）。
+- 开始页分组：剪贴板（粘贴拆分为主按钮 + 内联 caret 粘贴选项、剪切/复制/格式刷）、
+  字体（可输入字体与字号、A+/A-、清除格式、粗斜体下划线删除线、上下标、
+  文字颜色、高亮）、段落（项目符号/编号、增减缩进、行距、四种对齐、段落标记）、
+  样式（正文/标题 1-3，按各自字号渲染预览）、编辑（查找替换）。
+  插入页：表格（8×10 网格选择器）、图片、链接、文本（分页符/符号/分割线/引用/
+  代码块/日期）；布局页：页边距预设（常规/窄/宽）、纸张方向、纸张大小、页面设置；
+  视图页：缩放、标尺、段落标记、页面设置。
+- 布局页直接产出 `PageSetup`（`update:setup` → `WordEditor.onSetupChange` →
+  草稿 `pageSetup`）：页边距四边同值、方向切换交换宽高、纸张预设保持方向；
+  激活态由当前 setup 反推（±60 twips 容差）。
+- 命令区可横向滚动，`overflow` 会裁切浮层；粘贴/表格/符号/`RibbonPicker` 浮层统一
+  `Teleport to="body"` + `position: fixed`，点击按钮时按 `getBoundingClientRect()`
+  记锚点，`pointerdown` 点击外部关闭。
+- 字体/字号/行距/纸张全部走 `RibbonPicker`，没有输入态草稿：浮层是独立组件，
+  编辑器事务重渲染只更新触发按钮的显示值。
+- 编辑器键位（`editor/EditorShortcuts.ts`）：Tab 段落 +1 级缩进 / 列表
+  `sinkListItem`、Shift+Tab 反缩进 / 列表 `liftListItem`、代码块 Tab 插入两个空格、
+  `Mod+Enter` 插入分页符；表格内 Tab 返回 false，交给 prosemirror-tables 跳格。
+  `Ctrl/Cmd+S` 在 `WordEditor.onGlobalKeydown` 立即落草稿。
+- 选区气泡（`WordSelectionBubble.vue`）：非空选区时在选区上方显示当前字体/字号
+  （`familyFromStack` + `textStyle.fontSize`）和「AI 修改」；点击后在选区下方展开
+  输入框，Enter 发送、Shift+Enter 换行。浮层 Teleport 到 body + fixed 定位，
+  外部点击 / 滚动 / Esc 关闭，选区变化时自动更新。
+- 选区 AI 修改走 `OfficeAiPanel` 暴露的 `sendSelectionEdit(request)`：折叠面板会先
+  展开，然后把「块 #from–#to + 选中文字 + 修改要求」拼成 prompt 交给 `send()`；
+  Agent 侧用 `office_get_document` 读块、`office_apply_ops` 的 `replace_text` /
+  `replace_paragraph` 只改选中范围。左侧面板会显示这条用户消息与流式结果。
+- 自动保存开关：关闭后只标记「未保存」，由快速访问区的保存按钮落盘；
+  离开页面时仍会补写一次草稿，避免丢内容。
+- 页面：画布 `#e6e6e6`、纸张阴影与 GenOffice `--docs-page-shadow` 同款、
+  A4 794×1123、96px 页边距、四角裁剪标记 `#b4b4b4`；状态栏 24px / 11.5px
+  （页码、字数、保存状态、缩放）。
+- 尚未对齐 WPS 的能力（后续按需补）：批注、修订、多级列表、边框底纹、
+  排序、页眉页脚、目录与域。
+
+### 查找/替换、标尺、页面设置（task 12-12-office-word-tools）
+
+- `Ctrl+F` / 功能区「查找」打开 `WordFindPanel`：查找/替换两个标签、上一个/下一个、
+  区分大小写 / 全字匹配 / 正则、突出显示开关、替换与全部替换。
+- 查找引擎 `editor/find.ts` 是纯函数（码点偏移正确），高亮走
+  `editor/FindHighlight.ts` 的 Tiptap 3 `addDecorations({ update: 'manual' })`
+  + `editor.commands.updateDecorations()`；命中超过 2000 个时只画当前一个。
+- 单个替换用 `chain().command(({ tr }) => tr.insertText(...))` 保持 onUpdate
+  （草稿落盘），直接 `view.dispatch(tr)` 会绕过 Tiptap 的更新回调。
+- 页面设置写进草稿 `pageSetup`（默认 A4），影响纸张宽高/内边距、标尺刻度与
+  导出 docx 的 `sections[0].properties.page.size/margin`；landscape 必须传交换后的
+  宽高 + `PageOrientation.LANDSCAPE`（实测 `w:pgSz w:w=8391 w:h=11906 orient=landscape`）。
+- 标尺按 GenOffice 英寸刻度（major 1440 / mid 720 / minor 180 twips），
+  左右边距拖柄可改 setup，正文区最小 1440 twips。
+
+### 系统字体枚举（2026-12 字体下拉）
+
+- Rust `src-tauri/src/fonts.rs`：`system_list_fonts` 用 Windows GDI
+  `EnumFontFamiliesExW`（`DEFAULT_CHARSET`）枚举字体族，跳过
+  `SYMBOL_CHARSET` 与 `@` 竖排变体，按名称大小写不敏感去重；无用户授权、
+  无网络。`windows` crate 需 `Win32_Graphics_Gdi` feature，命令在
+  `lib.rs` 的 `invoke_handler` 注册。
+- 前端唯一 invoke 入口：`services/systemFontsService.ts` 的 `listHostFonts()`，
+  用 `isTauri()` 双通道；浏览器 dev 返回空数组，由 `systemFonts.ts` 的
+  canvas 探测兜底。**不再使用 `queryLocalFonts()`**，因此桌面端不会弹权限框。
+- 字体下拉首次打开时才请求完整列表（`RibbonPicker` 的 `open` 事件），
+  列表 = 内置常用 + canvas 探测 + Rust 枚举；图标/Emoji/符号字体在合并时过滤，
+  常用字体置顶、其余按 `Intl.Collator('zh-Hans-CN')` 排序。
+- 任意字体名经 `fontStackFor()` 转成带引号的 CSS 栈；导出 docx 取第一个族名。
+
+### 表格编辑页与 xlsx 功能区（2026-12）
+
+- 布局：`SheetRibbon`（通栏功能区）→ 左 `OfficeAiPanel(mode="sheet")` +
+  `SheetFormulaBar` + Univer 画布 + Univer 工作表栏/缩放。表格模式同样不渲染
+  `OfficeSidebar`；AI 面板复用 Word 的折叠样式与空态气泡按钮。
+- Univer 配置：`UniverSheetsCorePreset({ container, header:false, toolbar:false,
+  menu:{} })` 去掉自带 header / 工具栏 / 菜单；公式栏由 `SheetFormulaBar.vue`
+  自绘（名称框支持 `A1` / `A1:C3` 跳转，fx 按钮补 `=`，Enter 写公式或值），
+  底部保留 Univer footer（Sheet1 工作表栏 + 缩放）。
+- `SheetRibbon` 标签：开始 / 插入 / 公式 / 数据 / 视图。按钮全部映射真实
+  Univer Facade：`FRange` 的字体/字号/粗斜体下划线删除线/文字色/填充/边框/
+  对齐/换行/合并/数字格式/清除，`FWorksheet` 的行列插入删除/冻结/网格线，
+  `FWorkbook` 的插入工作表；排序、删除重复项、查找按当前选区值实现。
+- 开始页 AI 组：`Lightr AI`（展开并聚焦左侧输入）、`AI 校验`、`AI 分析`
+  → `emit('ai-request')` → `OfficeAiPanel` 的 `runSheetAction()` 自动发送任务；
+  面板折叠时会先展开。`OfficeAiPanel` 的 sheet 空态使用与 Word 相同的
+  标题 + 描述 + 三个气泡按钮（汇总金额列 / 找空值重复项 / 生成月度统计）。
+- 功能区 active state：`SheetEditor` 订阅 `activeWorkbook.onSelectionChange` /
+  `onCommandExecuted` 递增 `sheetTick`，`SheetRibbon` 与 `SheetFormulaBar`
+  依赖 tick 读取 `getCellStyleData()` / `getNumberFormat()` / `getFormula()`。
+- 数字格式走 `FRange.setNumberFormat(pattern)`：常规（空串）/ `"¥"#,##0.00` /
+  `0.00%` / `#,##0.00` / `yyyy-mm-dd`；小数位 +/- 在现有 pattern 上增减。
+- 选中单元格的 AI 修改气泡目前只在 Word 页；表格页的 AI 入口是功能区三个
+  按钮和左侧对话框（表格没有文本选区）。
+
+### 演示编辑页与 PPT 功能区（2026-12）
+
+- 布局：`SlideRibbon`（通栏）→ 左 `OfficeAiPanel(mode="slide")` + 幻灯片缩略图条
+  + Konva 画布/演讲者备注 → 底部状态栏。演示模式同样不渲染 `OfficeSidebar`。
+- `SlideRibbon` 标签：开始 / 插入 / 设计 / 放映 / 视图；AI 组（Lightr AI / AI 美化 /
+  AI 核查 / AI 配图）通过 `runSlideAction()` 交给左侧 Agent。其余全部是真实操作：
+  文本元素复制/剪切/粘贴、新建幻灯片、从当前页放映、字体/字号/粗斜体下划线/颜色、
+  段落对齐、文本查找、页面背景、缩放与备注开关。插入页：文本框、本机图片、
+  矩形/圆角矩形/椭圆/直线、新幻灯片（形状浮层 Teleport 到 body，避免被命令区裁切）。
+- Konva 画布逻辑尺寸 960×540，缩放通过 `Stage` 的 `scaleX/scaleY`（非 CSS zoom）；
+  文本可拖拽，双击在画布上叠加 textarea 就地编辑（Enter 提交、Esc 取消）。
+  图片/形状在 Konva 层可拖拽、点击选中、Delete 删除；选中后画布上叠加四角
+  缩放柄，可拖动调整大小；上方资产条提供形状填充/描边、图片替换、透明度、
+  图层上移/下移和删除。`SlidePage.layerOrder` 是形状/图片共用的绘制顺序，
+  未设置时默认形状 → 图片；图片按 cover 居中裁剪。绘制顺序为背景 → 素材
+  layerOrder → 文本。`SlidePreview.vue` 用 HTML 按 960×540 等比渲染图片/形状/
+  文本，用于缩略图和放映，避免为缩略图创建额外 Konva 实例。
+- **表格**：`SlideTableElement`（rows/cols/cells/header + 填充/文字/边框色）与
+  `SlidePage.tables`。功能区「插入 → 表格」用 5×6 网格选行列；Konva 用 Group +
+  单元格 Rect/Text 渲染，支持拖拽、四角缩放、删除；双击或资产条「编辑内容」用
+  TSV 弹窗批量改单元格（最多 8 列 × 12 行，首行可作表头）。缩略图/放映渲染 HTML
+  table，pptx 导出用 `addTable`；`layerOrder` 与形状/图片共用（默认形状 → 图片 →
+  表格），QC 会把表格拉回画布。
+- **图表**：`SlideChartElement`（bar/line/pie + categories/series + 颜色/标题/图例）
+  与 `SlidePage.charts`。支持 `stacked` 堆叠柱和 `showValues` 数值标签（饼图显示
+  百分比）；功能区「插入 → 图表」选柱状/折线/饼图；Konva 用
+  `chartModel.ts` 生成的矩形/折线/扇形/文字渲染（`SlideChart.vue`），可拖拽、
+  四角缩放、删除；双击或资产条「编辑数据」用 TSV 弹窗改分类/系列/类型。缩略图
+  和放映用 `ChartSvg.vue`（同一份几何的 SVG），pptx 用 `addChart` 导出；
+  `layerOrder` 与形状/图片/表格共用，QC 会把图表拉回画布。
+- **SmartArt**：`SlideSmartArtElement`（process / cycle / hierarchy / list）与
+  `SlidePage.smartarts`。功能区「插入 → SmartArt」选流程/循环/层级/列表；Konva 与
+  缩略图 SVG 共用 `smartartModel.ts` 的几何；双击或资产条「编辑内容」用 TSV 改节点
+  （最多 6 个，Tab 后是说明）。可拖拽、四角缩放、删除；pptx 导出为形状+文字；
+  `layerOrder` 与形状/图片/表格/图表共用，QC 会把 SmartArt 拉回画布。
+- `SlidePage` 新增可选 `notes` / `background` / `images` / `shapes` / `tables` /
+  `charts` / `layerOrder`，
+  `SlideTextElement` 新增 `fontFamily` / `bold` / `italic` / `underline` / `align`，
+  新增 `SlideImageElement`（dataURL，可带 opacity）、`SlideShapeElement`
+  （可带 opacity）与 `SlideTableElement`；旧草稿缺省白底、Arial、18pt。缩略图页码在卡片内部左下角，
+  红框包住整张缩略图，活动页自动滚入可视区。
+- 生成前问卷：`SlideWizard.vue` 的问题**由 AI 按用户请求动态生成**：`slideClarify.ts`
+  用 `lightr_agent_complete` 分析第一条请求，输出 2–4 个取舍问题（受众 / 场景 /
+  重点 / 语气 / 时长，按需），每题 2–5 个选项、最多 1 题多选；等模型返回时卡片显示
+  「AI 正在分析你的需求」并禁用生成。解析失败/浏览器/未配置模型回退
+  `DEFAULT_CLARIFY_QUESTIONS`（场景/受众/重点 3 问）。主题输入框可编辑；
+  答案作为 `clarifications` 同时进入 DeckSpec 规划和 Agent prompt。
+  风格由 `slideTheme.ts` 单独选择：原有 4 套（商务深蓝/科技蓝/极简白/暖色活力）+
+  对齐 GenOffice Design 的 8 套（办公蓝/焦糖橙/靛蓝/森林绿/米色/玫瑰/石墨黑/午夜蓝），
+  向导里 6 列紧凑色卡展示。
+  提交时先应用主题到整份 deck，再让 `OfficeAiPanel` 发结构化 prompt；Agent 新增页
+  由 `applyThemeToRemote` 自动补主题背景/文字色。`theme` 随草稿保存，重开窗口后
+  新页仍沿用同一风格。
+- **首次发送需求确认（GenOffice Step 0 的 app 侧实现）**：演示面板第一次从输入框
+  发送时，不管发什么都**不直接发给 Agent**，而是把原文作为初始主题打开问卷卡，
+  主题输入框可编辑/修正；确认后生成 deck 并把 `slideIntakeDone` 置为 true，之后
+  的消息直接发给 Agent。取消问卷会把原文还原到输入框并视为主动跳过；从空态气泡
+  进入的问卷同样在提交后关闭拦截。空态气泡只把文案填进输入框，不直接打开问卷；
+  用户按发送后才进入确认。确认后**不插入用户气泡**，聊天直接从「工作了 X 秒」
+  过程区开始；完整的编排 prompt 只发给 Agent，不出现在对话里。
+  GenOffice 也是让模型动态提 2–4 个 trade-off 问题（audience / scenario / tone /
+  content focus）；我们同样由 AI 生成问题，但保留可编辑主题和默认问题兜底。
+- `deckTemplates.ts` 把问卷转成 `DeckSpec` → `SlidePage`：本地 8 页骨架（封面/
+  目录/项目概况/目标与进展/关键里程碑/数据与增长/风险/结尾），版式覆盖
+  cover / agenda / content / kpi / comparison / timeline / quote / section /
+  closing；KPI 按 2–4 张卡片自适应列宽，时间线 3–6 个节点（多节点缩字号），
+  空 columns/milestones 自动回退正文版式。封面标题会把「帮我做一份…」收成短标题。
+  正文有图时支持 4 种配图版式（`layout`）：text / image-right（右侧卡片）/
+  image-left（左侧卡片）/ image-full（右侧整栏大图，标题收窄到 500）；图片按版式
+  选择横竖比，image-full 偏竖图、侧卡偏方图。
+  `note` 只作为内部配图/图表建议，不再渲染成页面文字；封面/正文不再出现
+  「配图 / 图表区」「示例 / 待补充」「汇报人：待补充」这些脚手架。旧草稿加载时
+  会清掉这三类已知占位文本，避免 Agent 把它们当成正文。
+- **LLM 结构规划**：`deckPlan.ts` 用 `lightr_agent_complete` 一次性生成
+  `DeckSpec` JSON（`pages[{kind,title,points|cards|columns|milestones|quote...}]`），
+  `extractJsonObject` 容忍代码块/前后寒暄，`normalizeDeckPlan` 做别名归一
+  （toc→agenda、data→kpi、roadmap→timeline…）、条数上限、缺封面/结尾自动补齐、
+  不足 4 页或解析失败回退 `buildDeckSpec`。桌面端生成时左侧显示「正在规划
+  演示结构」；浏览器端/未配置模型直接走本地骨架并给出原因 toast。规划成功后
+  仍把页面清单交给 Agent 打磨文案，但要求保持页数与版式、不要新增/删除页面。
+  **Style JSON**：同一次输出还要求 `style.colors`（background/text/accent/surface/
+  muted，必须是 #RRGGBB）和可选 `style.fonts`（title/body，白名单字体）。合并时以
+  用户选的主题为底，AI 只覆盖给出的色值，并自动兜底：文字对比度 < 3.2 时改黑/白、
+  surface 与背景太近时自动提亮/压暗；字体写成 `titleFont`/`bodyFont`，模板把默认
+  Arial 按字号换成标题/正文栈（`slideFontStack`），pptx 导出用 `slideFontFace` 取
+  单一家族名。带 Style 后输出变长，规划 `maxTokens` 提到 6000。
+  规划还支持 `table` / `chart` / `smartart` 三类结构页：table 为 2–6 列 × 2–6 行
+  字符串表格，chart 为 bar/line/pie + 1–3 系列 × 3–6 分类，smartart 为
+  process/cycle/hierarchy/list + 2–6 个节点；模板分别渲染成 `SlideTableElement` /
+  `SlideChartElement` / `SlideSmartArtElement`，数据不确定时 note 标「示例数据」。
+- **排版自检（QC）**：`slideQc.ts` 在生成后跑一遍：形状/图片拉回画布、文本宽度不
+  超右边界、按「同列下一个元素之前 / 页面底部」的可用高度逐级缩字号（最小 11px）、
+  文本重叠超过 22% 时继续缩下方文本；≥80px 或单标点的大字视为装饰直接跳过。
+  浏览器用 canvas 实测换行高度，Node/无 DOM 用字符数估算。正常模板应 0 修正，
+  有修正时 toast「已自动修正 N 处排版」。
+- **公共图库配图**：`deckImages.ts` 按每页 `imageQuery` 调用
+  `image_search` / `image_fetch`，只处理 cover/content，最多 4 张；Rust
+  `image_search.rs` 先试 Openverse（匿名 CC 图库），不可达/空结果时回退
+  Wikimedia Commons，结果与图片都本地缓存。下载只允许 http(s)、拒绝内网地址
+  （SSRF），限 8MB，统一压到 1280px / JPEG 82 后转 dataURL；作者/来源/授权
+  写进 `SlideSpec.imageCredit` → 页面小字署名 + 演讲者备注。向导里「自动搜索配图」
+  可关闭；检索失败不阻断生成，保留原占位排版。功能区「AI 配图」用一次性补全把
+  当前页标题/要点转成英文关键词，为当前页插入一张图（可再拖动/替换/删除）。
+- 提交后先落页面并 `updateSlideDeck`，再让 Agent `set_slide_text` 补全，
+  避免重复 add_slide。
+- 演讲者备注在画布下方编辑，随草稿保存；pptx 导出写 `slide.addNotes()`，并导出
+  背景色、字体、粗斜体下划线、对齐、图片与矩形/椭圆/直线形状。`SlideShow.vue`
+  提供黑底全屏放映，方向键/空格翻页、Esc 退出。状态栏显示页码、备注开关、放映、
+  上下页和 30–200% 缩放；画布支持 **Ctrl + 鼠标滚轮**缩放（30–200%，按指针位置
+  锚定滚动，阻止 WebView 默认缩放）。
+- 设计页背景预设：深色背景自动把当前页文字改为浅色；切回浅色时只把浅色文字改回
+  深色，保留用户自定义颜色。
+- GenOffice 生成管线研究见 `.trellis/research/genoffice-slides-pipeline.md`：
+  问卷 → Style Skill(JSON) → Outline → Page Spec(shape/text/image/table/chart) →
+  自动图片搜索/生成 → 布局 QC。当前 Lightr 已复刻问卷/主题/LLM DeckSpec/
+  9 种本地版式/公共图库配图/图片形状编辑/导航，尚无图片生成、表格/图表/
+  SmartArt/媒体与布局 QC。
+- 未实现：切换 / 动画 / 审阅（core 模型没有对应能力）、表格/图表/SmartArt/视频/音频；
+  不摆假标签。
+
+### docx 导入（task 12-12-office-docx-import）
+
+- 入口两处：首页「打开本地文件」卡片、Word 文件菜单「打开 Word 文档…」。
+  Tauri 路径 = `dialog.open({ filters: docx })` → `invoke('fs_read_binary', { path })`
+  → `new Blob([Uint8Array])`；浏览器路径 = `<input type=file>`。
+- Rust `fs::fs_read_binary(path)` 与 `fs_write_binary` 对称，路径来自系统对话框、
+  不受项目根限制；office capability 需 `dialog:allow-open`（此前只有 allow-save）。
+- 解析器 `services/officeDocxImport.ts`：JSZip 解 `word/document.xml` + `DOMParser`
+  （命名空间 `w:`），映射段落/标题/列表/表格/超链接 + 粗斜体下划线删除线上下标、
+  字体/字号/颜色/高亮/对齐/缩进/行距；读 `w:sectPr` 恢复页面设置。
+  图片/域/修订等不在 Tiptap 模型内的内容跳过并提示（不静默伪造）。
+- 依赖 `jszip`（项目之前是间接依赖，现显式加入 package.json）。
+- 导入后整篇 `setContent` + 落草稿 + `registerOfficeDocument`，Agent 立刻读到新内容。
+- 回环实测：导出含标题/粗体/列表/3×3 表格的 docx → 重新导入，
+  strong=1 / list=1 / table=1 / cells=9，无报错。
+
+### 基础功能收敛：格式刷 / 分页符 / 符号 / 图片（task 12-12-office-ribbon-parity）
+
+- 用户重新确认只做基础 Word 功能（专业排版交给 WPS）：9 标签页方案作废，
+  只保留「开始 / 插入 / 布局 / 视图」，全部映射真实功能，不摆假按钮。
+- 格式刷：两步式（选中源文字点按钮复制 marks+paragraph attrs → 选中目标再点应用），
+  状态 `formatBrush` 在 WordEditor 内，按钮激活态由 `brushActive` prop 驱动。
+- 分页符：自定义 `PageBreak` 原子块节点（`editor/PageBreak.ts`）。插入时必须同时
+  插入一个空 paragraph 并把光标放进去，否则后续输入会把节点吃掉。
+  docx 导出 `new Paragraph({ children: [new PageBreak()] })`，导入识别
+  `<w:br w:type="page">` 并提升为块节点。
+- 符号：`WordSymbols.vue` 预设 Unicode 网格（标点/数学/货币/箭头/其他），点击插入。
+- 图片：`@tiptap/extension-image`（`allowBase64: true`），打开走
+  `dialog.open` + `fs_read_binary` → dataURL（浏览器 FileReader），插入前用
+  `window.Image()` 读 naturalWidth/Height 存进 attrs。
+  docx 导出 `ImageRun({ type, data: Uint8Array, transformation })`；注意 Image 是
+  **块节点**，只能在 `blockNodes` 里处理，放 `inlineChildren` 会重复生成；
+  导入从 `word/_rels/document.xml.rels` 把 rId 映射到 `word/media/*` 预加载为 dataURL，
+  从 `a:blip@r:embed` 取 rId、`wp:extent` 取宽高（EMU/9525 = px）。
+- 测试脚本里 `img` 计数要排除 Tiptap 给块节点渲染的
+  `<img class="ProseMirror-separator">`，只数 `img[src^="data:"]`。
+- 回环实测：分页符 1 + 图片 1 + 符号 ÷ 导出再导入全部保留，无报错。
+
+## Binary export (docx/xlsx/pptx)
+
+**Do not use `<a download>` / `URL.createObjectURL` for user-visible file exports in the
+Tauri shell.** WebView2 does not surface a download event, so the file silently never
+lands on disk. The working pattern:
+
+1. Generate a `Blob` in the renderer.
+2. `save({ defaultPath, filters })` from `@tauri-apps/plugin-dialog` to get a user path.
+3. `invoke('fs_write_binary', { path, bytes })` with `bytes = Array.from(new Uint8Array(await blob.arrayBuffer()))`.
+4. `fs_write_binary` writes atomically via a temp file + rename.
+
+The Office window capability must include `dialog:allow-save`. Browser dev keeps the
+anchor-download fallback inside `src/services/fileSave.ts` so `pnpm dev` still works.
+
 ## Native dialogs
 
 Directory picking uses `@tauri-apps/plugin-dialog` from the **frontend**
@@ -1920,13 +2272,28 @@ LaunchKind::Bundled { bin_name: &'static str }  // 当前仅 goose-acp
 
 - 构建期 `scripts/ensure-goose-acp.mjs` 下载固定版本、校验 sha256、解包到
   `src-tauri/binaries/goose-acp-<triple>[.exe]`（幂等，`.sha256` 标记跳过）。
-- `tauri.conf.json`：`bundle.externalBin = ["binaries/goose-acp"]`。
+- `tauri.conf.json`：`bundle.externalBin` 显式列出全部随包二进制
+  （task 12-11-office-mcp-packaging）：
+
+  ```json
+  ["binaries/goose-acp", "binaries/lightr-ask-mcp", "binaries/lightr-browser-mcp",
+   "binaries/lightr-kb-mcp", "binaries/lightr-office-mcp"]
+  ```
+
 - `prepare-tauri-build.mjs` 在 `pnpm build` 前调用 ensure；
   `tauri-dev.bat` 在 `tauri dev` 前调用 ensure。
 - `src-tauri/binaries/` **不入库**（`.gitignore`）。
-- 关键事实：Tauri 会把同一 package 的其它 `[[bin]]`（`lightr-ask-mcp`）和
-  `externalBin` 都放到主程序同目录；`goose-acp` 是预编译产物，只能走
-  `externalBin`，不能作为本 crate 的 `[[bin]]`。
+- 关键事实：**Tauri 只打包 `bundle.externalBin` 里显式列出的文件**，同一 crate
+  的其它 `[[bin]]` 不会自动进入安装包（开发模式因主程序与伴生进程同在
+  `target/debug` 而看起来正常，安装包会缺失）。因此 `prepare-tauri-build.mjs`
+  在编译四个伴生 MCP（ask/browser/kb/office）后必须复制为
+  `src-tauri/binaries/<name>-<target-triple>[.exe]`。
+- 鸡生蛋约束：编译伴生进程会触发主 crate 的 `tauri-build` 校验 externalBin，
+  此时文件尚未复制。脚本用临时 `TAURI_CONFIG` 只保留 `goose-acp` 编译，
+  复制完成后再由正式配置打包。
+- `goose-acp` 是预编译产物，只能走 `externalBin`，不能作为本 crate 的 `[[bin]]`。
+- 安装后伴生进程与主程序同目录，`*_bin_path`（`ask/browser/kb/office`）的
+  `current_exe().parent()` 分支即可命中，`resource_dir()` 仅作兜底。
 
 ### EngineEnvProfile（只影响内置引擎）
 
@@ -1986,6 +2353,15 @@ goose 只扫描 `<GOOSE_PATH_ROOT>/config/skills` 等固定根。设置页展示
 - `lightr_agent_models_fetch(baseUrl, apiKey)`：`GET <base>/v1/models`（`Authorization:
   Bearer`），返回 `{ id, contextWindow?, maxTokens? }[]`。base URL 规范化：去尾部 `/`、
   去 `/chat/completions`·`/models` 后缀，path 为空才补 `/v1`（已带版本段不重复拼）。
+- `lightr_agent_complete(system, prompt, maxTokens?, temperature?)`：一次性非流式补全，
+  复用设置卡里的 provider / apiKey / baseUrl（密钥不经过 WebView）。OpenAI 兼容走
+  `<base>/v1/chat/completions`，`anthropic`·`claude` 走 `<base>/v1/messages`
+  （`x-api-key` + `anthropic-version`）。返回 `{ text, model, provider }`；未配置模型、
+  HTTP 非 2xx、无 `choices[0].message.content`（或 Anthropic 的 text block）都返回
+  可展示错误。Office 的演示结构规划（`deckPlan.ts`）用它，失败/浏览器端回退本地模板。
+- `image_search(query, count?)` / `image_fetch(url)`（`image_search.rs`）：公共图库
+  检索（Openverse → Wikimedia 兜底）与图片下载，返回统一 `ImageHit` / dataURL；
+  拒绝内网地址、限制 8MB、压到 1280px。详见 PPT「公共图库配图」。
 - 前端唯一入口 `services/lightrAgentService.ts`（Tauri/mock 双通道）；
   详情组件 `LightrAgentDetail.vue`，由 `AgentManageView` 按 wire 分流。
 - **窗口/输出上限是“随时可读”的**：不写进程级 env（spawn 后无法修改），而是每会话一份

@@ -1,0 +1,798 @@
+<script setup lang="ts">
+// Word 编辑器：Office 风格功能区 + A4 纸张画布 + 左侧 AI 起草面板。
+// why: Tiptap JSON 是唯一内容模型；功能区只暴露真实可用的命令，
+// 纸张/缩放/页码只是视图层，不改文档数据。
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useMessage } from 'naive-ui'
+import { EditorContent, useEditor } from '@tiptap/vue-3'
+import StarterKit from '@tiptap/starter-kit'
+import { Placeholder } from '@tiptap/extensions'
+import TextAlign from '@tiptap/extension-text-align'
+import { TableKit } from '@tiptap/extension-table'
+import { TextStyleKit } from '@tiptap/extension-text-style'
+import Superscript from '@tiptap/extension-superscript'
+import Subscript from '@tiptap/extension-subscript'
+import Image from '@tiptap/extension-image'
+import { ZoomIn, ZoomOut } from 'lucide-vue-next'
+import type { JSONContent } from '@tiptap/core'
+import { buildDocxBlob, docxFilename, DEFAULT_PAGE_SETUP, twipsToPx } from '../../../services/officeDocx'
+import { saveBlob } from '../../../services/fileSave'
+import { openDocx, type ImportedDocx } from '../../../services/openDocx'
+import { openImage } from '../../../services/openImage'
+import {
+  onOfficeDocumentUpdated,
+  registerOfficeDocument,
+  updateOfficeDocument,
+  type OfficeDocumentSnapshot,
+} from '../../../services/officeService'
+import type { OfficeDocDraft, PageSetup } from '../../../types/office'
+import { touchRecent } from '../../../services/officeRecent'
+import { officeDraftKey } from '../../../services/officeDrafts'
+import { Indent } from '../editor/Indent'
+import { BlockLineHeight } from '../editor/LineHeight'
+import { PageBreak } from '../editor/PageBreak'
+import { EditorShortcuts } from '../editor/EditorShortcuts'
+import { FindHighlight } from '../editor/FindHighlight'
+import WordRibbon from './WordRibbon.vue'
+import WordFindPanel from './WordFindPanel.vue'
+import WordRuler from './WordRuler.vue'
+import WordPageSetup from './WordPageSetup.vue'
+import OfficeAiPanel from './OfficeAiPanel.vue'
+import WordSelectionBubble from './WordSelectionBubble.vue'
+import type { SelectionEditRequest } from './selectionEdit'
+
+type SaveState = 'idle' | 'saving' | 'saved'
+
+const title = defineModel<string>('title', { default: '未命名文档' })
+const emit = defineEmits<{ home: [] }>()
+/** 首页「打开本地文件」导入的结果：挂载时消费一次，避免重复导入 */
+const props = defineProps<{ docId: string; initialImport?: ImportedDocx | null }>()
+
+/** 每个文档一份草稿；id 由首页/最近列表分配 */
+const DRAFT_KEY = officeDraftKey('doc', props.docId)
+/** Agent 用文档 id 定位当前文档，多文档下必须逐文档区分 */
+const OFFICE_DOC_ID = `office-doc-${props.docId}`
+
+const message = useMessage()
+const initialDraft = loadDraft()
+if (initialDraft) title.value = initialDraft.title
+else if (!title.value) title.value = '未命名文档'
+if (props.initialImport) title.value = props.initialImport.title
+
+/** 页面几何由 setup 推导；旧草稿没有 setup 时用 A4 默认值 */
+const pageSetup = ref<PageSetup>({
+  ...DEFAULT_PAGE_SETUP,
+  ...(props.initialImport?.pageSetup ?? initialDraft?.pageSetup ?? {}),
+})
+const pageSetupOpen = ref(false)
+const paperWidthPx = computed(() => twipsToPx(pageSetup.value.widthTwips))
+const paperHeightPx = computed(() => twipsToPx(pageSetup.value.heightTwips))
+const padXPx = computed(() => twipsToPx(pageSetup.value.marginLeft))
+const padYPx = computed(() => twipsToPx(pageSetup.value.marginTop))
+const contentHeightPx = computed(() =>
+  Math.max(400, paperHeightPx.value - padYPx.value - twipsToPx(pageSetup.value.marginBottom)),
+)
+const currentIndent = computed(() => {
+  void transactionTick.value
+  return Number(editor.value?.getAttributes('paragraph')?.indent ?? 0)
+})
+
+const saveState = ref<SaveState>('idle')
+const exporting = ref(false)
+/** 导入状态：避免重复弹对话框 */
+const importing = ref(false)
+/** 自动保存开关：关闭后只标记未保存，由快速访问区的保存按钮手动落盘 */
+const autosave = ref(true)
+const showMarks = ref(false)
+/** 标尺与页面设置 */
+const showRuler = ref(true)
+/** 查找面板：Ctrl+F 打开，Esc 关闭；与 AI 面板互不干扰 */
+const findOpen = ref(false)
+/** Tiptap 事务计数：功能区激活态与字数需要在每次选区/文档变化后重新渲染 */
+const transactionTick = ref(0)
+const zoom = ref(100)
+const totalPages = ref(1)
+const currentPage = ref(1)
+const canvasRef = ref<HTMLDivElement | null>(null)
+let saveTimer: ReturnType<typeof setTimeout> | null = null
+let dirty = false
+let unlistenDocument: (() => void) | null = null
+
+// 卸载钩子按注册顺序执行：先补写草稿，useEditor 内部钩子随后销毁编辑器实例，
+// 否则 flushDraft 拿到的已是销毁后的 editor。
+onBeforeUnmount(() => {
+  window.removeEventListener('beforeunload', flushDraft)
+  window.removeEventListener('keydown', onGlobalKeydown)
+  unlistenDocument?.()
+  unlistenDocument = null
+  if (saveTimer) {
+    clearTimeout(saveTimer)
+    saveTimer = null
+  }
+  flushDraft()
+})
+
+const editor = useEditor({
+  content: props.initialImport?.content ?? initialDraft?.content ?? '',
+  extensions: [
+    StarterKit.configure({
+      heading: { levels: [1, 2, 3] },
+      // 编辑态下点击链接不应跳转（Tauri 窗口里会直接导航走）
+      link: { openOnClick: false },
+    }),
+    Placeholder.configure({ placeholder: '开始写作，或让 Lightr Agent 帮你起草…' }),
+    TextAlign.configure({ types: ['heading', 'paragraph'] }),
+    TableKit.configure({ table: { resizable: true } }),
+    // 字体 / 字号 / 文字颜色 / 高亮挂在 textStyle mark 上；
+    // 行距改用下面的 BlockLineHeight（内置实现只作用于行内 span）。
+    TextStyleKit.configure({
+      lineHeight: false,
+    }),
+    Superscript,
+    Subscript,
+    Image.configure({ inline: false, allowBase64: true }),
+    Indent,
+    BlockLineHeight,
+    PageBreak,
+    EditorShortcuts,
+    FindHighlight,
+  ],
+  editorProps: {
+    attributes: {
+      class: 'doc-editor min-h-[560px] text-body text-neutral-800 outline-none',
+      role: 'textbox',
+      'aria-multiline': 'true',
+      'aria-label': '文档正文',
+      spellcheck: 'false',
+    },
+  },
+  onCreate: ({ editor: created }) => {
+    // 编辑器就绪即注册，保证 Office AI 面板首次发送时 session/new 能注入 office MCP。
+    void registerOfficeDocument(OFFICE_DOC_ID, title.value, created.getJSON()).catch(
+      () => undefined,
+    )
+  },
+  onTransaction: () => {
+    transactionTick.value += 1
+  },
+  onUpdate: () => {
+    scheduleSave()
+  },
+})
+
+const wordCount = computed(() => {
+  // getText() 不是响应式的，依赖事务计数才能在输入后重新计算
+  void transactionTick.value
+  const text = editor.value?.getText() ?? ''
+  return text.replace(/\s/g, '').length
+})
+
+const saveLabel = computed(() => {
+  if (saveState.value === 'saving') return '保存中…'
+  if (saveState.value === 'saved') return '已保存'
+  return dirty ? '未保存' : '本地草稿'
+})
+
+/** 按纸张内容高度估算页数；缩放只影响视觉，量测时换算回布局像素 */
+function measurePages(): void {
+  const dom = editor.value?.view.dom
+  if (!dom) return
+  const scale = zoom.value / 100 || 1
+  const height = dom.getBoundingClientRect().height / scale
+  totalPages.value = Math.max(1, Math.ceil(height / contentHeightPx.value))
+  if (currentPage.value > totalPages.value) currentPage.value = totalPages.value
+}
+
+function handleCanvasScroll(): void {
+  const el = canvasRef.value
+  if (!el) return
+  const pageHeight = paperHeightPx.value * (zoom.value / 100)
+  const page = 1 + Math.floor(el.scrollTop / pageHeight)
+  currentPage.value = Math.min(Math.max(1, page), totalPages.value)
+}
+
+watch(zoom, async () => {
+  await nextTick()
+  measurePages()
+})
+
+watch([transactionTick, pageSetup], async () => {
+  await nextTick()
+  measurePages()
+})
+
+function isJsonContent(value: unknown): value is JSONContent {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  // Tiptap 草稿根节点必须是 doc；其他结构交给编辑器自身安全回退
+  return (value as JSONContent).type === 'doc'
+}
+
+function isOfficeDocDraft(value: unknown): value is OfficeDocDraft {
+  if (!value || typeof value !== 'object') return false
+  const draft = value as Partial<OfficeDocDraft>
+  return (
+    draft.version === 1 &&
+    typeof draft.title === 'string' &&
+    typeof draft.updatedAt === 'number' &&
+    isJsonContent(draft.content)
+  )
+}
+
+function loadDraft(): OfficeDocDraft | null {
+  try {
+    const raw = localStorage.getItem(DRAFT_KEY)
+    if (!raw) return null
+    const parsed: unknown = JSON.parse(raw)
+    return isOfficeDocDraft(parsed) ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+function persistDraft(): void {
+  const current = editor.value
+  if (!current) return
+  const draft: OfficeDocDraft = {
+    version: 1,
+    title: title.value.trim() || '未命名文档',
+    content: current.getJSON(),
+    updatedAt: Date.now(),
+    pageSetup: { ...pageSetup.value },
+  }
+  try {
+    localStorage.setItem(DRAFT_KEY, JSON.stringify(draft))
+    saveState.value = 'saved'
+    dirty = false
+    // 首页「最近使用」读这份元数据，标题随输入实时更新
+    touchRecent('doc', draft.title, props.docId)
+  } catch {
+    // 写入失败（隐私模式 / 配额）时保留 dirty，卸载时还能再试一次
+    saveState.value = 'idle'
+  }
+  // 同步给主进程：Lightr Agent 的 office_get_document / office_apply_ops 读这份快照。
+  void updateOfficeDocument(OFFICE_DOC_ID, draft.title, draft.content).catch(() => undefined)
+  if (saveTimer) {
+    clearTimeout(saveTimer)
+    saveTimer = null
+  }
+}
+
+function scheduleSave(): void {
+  dirty = true
+  if (!autosave.value) {
+    saveState.value = 'idle'
+    if (saveTimer) {
+      clearTimeout(saveTimer)
+      saveTimer = null
+    }
+    return
+  }
+  saveState.value = 'saving'
+  if (saveTimer) clearTimeout(saveTimer)
+  saveTimer = setTimeout(persistDraft, 400)
+}
+
+function onSetupChange(next: PageSetup): void {
+  pageSetup.value = next
+  if (autosave.value) scheduleSave()
+}
+
+function saveNow(): void {
+  persistDraft()
+}
+
+watch(autosave, (enabled) => {
+  // 重新打开自动保存时，把关闭期间积压的改动补存一次
+  if (enabled && dirty) scheduleSave()
+})
+
+function flushDraft(): void {
+  if (!dirty) return
+  persistDraft()
+}
+
+async function exportWord(): Promise<void> {
+  const current = editor.value
+  if (!current || exporting.value) return
+  exporting.value = true
+  try {
+    const blob = await buildDocxBlob(
+      {
+        version: 1,
+        title: title.value.trim() || '未命名文档',
+        content: current.getJSON(),
+        updatedAt: Date.now(),
+      },
+      pageSetup.value,
+    )
+    const saved = await saveBlob(blob, docxFilename(title.value))
+    if (saved) message.success('已导出 Word 文档')
+  } catch (e) {
+    message.error(`导出失败：${e instanceof Error ? e.message : String(e)}`)
+  } finally {
+    exporting.value = false
+  }
+}
+
+/** Agent 通过 lightr-office 修改文档后，主进程把新快照发回当前窗口 */
+function applyRemoteSnapshot(snapshot: OfficeDocumentSnapshot): void {
+  if (snapshot.docId !== OFFICE_DOC_ID) return
+  if (snapshot.title !== title.value) title.value = snapshot.title
+  const current = editor.value
+  if (!current) return
+  if (JSON.stringify(current.getJSON()) === JSON.stringify(snapshot.content)) return
+  current.commands.setContent(snapshot.content, { emitUpdate: false })
+  // Agent 修改后立即落本地草稿，避免关闭窗口后用旧草稿覆盖 Agent 结果。
+  persistDraft()
+}
+
+/** 格式刷：两步式（复制 → 应用），存 marks + 段落 attrs */
+interface FormatBrush {
+  marks: NonNullable<JSONContent['marks']>
+  paragraphAttrs: Record<string, unknown>
+}
+const formatBrush = ref<FormatBrush | null>(null)
+
+/** OfficeAiPanel 暴露的选区 AI 修改入口 */
+interface AiPanelExpose {
+  sendSelectionEdit: (request: SelectionEditRequest) => Promise<void>
+}
+const aiPanelRef = ref<AiPanelExpose | null>(null)
+
+function handleSelectionEdit(request: SelectionEditRequest): void {
+  const panel = aiPanelRef.value
+  if (!panel) return
+  void panel.sendSelectionEdit(request)
+}
+
+function copyFormat(): void {
+  const current = editor.value
+  if (!current) return
+  const { from, to, empty } = current.state.selection
+  if (empty) {
+    message.info('请先选中要复制格式的文字')
+    return
+  }
+  const marks: NonNullable<JSONContent['marks']> = []
+  current.state.doc.nodesBetween(from, to, (node) => {
+    if (node.isText && node.marks.length > 0 && marks.length === 0) {
+      marks.push(...node.marks.map((mark) => ({ type: mark.type.name, attrs: { ...mark.attrs } })))
+    }
+  })
+  formatBrush.value = {
+    marks,
+    paragraphAttrs: { ...current.getAttributes('paragraph') },
+  }
+  message.success('已复制格式，选中目标文字后再点格式刷应用')
+}
+
+function applyFormat(): void {
+  const current = editor.value
+  const brush = formatBrush.value
+  if (!current || !brush) return
+  if (current.state.selection.empty) {
+    message.info('请先选中要应用格式的文字')
+    return
+  }
+  const chain = current.chain().focus().unsetAllMarks()
+  for (const mark of brush.marks) {
+    chain.setMark(mark.type, mark.attrs ?? {})
+  }
+  const attrs = brush.paragraphAttrs
+  if (Object.keys(attrs).length > 0) chain.updateAttributes('paragraph', attrs)
+  chain.run()
+  formatBrush.value = null
+  message.success('已应用格式')
+}
+
+function toggleFormatBrush(): void {
+  if (formatBrush.value) applyFormat()
+  else copyFormat()
+}
+
+async function insertImage(): Promise<void> {
+  const current = editor.value
+  if (!current || importing.value) return
+  try {
+    const image = await openImage()
+    if (!image) return
+    // 读取图片真实尺寸，导出 docx 才能按正确比例放置
+    const size = await new Promise<{ width: number; height: number }>((resolve) => {
+      const img = new window.Image()
+      img.onload = () =>
+        resolve({
+          width: Math.min(640, Math.max(32, img.naturalWidth)),
+          height: Math.min(640, Math.max(32, img.naturalHeight)),
+        })
+      img.onerror = () => resolve({ width: 320, height: 200 })
+      img.src = image.dataUrl
+    })
+    current
+      .chain()
+      .focus()
+      .setImage({ src: image.dataUrl, alt: image.name, ...size })
+      .run()
+  } catch (error) {
+    message.error(`插入图片失败：${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
+/** 导入 docx：整篇替换当前 Tiptap 文档 + 页面设置 + 标题 */
+async function importWord(): Promise<void> {
+  const current = editor.value
+  if (!current || importing.value) return
+  importing.value = true
+  try {
+    const loaded = await openDocx()
+    if (!loaded) return
+    current.commands.setContent(loaded.content, { emitUpdate: false })
+    title.value = loaded.title
+    pageSetup.value = loaded.pageSetup
+    // 导入后立刻落盘：关窗后草稿与导入内容一致
+    persistDraft()
+    await registerOfficeDocument(OFFICE_DOC_ID, title.value, current.getJSON()).catch(() => undefined)
+    if (loaded.skipped.length > 0) {
+      message.warning(`已导入，${loaded.skipped.join('、')}暂不支持，已跳过`)
+    } else {
+      message.success('已导入 Word 文档')
+    }
+    await nextTick()
+    measurePages()
+  } catch (error) {
+    message.error(`导入失败：${error instanceof Error ? error.message : String(error)}`)
+  } finally {
+    importing.value = false
+  }
+}
+
+function onGlobalKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape') {
+    findOpen.value = false
+    return
+  }
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
+    event.preventDefault()
+    findOpen.value = !findOpen.value
+    return
+  }
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+    event.preventDefault()
+    saveNow()
+  }
+}
+
+onMounted(async () => {
+  // 关闭独立窗口时 Vue 卸载钩子不保证执行，补一层 beforeunload 落盘
+  window.addEventListener('beforeunload', flushDraft)
+  window.addEventListener('keydown', onGlobalKeydown)
+  await nextTick()
+  const current = editor.value
+  if (current) {
+    await registerOfficeDocument(OFFICE_DOC_ID, title.value, current.getJSON()).catch(
+      () => undefined,
+    )
+  }
+  touchRecent('doc', title.value, props.docId)
+  if (props.initialImport) {
+    persistDraft()
+    if (props.initialImport.skipped.length > 0) {
+      message.warning(`已导入，${props.initialImport.skipped.join('、')}暂不支持，已跳过`)
+    }
+  }
+  measurePages()
+  unlistenDocument = await onOfficeDocumentUpdated(applyRemoteSnapshot)
+})
+</script>
+
+<template>
+  <section class="flex min-h-0 flex-1 flex-col bg-surface-app">
+    <WordRibbon
+      :editor="editor ?? null"
+      :brush-active="!!formatBrush"
+      :tick="transactionTick"
+      :zoom="zoom"
+      :exporting="exporting"
+      :autosave="autosave"
+      :show-marks="showMarks"
+      :show-ruler="showRuler"
+      :setup="pageSetup"
+      @update:zoom="zoom = $event"
+      @update:autosave="autosave = $event"
+      @update:show-marks="showMarks = $event"
+      @update:show-ruler="showRuler = $event"
+      @update:setup="onSetupChange"
+      @page-setup="pageSetupOpen = true"
+      @home="emit('home')"
+      @save="saveNow"
+      @export="exportWord"
+      @import="importWord"
+      @format-brush="toggleFormatBrush"
+      @page-break="editor?.chain().focus().setPageBreak().run()"
+      @image="insertImage"
+      @find="findOpen = true"
+    />
+
+    <div class="relative flex min-h-0 flex-1">
+      <WordFindPanel v-if="findOpen" :editor="editor ?? null" @close="findOpen = false" />
+      <!-- 左侧 AI 起草面板：仿 GenOffice 文档窗口的排版 -->
+      <OfficeAiPanel ref="aiPanelRef" mode="doc" side="left" />
+
+      <!-- 画布区：标尺 + 纸张滚动区 -->
+      <div class="flex min-w-0 flex-1 flex-col">
+        <WordRuler
+          v-if="showRuler"
+          :setup="pageSetup"
+          :indent="currentIndent"
+          @update:setup="onSetupChange"
+        />
+
+        <div
+          ref="canvasRef"
+          class="relative min-h-0 flex-1 overflow-auto bg-[#e6e6e6] px-6 pt-[26px] pb-[140px]"
+          @scroll="handleCanvasScroll"
+        >
+          <div class="mx-auto" :style="{ width: `${paperWidthPx}px`, zoom: zoom / 100 }">
+            <div
+              class="page-sheet"
+              :class="{ 'show-marks': showMarks }"
+              :style="{
+                minHeight: `${paperHeightPx}px`,
+                padding: `${padYPx}px ${padXPx}px`,
+              }"
+            >
+              <span class="page-mark" style="top: 88px; left: 88px; border-top: 1px solid; border-left: 1px solid" />
+              <span class="page-mark" style="top: 88px; right: 88px; border-top: 1px solid; border-right: 1px solid" />
+              <span class="page-mark" style="bottom: 88px; left: 88px; border-bottom: 1px solid; border-left: 1px solid" />
+              <span class="page-mark" style="bottom: 88px; right: 88px; border-bottom: 1px solid; border-right: 1px solid" />
+              <EditorContent :editor="editor" />
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <footer
+      class="flex h-6 shrink-0 items-center justify-between border-t border-[#e1e4e8] bg-[#f3f4f6] px-3 text-[11.5px] text-[#605e5c]"
+    >
+      <div class="flex min-w-0 items-center overflow-hidden whitespace-nowrap">
+        <span class="tnum mr-3.5">第 {{ currentPage }} 页 共 {{ totalPages }} 页</span>
+        <span class="tnum mr-3.5">{{ wordCount }} 字</span>
+        <span class="truncate opacity-85">{{ saveLabel }}</span>
+      </div>
+      <div class="flex shrink-0 items-center gap-1">
+        <button
+          class="flex h-5 w-5 cursor-pointer items-center justify-center rounded text-[#605e5c] hover:bg-[#e5e7eb]"
+          title="缩小"
+          @click="zoom = Math.max(50, zoom - 10)"
+        >
+          <ZoomOut class="h-3.5 w-3.5" />
+        </button>
+        <input
+          v-model.number="zoom"
+          type="range"
+          min="50"
+          max="200"
+          step="10"
+          class="h-[3px] w-[110px] cursor-pointer accent-[#8a8886]"
+          aria-label="缩放比例"
+        />
+        <button
+          class="flex h-5 w-5 cursor-pointer items-center justify-center rounded text-[#605e5c] hover:bg-[#e5e7eb]"
+          title="放大"
+          @click="zoom = Math.min(200, zoom + 10)"
+        >
+          <ZoomIn class="h-3.5 w-3.5" />
+        </button>
+        <span class="tnum min-w-[38px] text-right">{{ zoom }}%</span>
+      </div>
+    </footer>
+    <WordPageSetup
+      v-if="pageSetupOpen"
+      :setup="pageSetup"
+      @apply="(next) => { onSetupChange(next); pageSetupOpen = false }"
+      @close="pageSetupOpen = false"
+    />
+    <WordSelectionBubble :editor="editor ?? null" @ai-edit="handleSelectionEdit" />
+  </section>
+</template>
+
+<style scoped>
+.page-sheet {
+  position: relative;
+  /* 尺寸与内边距由页面设置内联 style 提供 */
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  border-radius: 2px;
+  background: #ffffff;
+  /* 与 GenOffice docs 的纸张阴影一致（--docs-page-shadow） */
+  box-shadow:
+    0 1px 3px rgb(0 0 0 / 28%),
+    0 4px 16px rgb(0 0 0 / 10%);
+}
+
+.page-mark {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  color: #b4b4b4;
+  pointer-events: none;
+}
+
+.page-sheet.show-marks :deep(.doc-editor p)::after,
+.page-sheet.show-marks :deep(.doc-editor h1)::after,
+.page-sheet.show-marks :deep(.doc-editor h2)::after,
+.page-sheet.show-marks :deep(.doc-editor h3)::after {
+  content: '¶';
+  margin-left: 2px;
+  color: #b4b4b4;
+  font-weight: 400;
+}
+
+:deep(.doc-editor) {
+  min-height: 560px;
+  outline: none;
+}
+
+:deep(.doc-editor .find-hit) {
+  background: #ffe28a;
+  border-radius: 2px;
+}
+
+:deep(.doc-editor .find-hit-active) {
+  background: #ff9632;
+  color: #fff;
+}
+
+:deep(.doc-editor p.is-editor-empty:first-child::before) {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  color: var(--color-neutral-400);
+  pointer-events: none;
+}
+
+:deep(.doc-editor .page-break-node) {
+  margin: 1.2em 0;
+  border-top: 1px dashed var(--color-line-strong);
+  text-align: center;
+}
+
+:deep(.doc-editor .page-break-node::after) {
+  content: '分页符';
+  position: relative;
+  top: -0.8em;
+  background: var(--color-surface-raised);
+  padding: 0 0.5em;
+  font-size: 11px;
+  color: var(--color-neutral-400);
+}
+
+:deep(.doc-editor h1) {
+  margin: 1.2em 0 0.5em;
+  font-size: 28px;
+  line-height: 1.35;
+  font-weight: 600;
+  color: var(--color-neutral-900);
+}
+
+:deep(.doc-editor h2) {
+  margin: 1em 0 0.45em;
+  font-size: 22px;
+  line-height: 1.4;
+  font-weight: 600;
+  color: var(--color-neutral-900);
+}
+
+:deep(.doc-editor h3) {
+  margin: 0.9em 0 0.4em;
+  font-size: 18px;
+  line-height: 1.45;
+  font-weight: 600;
+  color: var(--color-neutral-900);
+}
+
+:deep(.doc-editor p) {
+  margin: 0.55em 0;
+  line-height: 1.8;
+}
+
+:deep(.doc-editor ul),
+:deep(.doc-editor ol) {
+  margin: 0.6em 0;
+  padding-left: 1.6em;
+}
+
+:deep(.doc-editor li) {
+  margin: 0.25em 0;
+  line-height: 1.8;
+}
+
+:deep(.doc-editor blockquote) {
+  margin: 0.8em 0;
+  border-left: 3px solid var(--color-line-strong);
+  padding-left: 1em;
+  color: var(--color-neutral-600);
+}
+
+:deep(.doc-editor pre) {
+  margin: 0.8em 0;
+  overflow-x: auto;
+  border-radius: 8px;
+  background: var(--color-surface-panel);
+  padding: 0.8em 1em;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+:deep(.doc-editor code) {
+  border-radius: 4px;
+  background: var(--color-surface-panel);
+  padding: 0.1em 0.3em;
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+}
+
+:deep(.doc-editor pre code) {
+  background: transparent;
+  padding: 0;
+}
+
+:deep(.doc-editor hr) {
+  margin: 1.4em 0;
+  border: 0;
+  border-top: 1px solid var(--color-line);
+}
+
+:deep(.doc-editor table) {
+  width: 100%;
+  margin: 0.9em 0;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+:deep(.doc-editor .tableWrapper) {
+  overflow-x: auto;
+}
+
+:deep(.doc-editor .column-resize-handle) {
+  position: absolute;
+  top: 0;
+  bottom: -2px;
+  width: 2px;
+  background-color: var(--color-line-strong);
+  pointer-events: none;
+}
+
+:deep(.doc-editor.resize-cursor) {
+  cursor: col-resize;
+}
+
+:deep(.doc-editor .selectedCell::after) {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: var(--color-surface-active);
+  content: '';
+  pointer-events: none;
+}
+
+:deep(.doc-editor th),
+:deep(.doc-editor td) {
+  position: relative;
+  min-width: 1em;
+  border: 1px solid var(--color-line);
+  padding: 0.4em 0.6em;
+  vertical-align: top;
+}
+
+:deep(.doc-editor th) {
+  background: var(--color-surface-panel);
+  font-weight: 600;
+  text-align: left;
+}
+
+:deep(.doc-editor a) {
+  color: var(--color-blue-600);
+  text-decoration: underline;
+}
+</style>

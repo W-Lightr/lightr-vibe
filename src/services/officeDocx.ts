@@ -1,0 +1,424 @@
+// Word 文档导出：把 Tiptap JSON 转换为真实 .docx。
+// why: 编辑器用 Tiptap JSON 作为唯一文档模型；导出层单独维护 OOXML 映射，
+// 避免组件里散落 docx 库细节，也便于后续替换为 GenOffice 高保真引擎。
+import {
+  AlignmentType,
+  BorderStyle,
+  Document,
+  ExternalHyperlink,
+  HeadingLevel,
+  ImageRun,
+  LevelFormat,
+  LineRuleType,
+  Packer,
+  PageBreak,
+  Paragraph,
+  Table,
+  TableCell,
+  TableRow,
+  TextRun,
+  WidthType,
+  PageOrientation,
+  convertInchesToTwip,
+} from 'docx'
+import type { JSONContent } from '@tiptap/core'
+import type { OfficeDocDraft, PageSetup } from '../types/office'
+
+export const DEFAULT_PAGE_SETUP: PageSetup = {
+  /** A4: 210×297mm ≈ 11906×16838 twips */
+  widthTwips: 11906,
+  heightTwips: 16838,
+  /** 1 英寸 = 1440 twips */
+  marginTop: 1440,
+  marginRight: 1440,
+  marginBottom: 1440,
+  marginLeft: 1440,
+  orientation: 'portrait',
+}
+
+/** 每英寸 96 CSS px；twips → px */
+export const twipsToPx = (twips: number): number => (twips / 1440) * 96
+
+/** 常见纸张预设（portrait 尺寸，横向时交换宽高） */
+export const PAPER_PRESETS: { label: string; width: number; height: number }[] = [
+  { label: 'A4', width: 11906, height: 16838 },
+  { label: 'A5', width: 8391, height: 11906 },
+  { label: 'Letter', width: 12240, height: 15840 },
+  { label: 'Legal', width: 12240, height: 20160 },
+]
+
+const BULLET_REFERENCE = 'office-bullet-list'
+const NUMBER_REFERENCE = 'office-number-list'
+const LIST_LEVELS = 4
+
+type InlineChild = TextRun | ExternalHyperlink | ImageRun
+type BlockChild = Paragraph | Table
+
+/** dataURL → Uint8Array + docx 图片类型 */
+function dataUrlToImage(src: string): { data: Uint8Array; type: 'png' | 'jpg' | 'gif' | 'bmp' } | null {
+  const match = /^data:image\/(png|jpeg|jpg|gif|bmp);base64,(.+)$/i.exec(src)
+  if (!match) return null
+  const kind = match[1].toLowerCase()
+  const type = kind === 'jpeg' ? 'jpg' : (kind as 'png' | 'jpg' | 'gif' | 'bmp')
+  try {
+    const binary = atob(match[2])
+    const bytes = new Uint8Array(binary.length)
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i)
+    return { data: bytes, type }
+  } catch {
+    return null
+  }
+}
+
+interface ListContext {
+  reference: string
+  level: number
+}
+
+/** 引用块每层左缩进（twip） */
+const QUOTE_INDENT = convertInchesToTwip(0.4)
+
+function listLevels(format: (typeof LevelFormat)[keyof typeof LevelFormat]): {
+  level: number
+  format: (typeof LevelFormat)[keyof typeof LevelFormat]
+  text: string
+  alignment: (typeof AlignmentType)[keyof typeof AlignmentType]
+  style: { paragraph: { indent: { left: number; hanging: number } } }
+}[] {
+  return Array.from({ length: LIST_LEVELS }, (_, level) => ({
+    level,
+    format,
+    text: format === LevelFormat.BULLET ? '•' : `%${level + 1}.`,
+    alignment: AlignmentType.LEFT,
+    style: {
+      paragraph: {
+        indent: {
+          left: convertInchesToTwip(0.5 * (level + 1)),
+          hanging: convertInchesToTwip(0.25),
+        },
+      },
+    },
+  }))
+}
+
+const NUMBERING_CONFIG = [
+  { reference: BULLET_REFERENCE, levels: listLevels(LevelFormat.BULLET) },
+  { reference: NUMBER_REFERENCE, levels: listLevels(LevelFormat.DECIMAL) },
+]
+
+function alignmentFor(value: unknown): (typeof AlignmentType)[keyof typeof AlignmentType] | undefined {
+  switch (value) {
+    case 'center':
+      return AlignmentType.CENTER
+    case 'right':
+      return AlignmentType.RIGHT
+    case 'justify':
+      return AlignmentType.JUSTIFIED
+    case 'left':
+      return AlignmentType.LEFT
+    default:
+      return undefined
+  }
+}
+
+function headingFor(level: unknown): (typeof HeadingLevel)[keyof typeof HeadingLevel] {
+  switch (level) {
+    case 1:
+      return HeadingLevel.HEADING_1
+    case 2:
+      return HeadingLevel.HEADING_2
+    case 3:
+      return HeadingLevel.HEADING_3
+    default:
+      return HeadingLevel.HEADING_1
+  }
+}
+
+function markTypes(node: JSONContent): Set<string> {
+  return new Set((node.marks ?? []).map((mark) => mark.type))
+}
+
+function linkFor(node: JSONContent): string | null {
+  const link = (node.marks ?? []).find((mark) => mark.type === 'link')
+  const href = link?.attrs?.href
+  return typeof href === 'string' && href ? href : null
+}
+
+function textRunFor(node: JSONContent): InlineChild {
+  const marks = markTypes(node)
+  const href = linkFor(node)
+  const textStyle = (node.marks ?? []).find((mark) => mark.type === 'textStyle')?.attrs ?? {}
+  const fontFamily =
+    typeof textStyle.fontFamily === 'string'
+      ? textStyle.fontFamily.split(',')[0].replace(/["']/g, '').trim()
+      : ''
+  const fontSize =
+    typeof textStyle.fontSize === 'string' ? Number.parseFloat(textStyle.fontSize) : Number.NaN
+  const color = typeof textStyle.color === 'string' ? textStyle.color.replace('#', '') : ''
+  const background =
+    typeof textStyle.backgroundColor === 'string'
+      ? textStyle.backgroundColor.replace('#', '')
+      : ''
+  const run = new TextRun({
+    text: node.text ?? '',
+    bold: marks.has('bold'),
+    italics: marks.has('italic'),
+    underline: marks.has('underline') ? {} : undefined,
+    strike: marks.has('strike'),
+    superScript: marks.has('superscript'),
+    subScript: marks.has('subscript'),
+    font: marks.has('code') ? 'Consolas' : fontFamily || undefined,
+    // docx 的字号单位是半磅：14pt → 28
+    size: Number.isFinite(fontSize) ? Math.round(fontSize * 2) : undefined,
+    color: color || undefined,
+    shading: background ? { fill: background } : undefined,
+    // docx 默认样式里带 Hyperlink 字符样式（蓝色 + 下划线）
+    style: href ? 'Hyperlink' : undefined,
+  })
+  if (!href) return run
+  return new ExternalHyperlink({ link: href, children: [run] })
+}
+
+function inlineChildren(content: JSONContent[] | undefined): InlineChild[] {
+  const out: InlineChild[] = []
+  for (const node of content ?? []) {
+    if (node.type === 'text') {
+      out.push(textRunFor(node))
+      continue
+    }
+    if (node.type === 'hardBreak') {
+      out.push(new TextRun({ break: 1 }))
+      continue
+    }
+    if (node.content) out.push(...inlineChildren(node.content))
+  }
+  return out
+}
+
+function paragraphFromNode(node: JSONContent, list?: ListContext, indentTwip = 0): Paragraph {
+  const alignment = alignmentFor(node.attrs?.textAlign)
+  const indentLevel = Number(node.attrs?.indent ?? 0)
+  const lineHeight = Number.parseFloat(String(node.attrs?.lineHeight ?? ''))
+  // 功能区缩进每级 2em（约 24pt = 480 twip）；列表自身已有编号缩进，不再叠加
+  const blockIndent = !list && indentLevel > 0 ? indentLevel * 480 : 0
+  return new Paragraph({
+    children: inlineChildren(node.content),
+    ...(alignment ? { alignment } : {}),
+    ...(node.type === 'heading' ? { heading: headingFor(node.attrs?.level) } : {}),
+    ...(list ? { numbering: { reference: list.reference, level: list.level } } : {}),
+    ...(indentTwip > 0 || blockIndent > 0
+      ? { indent: { left: indentTwip + blockIndent } }
+      : {}),
+    ...(Number.isFinite(lineHeight) && lineHeight > 0
+      ? { spacing: { line: Math.round(lineHeight * 240), lineRule: LineRuleType.AUTO } }
+      : {}),
+  })
+}
+
+function codeBlockParagraph(node: JSONContent): Paragraph {
+  const text = (node.content ?? []).map((child) => child.text ?? '').join('')
+  // 代码块的换行藏在 text 节点的 \n 里；Word 不认 <w:t> 内的换行，必须拆成带 break 的 run
+  const lines = text.split('\n')
+  return new Paragraph({
+    children: lines.map(
+      (line, index) =>
+        new TextRun({
+          text: line,
+          font: 'Consolas',
+          size: 20,
+          break: index > 0 ? 1 : undefined,
+        }),
+    ),
+    shading: { fill: 'F5F5F5' },
+    spacing: { before: 120, after: 120 },
+  })
+}
+
+function horizontalRuleParagraph(): Paragraph {
+  return new Paragraph({
+    border: {
+      bottom: {
+        color: 'CCCCCC',
+        space: 1,
+        style: BorderStyle.SINGLE,
+        size: 6,
+      },
+    },
+  })
+}
+
+function listItems(
+  node: JSONContent,
+  reference: string,
+  level: number,
+  quoteDepth = 0,
+): BlockChild[] {
+  const indentTwip = quoteDepth * QUOTE_INDENT
+  const out: BlockChild[] = []
+  for (const item of node.content ?? []) {
+    for (const child of item.content ?? []) {
+      if (child.type === 'paragraph') {
+        out.push(paragraphFromNode(child, { reference, level }, indentTwip))
+        continue
+      }
+      if (child.type === 'bulletList') {
+        out.push(...listItems(child, BULLET_REFERENCE, level + 1, quoteDepth))
+        continue
+      }
+      if (child.type === 'orderedList') {
+        out.push(...listItems(child, NUMBER_REFERENCE, level + 1, quoteDepth))
+        continue
+      }
+      // 列表项里也可能出现表格/代码块等块级节点，不能只保留 Paragraph。
+      out.push(...blockNodes([child], { reference, level }, quoteDepth))
+    }
+  }
+  return out
+}
+
+function tableFromNode(node: JSONContent): Table | null {
+  const rows: TableRow[] = []
+  for (const row of node.content ?? []) {
+    const cells = row.content ?? []
+    if (cells.length === 0) continue
+    rows.push(
+      new TableRow({
+        children: cells.map((cell) => {
+          const blocks = blockNodes(cell.content ?? [])
+          // 单元格必须以段落结尾；空单元格或嵌套表格结尾时补一个空段落
+          if (blocks.length === 0) blocks.push(new Paragraph(''))
+          else if (blocks[blocks.length - 1] instanceof Table) blocks.push(new Paragraph(''))
+          return new TableCell({
+            children: blocks,
+            width: {
+              size: Math.floor(100 / Math.max(1, cells.length)),
+              type: WidthType.PERCENTAGE,
+            },
+            ...(cell.type === 'tableHeader' ? { shading: { fill: 'F5F5F5' } } : {}),
+          })
+        }),
+      }),
+    )
+  }
+  if (rows.length === 0) return null
+  return new Table({
+    rows,
+    width: { size: 100, type: WidthType.PERCENTAGE },
+  })
+}
+
+function blockNodes(
+  content: JSONContent[] | undefined,
+  list?: ListContext,
+  quoteDepth = 0,
+): BlockChild[] {
+  const indentTwip = quoteDepth * QUOTE_INDENT
+  const out: BlockChild[] = []
+  for (const node of content ?? []) {
+    switch (node.type) {
+      case 'paragraph':
+        out.push(paragraphFromNode(node, list, indentTwip))
+        break
+      case 'heading':
+        out.push(paragraphFromNode(node, undefined, indentTwip))
+        break
+      case 'bulletList':
+        out.push(...listItems(node, BULLET_REFERENCE, list ? list.level + 1 : 0, quoteDepth))
+        break
+      case 'orderedList':
+        out.push(...listItems(node, NUMBER_REFERENCE, list ? list.level + 1 : 0, quoteDepth))
+        break
+      case 'blockquote':
+        out.push(...blockNodes(node.content, list, quoteDepth + 1))
+        break
+      case 'codeBlock':
+        out.push(codeBlockParagraph(node))
+        break
+      case 'horizontalRule':
+        out.push(horizontalRuleParagraph())
+        break
+      case 'table': {
+        const table = tableFromNode(node)
+        if (table) out.push(table)
+        break
+      }
+      case 'pageBreak':
+        out.push(new Paragraph({ children: [new PageBreak()] }))
+        break
+      case 'image': {
+        const src = typeof node.attrs?.src === 'string' ? node.attrs.src : ''
+        const image = dataUrlToImage(src)
+        if (image) {
+          const width = Math.min(225400, Math.max(1, Number(node.attrs?.width) || 320))
+          const height = Math.min(225400, Math.max(1, Number(node.attrs?.height) || 200))
+          out.push(
+            new Paragraph({
+              children: [
+                new ImageRun({ type: image.type, data: image.data, transformation: { width, height } }),
+              ],
+            }),
+          )
+        }
+        break
+      }
+      default:
+        if (node.content) out.push(...blockNodes(node.content, list, quoteDepth))
+        break
+    }
+  }
+  return out
+}
+
+/** 把 Tiptap 文档转换为 .docx Blob（浏览器可用） */
+export async function buildDocxBlob(doc: OfficeDocDraft, setup: PageSetup = DEFAULT_PAGE_SETUP): Promise<Blob> {
+  const title = doc.title.trim() || '未命名文档'
+  const docxDocument = new Document({
+    numbering: { config: NUMBERING_CONFIG },
+    sections: [
+      {
+        properties: {
+          page: {
+            size: {
+              orientation:
+                setup.orientation === 'landscape'
+                  ? PageOrientation.LANDSCAPE
+                  : PageOrientation.PORTRAIT,
+              width: setup.widthTwips,
+              height: setup.heightTwips,
+            },
+            margin: {
+              top: setup.marginTop,
+              right: setup.marginRight,
+              bottom: setup.marginBottom,
+              left: setup.marginLeft,
+            },
+          },
+        },
+        children: [
+          new Paragraph({ text: title, heading: HeadingLevel.TITLE }),
+          ...blockNodes(doc.content.content),
+        ],
+      },
+    ],
+  })
+  return Packer.toBlob(docxDocument)
+}
+
+/** 浏览器端下载 Blob；调用方负责传入已清洗的文件名 */
+export function downloadBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  link.rel = 'noopener'
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+/** 从文档标题生成安全的 .docx 文件名 */
+export function docxFilename(title: string): string {
+  const safe = (title.trim() || '未命名文档').replace(/[\\/:*?"<>|]/g, '_')
+  return `${safe}.docx`
+}

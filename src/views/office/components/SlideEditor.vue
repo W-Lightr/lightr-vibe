@@ -1,0 +1,2327 @@
+<script setup lang="ts">
+// 演示编辑器：WPS/PPT 风格功能区 + 左侧 AI + 缩略图 + 画布 + 备注 + 放映。
+// 画布仍用 Vue-Konva（文本拖拽）；缩略图/放映用 SlidePreview 的 HTML 等比渲染。
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useMessage } from 'naive-ui'
+import { Stage, Layer, Group, Ellipse, Line, Rect, Image as KonvaImage, Text as KonvaText } from 'vue-konva/core'
+import 'konva/lib/shapes/Rect'
+import 'konva/lib/shapes/Ellipse'
+import 'konva/lib/shapes/Line'
+import 'konva/lib/shapes/Image'
+import 'konva/lib/shapes/Text'
+import 'konva/lib/Group'
+import { ChevronLeft, ChevronRight, Play, Plus, StickyNote, Trash2 } from 'lucide-vue-next'
+import pptxgen from 'pptxgenjs'
+import { createId } from '../../../utils/id'
+import {
+  onSlideDeckUpdated,
+  registerSlideDeck,
+  updateSlideDeck,
+} from '../../../services/officeService'
+import { saveBlob } from '../../../services/fileSave'
+import type { SlideDeckSnapshot, SlideChartElement, SlideImageElement, SlidePage, SlideShapeElement, SlideSmartArtElement, SlideTableElement, SlideTextElement } from '../../../types/office'
+import { touchRecent } from '../../../services/officeRecent'
+import { officeDraftKey } from '../../../services/officeDrafts'
+import { openImage } from '../../../services/openImage'
+import { fetchImage, searchImages } from '../../../services/imageService'
+import { isTauri } from '../../../utils/isTauri'
+import OfficeAiPanel from './OfficeAiPanel.vue'
+import SlidePreview from './SlidePreview.vue'
+import SlideRibbon from './SlideRibbon.vue'
+import SlideShow from './SlideShow.vue'
+import SlideTableEditor from './SlideTableEditor.vue'
+import SlideChart from './SlideChart.vue'
+import SlideChartEditor from './SlideChartEditor.vue'
+import SlideSmartArt from './SlideSmartArt.vue'
+import SlideSmartArtEditor from './SlideSmartArtEditor.vue'
+import type { SlideWizardResult } from './SlideWizard.vue'
+import { buildDeckFromBrief, buildDeckFromSpec, type DeckSpec } from './deckTemplates'
+import { qcSlidePages } from './slideQc'
+import { imageCreditOf, pickBestImage, suggestImageQuery } from './deckImages'
+import { CHART_PALETTE } from './chartModel'
+import { smartartLayout } from './smartartModel'
+import { layerOrderOf, orderedAssets, type SlideAsset } from './slideAssets'
+import type { SlideTheme } from './slideTheme'
+import { slideFontFace, slideFontStack } from './slideTheme'
+
+const CANVAS_WIDTH = 960
+const CANVAS_HEIGHT = 540
+const props = defineProps<{ docId: string }>()
+const DECK_ID = `office-slide-${props.docId}`
+const DECK_DRAFT_KEY = officeDraftKey('slide', props.docId)
+const DECK_TITLE = '演示文稿'
+
+interface SlideDeckDraft {
+  version: 1
+  slides: SlidePage[]
+  activeSlideId: string
+  updatedAt: number
+  theme?: SlideTheme | null
+}
+
+interface SlideAiPanelExpose {
+  runSlideAction: (instruction: string) => Promise<void>
+  focusPrompt: () => void
+}
+
+function isSlidePage(value: unknown): value is SlidePage {
+  if (!value || typeof value !== 'object') return false
+  const page = value as Partial<SlidePage>
+  return (
+    typeof page.id === 'string' &&
+    typeof page.title === 'string' &&
+    Array.isArray(page.elements)
+  )
+}
+
+function loadDeckDraft(): SlideDeckDraft | null {
+  try {
+    const raw = localStorage.getItem(DECK_DRAFT_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<SlideDeckDraft>
+    if (parsed.version !== 1 || !Array.isArray(parsed.slides) || parsed.slides.length === 0) {
+      return null
+    }
+    if (!parsed.slides.every(isSlidePage) || typeof parsed.activeSlideId !== 'string') return null
+    return parsed as SlideDeckDraft
+  } catch {
+    return null
+  }
+}
+
+function persistDeckDraft(nextSlides: SlidePage[], nextActiveId: string): void {
+  try {
+    localStorage.setItem(
+      DECK_DRAFT_KEY,
+      JSON.stringify({
+        version: 1,
+        slides: nextSlides,
+        activeSlideId: nextActiveId,
+        updatedAt: Date.now(),
+        theme: deckTheme.value,
+      } satisfies SlideDeckDraft),
+    )
+  } catch {
+    // 配额 / 隐私模式：不阻塞编辑
+  }
+}
+
+const toast = useMessage()
+const exporting = ref(false)
+const slides = ref<SlidePage[]>([])
+const activeSlideId = ref('')
+const selectedId = ref<string | null>(null)
+const selectedImageId = ref<string | null>(null)
+const selectedShapeId = ref<string | null>(null)
+const selectedTableId = ref<string | null>(null)
+const selectedChartId = ref<string | null>(null)
+const selectedSmartArtId = ref<string | null>(null)
+const editingId = ref<string | null>(null)
+const editingTableId = ref<string | null>(null)
+const editingChartId = ref<string | null>(null)
+const editingSmartArtId = ref<string | null>(null)
+const editingText = ref('')
+const inlineRef = ref<HTMLTextAreaElement | null>(null)
+const thumbListRef = ref<HTMLElement | null>(null)
+const clipboardElement = ref<SlideTextElement | null>(null)
+const aiPanelRef = ref<SlideAiPanelExpose | null>(null)
+const canvasEl = ref<HTMLElement | null>(null)
+const zoom = ref(64)
+const MIN_ZOOM = 30
+const MAX_ZOOM = 200
+const showNotes = ref(true)
+const showOpen = ref(false)
+const showIndex = ref(0)
+const deckTheme = ref<SlideTheme | null>(null)
+const autoImageBusy = ref(false)
+const imageCache = new Map<string, HTMLImageElement>()
+const imageVersion = ref(0)
+
+function ensureImage(src: string | undefined): void {
+  if (!src || imageCache.has(src)) return
+  const image = new window.Image()
+  image.onload = () => {
+    imageCache.set(src, image)
+    imageVersion.value += 1
+  }
+  image.onerror = () => undefined
+  image.src = src
+}
+
+function ensureSlideImages(list: SlidePage[]): void {
+  for (const slide of list) {
+    for (const image of slide.images ?? []) ensureImage(image.src)
+  }
+}
+
+function createText(overrides: Partial<SlideTextElement> = {}): SlideTextElement {
+  return {
+    id: createId('slide-text'),
+    x: 80,
+    y: 200,
+    width: 560,
+    text: '双击编辑文本',
+    fontSize: 24,
+    fill: '#171717',
+    fontFamily: 'Arial',
+    align: 'left',
+    ...overrides,
+  }
+}
+
+function createSlide(index: number): SlidePage {
+  return {
+    id: createId('slide'),
+    title: `幻灯片 ${index}`,
+    elements: [],
+    background: deckTheme.value?.background ?? '#ffffff',
+    notes: '',
+  }
+}
+
+function init(): void {
+  const first: SlidePage = {
+    id: createId('slide'),
+    title: '幻灯片 1',
+    background: '#ffffff',
+    notes: '',
+    elements: [
+      createText({
+        x: 64,
+        y: 56,
+        width: 800,
+        text: '点击编辑标题',
+        fontSize: 42,
+      }),
+    ],
+  }
+  slides.value = [first]
+  activeSlideId.value = first.id
+  selectedId.value = first.elements[0]?.id ?? null
+}
+
+init()
+
+/** 旧版本模板曾把「配图 / 图表区」等脚手架当正文渲染；加载时清掉，避免 Agent 误读 */
+const SCAFFOLD_TEXTS = new Set([
+  '配图 / 图表区',
+  '示例 / 待补充',
+  '汇报人：待补充 · 2026',
+])
+
+function stripScaffoldTexts(pages: SlidePage[]): void {
+  for (const page of pages) {
+    page.elements = page.elements.filter((element) => !SCAFFOLD_TEXTS.has(element.text.trim()))
+  }
+}
+
+// 恢复上次的 deck：离开首页再回来、或重开窗口都不丢内容
+const restoredDeck = loadDeckDraft()
+if (restoredDeck) {
+  stripScaffoldTexts(restoredDeck.slides)
+  slides.value = restoredDeck.slides
+  activeSlideId.value = restoredDeck.activeSlideId
+  deckTheme.value = restoredDeck.theme ?? null
+}
+ensureSlideImages(slides.value)
+
+const activeSlide = computed(
+  () => slides.value.find((slide) => slide.id === activeSlideId.value) ?? slides.value[0],
+)
+
+const selectedElement = computed(
+  () => activeSlide.value?.elements.find((element) => element.id === selectedId.value) ?? null,
+)
+
+const activeIndex = computed(() =>
+  slides.value.findIndex((slide) => slide.id === activeSlideId.value),
+)
+
+const canPrev = computed(() => activeIndex.value > 0)
+const canNext = computed(
+  () => activeIndex.value >= 0 && activeIndex.value < slides.value.length - 1,
+)
+
+const editingElement = computed(
+  () => activeSlide.value?.elements.find((element) => element.id === editingId.value) ?? null,
+)
+
+const selectedImage = computed(
+  () => activeSlide.value?.images?.find((image) => image.id === selectedImageId.value) ?? null,
+)
+
+const selectedShape = computed(
+  () => activeSlide.value?.shapes?.find((shape) => shape.id === selectedShapeId.value) ?? null,
+)
+
+const selectedTable = computed(
+  () => activeSlide.value?.tables?.find((table) => table.id === selectedTableId.value) ?? null,
+)
+
+const selectedChart = computed(
+  () => activeSlide.value?.charts?.find((chart) => chart.id === selectedChartId.value) ?? null,
+)
+
+const selectedSmartArt = computed(
+  () =>
+    activeSlide.value?.smartarts?.find((item) => item.id === selectedSmartArtId.value) ?? null,
+)
+
+const editingTable = computed(
+  () => activeSlide.value?.tables?.find((table) => table.id === editingTableId.value) ?? null,
+)
+
+const editingChart = computed(
+  () => activeSlide.value?.charts?.find((chart) => chart.id === editingChartId.value) ?? null,
+)
+
+const editingSmartArt = computed(
+  () => activeSlide.value?.smartarts?.find((item) => item.id === editingSmartArtId.value) ?? null,
+)
+
+interface AssetBox {
+  kind: 'image' | 'shape' | 'table' | 'chart' | 'smartart'
+  item:
+    | SlideImageElement
+    | SlideShapeElement
+    | SlideTableElement
+    | SlideChartElement
+    | SlideSmartArtElement
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+const selectedAssetBox = computed<AssetBox | null>(() => {
+  const image = selectedImage.value
+  if (image) {
+    return { kind: 'image', item: image, x: image.x, y: image.y, width: image.width, height: image.height }
+  }
+  const shape = selectedShape.value
+  if (shape) {
+    return { kind: 'shape', item: shape, x: shape.x, y: shape.y, width: shape.width, height: shape.height }
+  }
+  const table = selectedTable.value
+  if (table) {
+    return { kind: 'table', item: table, x: table.x, y: table.y, width: table.width, height: table.height }
+  }
+  const chart = selectedChart.value
+  if (chart) {
+    return { kind: 'chart', item: chart, x: chart.x, y: chart.y, width: chart.width, height: chart.height }
+  }
+  const smartart = selectedSmartArt.value
+  if (smartart) {
+    return {
+      kind: 'smartart',
+      item: smartart,
+      x: smartart.x,
+      y: smartart.y,
+      width: smartart.width,
+      height: smartart.height,
+    }
+  }
+  return null
+})
+
+const activeAssets = computed(() => orderedAssets(activeSlide.value))
+
+function asShape(asset: SlideAsset): SlideShapeElement {
+  return asset.item as SlideShapeElement
+}
+
+function asImage(asset: SlideAsset): SlideImageElement {
+  return asset.item as SlideImageElement
+}
+
+function asTable(asset: SlideAsset): SlideTableElement {
+  return asset.item as SlideTableElement
+}
+
+function asChart(asset: SlideAsset): SlideChartElement {
+  return asset.item as SlideChartElement
+}
+
+function asSmartArt(asset: SlideAsset): SlideSmartArtElement {
+  return asset.item as SlideSmartArtElement
+}
+
+function chartSelectionConfig(chart: SlideChartElement): Record<string, unknown> {
+  return {
+    x: chart.x - 2,
+    y: chart.y - 2,
+    width: chart.width + 4,
+    height: chart.height + 4,
+    stroke: '#185abd',
+    strokeWidth: 2,
+    dash: [6, 4],
+    listening: false,
+  }
+}
+
+function smartArtSelectionConfig(element: SlideSmartArtElement): Record<string, unknown> {
+  return {
+    x: element.x - 2,
+    y: element.y - 2,
+    width: element.width + 4,
+    height: element.height + 4,
+    stroke: '#185abd',
+    strokeWidth: 2,
+    dash: [6, 4],
+    listening: false,
+  }
+}
+
+function tableGroupConfig(table: SlideTableElement): Record<string, unknown> {
+  return { x: table.x, y: table.y, draggable: true }
+}
+
+interface TableCellView {
+  key: string
+  rect: Record<string, unknown>
+  text: Record<string, unknown>
+}
+
+function tableCellViews(table: SlideTableElement): TableCellView[] {
+  const cols = Math.max(1, table.cols)
+  const rows = Math.max(1, table.rows)
+  const cellW = table.width / cols
+  const cellH = table.height / rows
+  const fontSize = table.fontSize ?? 14
+  const fill = table.fill ?? '#ffffff'
+  const textColor = table.textColor ?? '#1f2328'
+  const borderColor = table.borderColor ?? '#d5dae1'
+  const headerFill = table.headerFill ?? '#eef1f6'
+  const headerTextColor = table.headerTextColor ?? textColor
+  const views: TableCellView[] = []
+  for (let row = 0; row < rows; row += 1) {
+    for (let col = 0; col < cols; col += 1) {
+      const isHeader = Boolean(table.header) && row === 0
+      views.push({
+        key: `${row}-${col}`,
+        rect: {
+          x: col * cellW,
+          y: row * cellH,
+          width: cellW,
+          height: cellH,
+          fill: isHeader ? headerFill : fill,
+          stroke: borderColor,
+          strokeWidth: 1,
+        },
+        text: {
+          x: col * cellW + 6,
+          y: row * cellH + 4,
+          width: Math.max(8, cellW - 12),
+          height: Math.max(8, cellH - 8),
+          text: table.cells[row]?.[col] ?? '',
+          fontSize,
+          fill: isHeader ? headerTextColor : textColor,
+          fontFamily: 'Arial, "Noto Sans SC", sans-serif',
+          bold: isHeader,
+          verticalAlign: 'middle',
+          wrap: 'word',
+        },
+      })
+    }
+  }
+  return views
+}
+
+function tableSelectionConfig(table: SlideTableElement): Record<string, unknown> {
+  return {
+    x: table.x - 2,
+    y: table.y - 2,
+    width: table.width + 4,
+    height: table.height + 4,
+    stroke: '#185abd',
+    strokeWidth: 2,
+    dash: [6, 4],
+    listening: false,
+  }
+}
+
+interface ResizeState {
+  corner: 'nw' | 'ne' | 'sw' | 'se'
+  startX: number
+  startY: number
+  startW: number
+  startH: number
+  pointerX: number
+  pointerY: number
+}
+
+const resizeState = ref<ResizeState | null>(null)
+
+function startResize(corner: ResizeState['corner'], event: PointerEvent): void {
+  const box = selectedAssetBox.value
+  if (!box) return
+  resizeState.value = {
+    corner,
+    startX: box.x,
+    startY: box.y,
+    startW: box.width,
+    startH: box.height,
+    pointerX: event.clientX,
+    pointerY: event.clientY,
+  }
+  window.addEventListener('pointermove', onResizeMove)
+  window.addEventListener('pointerup', onResizeEnd, { once: true })
+}
+
+function onResizeMove(event: PointerEvent): void {
+  const state = resizeState.value
+  const box = selectedAssetBox.value
+  if (!state || !box) return
+  const dx = (event.clientX - state.pointerX) / scale.value
+  const dy = (event.clientY - state.pointerY) / scale.value
+  const minW = 32
+  const minH =
+    box.kind === 'shape' && (box.item as SlideShapeElement).kind === 'line' ? 2 : 32
+  let x = state.startX
+  let y = state.startY
+  let width = state.startW
+  let height = state.startH
+  if (state.corner.includes('e')) width = Math.max(minW, state.startW + dx)
+  if (state.corner.includes('s')) height = Math.max(minH, state.startH + dy)
+  if (state.corner.includes('w')) {
+    width = Math.max(minW, state.startW - dx)
+    x = state.startX + (state.startW - width)
+  }
+  if (state.corner.includes('n')) {
+    height = Math.max(minH, state.startH - dy)
+    y = state.startY + (state.startH - height)
+  }
+  Object.assign(box.item, {
+    x: Math.round(x),
+    y: Math.round(y),
+    width: Math.round(width),
+    height: Math.round(height),
+  })
+}
+
+function onResizeEnd(): void {
+  resizeState.value = null
+  window.removeEventListener('pointermove', onResizeMove)
+}
+
+const scale = computed(() => zoom.value / 100)
+
+const stageConfig = computed(() => ({
+  width: CANVAS_WIDTH * scale.value,
+  height: CANVAS_HEIGHT * scale.value,
+  scaleX: scale.value,
+  scaleY: scale.value,
+}))
+
+const backgroundConfig = computed(() => ({
+  x: 0,
+  y: 0,
+  width: CANVAS_WIDTH,
+  height: CANVAS_HEIGHT,
+  fill: activeSlide.value?.background || '#ffffff',
+  listening: false,
+}))
+
+const slideWrapperStyle = computed(() => ({
+  width: `${CANVAS_WIDTH * scale.value}px`,
+  height: `${CANVAS_HEIGHT * scale.value}px`,
+}))
+
+const inlineStyle = computed(() => {
+  const element = editingElement.value
+  if (!element) return {}
+  const lines = estimateLines(element)
+  return {
+    left: `${element.x * scale.value}px`,
+    top: `${element.y * scale.value}px`,
+    width: `${element.width * scale.value}px`,
+    minHeight: `${Math.max(36, element.fontSize * 1.35 * lines * scale.value)}px`,
+    fontSize: `${element.fontSize * scale.value}px`,
+    fontFamily: element.fontFamily || 'Arial, "Noto Sans SC", sans-serif',
+    fontWeight: element.bold ? '700' : '400',
+    fontStyle: element.italic ? 'italic' : 'normal',
+    textDecoration: element.underline ? 'underline' : 'none',
+    textAlign: element.align ?? 'left',
+    color: element.fill,
+  }
+})
+
+function estimateLines(element: SlideTextElement): number {
+  const charsPerLine = Math.max(1, Math.floor(element.width / (element.fontSize * 0.95)))
+  return Math.max(1, Math.ceil(element.text.length / charsPerLine))
+}
+
+function estimateElementHeight(element: SlideTextElement): number {
+  return element.fontSize * 1.25 * estimateLines(element) + 8
+}
+
+function selectionConfig(element: SlideTextElement) {
+  return boxSelectionConfig(element.x, element.y, element.width, estimateElementHeight(element))
+}
+
+function boxSelectionConfig(x: number, y: number, width: number, height: number) {
+  return {
+    x: x - 4,
+    y: y - 4,
+    width: width + 8,
+    height: height + 8,
+    stroke: '#185abd',
+    strokeWidth: 1,
+    dash: [4, 3],
+    fill: 'rgba(24, 90, 189, 0.04)',
+    listening: false,
+  }
+}
+
+function imageSelectionConfig(image: SlideImageElement) {
+  return boxSelectionConfig(image.x, image.y, image.width, image.height)
+}
+
+function imageConfig(image: SlideImageElement): Record<string, unknown> {
+  void imageVersion.value
+  const cached = imageCache.get(image.src)
+  let crop: Record<string, number> | undefined
+  if (cached && cached.naturalWidth > 0 && cached.naturalHeight > 0) {
+    const cover = Math.max(image.width / cached.naturalWidth, image.height / cached.naturalHeight)
+    const cropWidth = image.width / cover
+    const cropHeight = image.height / cover
+    crop = {
+      x: (cached.naturalWidth - cropWidth) / 2,
+      y: (cached.naturalHeight - cropHeight) / 2,
+      width: cropWidth,
+      height: cropHeight,
+    }
+  }
+  return {
+    x: image.x,
+    y: image.y,
+    width: image.width,
+    height: image.height,
+    image: cached,
+    crop,
+    opacity: image.opacity ?? 1,
+    draggable: true,
+  }
+}
+
+function shapeSelectionConfig(shape: SlideShapeElement) {
+  return boxSelectionConfig(shape.x, shape.y, shape.width, shape.height)
+}
+
+function shapeConfig(shape: SlideShapeElement): Record<string, unknown> {
+  const stroke = shape.stroke
+    ? { stroke: shape.stroke, strokeWidth: shape.strokeWidth ?? 1 }
+    : {}
+  if (shape.kind === 'ellipse') {
+    return {
+      x: shape.x + shape.width / 2,
+      y: shape.y + shape.height / 2,
+      radiusX: shape.width / 2,
+      radiusY: shape.height / 2,
+      fill: shape.fill,
+      ...stroke,
+      opacity: shape.opacity ?? 1,
+      draggable: true,
+    }
+  }
+  if (shape.kind === 'line') {
+    return {
+      x: shape.x,
+      y: shape.y + shape.height / 2,
+      points: [0, 0, shape.width, 0],
+      stroke: shape.stroke || shape.fill,
+      strokeWidth: shape.strokeWidth ?? 2,
+      hitStrokeWidth: 12,
+      opacity: shape.opacity ?? 1,
+      draggable: true,
+    }
+  }
+  return {
+    x: shape.x,
+    y: shape.y,
+    width: shape.width,
+    height: shape.height,
+    fill: shape.fill,
+    ...stroke,
+    opacity: shape.opacity ?? 1,
+    ...(shape.kind === 'roundRect' ? { cornerRadius: shape.radius ?? 12 } : {}),
+    draggable: true,
+  }
+}
+
+function textConfig(element: SlideTextElement): Record<string, unknown> {
+  const fontStyle = [element.bold ? 'bold' : '', element.italic ? 'italic' : '']
+    .filter(Boolean)
+    .join(' ')
+  return {
+    x: element.x,
+    y: element.y,
+    width: element.width,
+    text: element.text,
+    fontSize: element.fontSize,
+    fill: element.fill,
+    fontFamily: element.fontFamily || 'Arial, "Noto Sans SC", sans-serif',
+    fontStyle: fontStyle || 'normal',
+    textDecoration: element.underline ? 'underline' : '',
+    align: element.align ?? 'left',
+    lineHeight: 1.25,
+    draggable: true,
+  }
+}
+
+let syncTimer: ReturnType<typeof setTimeout> | null = null
+let unlistenSlides: (() => void) | null = null
+
+function syncDeck(): void {
+  void updateSlideDeck(DECK_ID, slides.value, activeSlideId.value).catch(() => undefined)
+  persistDeckDraft(slides.value, activeSlideId.value)
+  touchRecent('slide', DECK_TITLE, props.docId)
+}
+
+function scheduleSync(): void {
+  if (syncTimer) clearTimeout(syncTimer)
+  syncTimer = setTimeout(syncDeck, 400)
+}
+
+function applyRemoteDeck(snapshot: SlideDeckSnapshot): void {
+  if (snapshot.deckId !== DECK_ID) return
+  if (
+    JSON.stringify(snapshot.slides) === JSON.stringify(slides.value) &&
+    snapshot.activeSlideId === activeSlideId.value
+  ) {
+    return
+  }
+  slides.value = snapshot.slides
+  activeSlideId.value = snapshot.activeSlideId
+  selectedId.value = null
+  selectedImageId.value = null
+  selectedShapeId.value = null
+  editingId.value = null
+  applyThemeToRemote(slides.value)
+  ensureSlideImages(snapshot.slides)
+  persistDeckDraft(snapshot.slides, snapshot.activeSlideId)
+  touchRecent('slide', DECK_TITLE, props.docId)
+}
+
+watch([slides, activeSlideId], scheduleSync, { deep: true })
+
+watch([activeSlideId, () => slides.value.length], async () => {
+  await nextTick()
+  thumbListRef.value?.querySelector<HTMLElement>('.thumb.active')?.scrollIntoView({ block: 'nearest' })
+})
+
+onMounted(async () => {
+  await registerSlideDeck(DECK_ID, slides.value, activeSlideId.value).catch(() => undefined)
+  touchRecent('slide', DECK_TITLE, props.docId)
+  persistDeckDraft(slides.value, activeSlideId.value)
+  unlistenSlides = await onSlideDeckUpdated(applyRemoteDeck)
+  window.addEventListener('keydown', onKeydown)
+  canvasEl.value?.addEventListener('wheel', onCanvasWheel, { passive: false })
+})
+
+onBeforeUnmount(() => {
+  // 防抖窗口里的最后一次改动先落盘再卸载
+  if (syncTimer) {
+    clearTimeout(syncTimer)
+    syncTimer = null
+    syncDeck()
+  }
+  unlistenSlides?.()
+  unlistenSlides = null
+  window.removeEventListener('keydown', onKeydown)
+  window.removeEventListener('pointermove', onResizeMove)
+  canvasEl.value?.removeEventListener('wheel', onCanvasWheel)
+})
+
+function setZoom(next: number): void {
+  zoom.value = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(next)))
+}
+
+/** Ctrl + 滚轮缩放画布；缩放锚定在鼠标位置，避免滚动条跳走 */
+function onCanvasWheel(event: WheelEvent): void {
+  if (!event.ctrlKey) return
+  const container = canvasEl.value
+  if (!container) return
+  event.preventDefault()
+  const previous = zoom.value
+  const next = Math.min(
+    MAX_ZOOM,
+    Math.max(MIN_ZOOM, previous + (event.deltaY > 0 ? -8 : 8)),
+  )
+  if (next === previous) return
+  const rect = container.getBoundingClientRect()
+  const pointerX = event.clientX - rect.left
+  const pointerY = event.clientY - rect.top
+  const contentX = pointerX + container.scrollLeft
+  const contentY = pointerY + container.scrollTop
+  const ratio = next / previous
+  zoom.value = next
+  void nextTick(() => {
+    container.scrollLeft = contentX * ratio - pointerX
+    container.scrollTop = contentY * ratio - pointerY
+  })
+}
+
+function onKeydown(event: KeyboardEvent): void {
+  if (showOpen.value) return
+  if (event.key !== 'Delete' && event.key !== 'Backspace') return
+  const target = event.target as HTMLElement | null
+  if (target && ['INPUT', 'TEXTAREA'].includes(target.tagName)) return
+  if (!selectedId.value && !selectedImageId.value && !selectedShapeId.value && !selectedTableId.value && !selectedChartId.value && !selectedSmartArtId.value) return
+  event.preventDefault()
+  removeSelected()
+}
+
+function selectElement(id: string): void {
+  if (editingId.value && editingId.value !== id) commitEdit()
+  selectedImageId.value = null
+  selectedShapeId.value = null
+  selectedTableId.value = null
+  selectedChartId.value = null
+  selectedSmartArtId.value = null
+  selectedId.value = id
+}
+
+function selectImage(id: string): void {
+  commitEdit()
+  selectedId.value = null
+  selectedShapeId.value = null
+  selectedTableId.value = null
+  selectedChartId.value = null
+  selectedSmartArtId.value = null
+  selectedImageId.value = id
+}
+
+function selectShape(id: string): void {
+  commitEdit()
+  selectedId.value = null
+  selectedImageId.value = null
+  selectedTableId.value = null
+  selectedChartId.value = null
+  selectedSmartArtId.value = null
+  selectedShapeId.value = id
+}
+
+function selectTable(id: string): void {
+  commitEdit()
+  selectedId.value = null
+  selectedImageId.value = null
+  selectedShapeId.value = null
+  selectedChartId.value = null
+  selectedSmartArtId.value = null
+  selectedTableId.value = id
+}
+
+function selectChart(id: string): void {
+  commitEdit()
+  selectedId.value = null
+  selectedImageId.value = null
+  selectedShapeId.value = null
+  selectedTableId.value = null
+  selectedSmartArtId.value = null
+  selectedChartId.value = id
+}
+
+function selectSmartArt(id: string): void {
+  commitEdit()
+  selectedId.value = null
+  selectedImageId.value = null
+  selectedShapeId.value = null
+  selectedTableId.value = null
+  selectedChartId.value = null
+  selectedSmartArtId.value = id
+}
+
+function onShapeDragEnd(shape: SlideShapeElement, event: unknown): void {
+  const target = (event as { target?: { x?: () => number; y?: () => number } }).target
+  if (!target?.x || !target.y) return
+  if (shape.kind === 'ellipse') {
+    shape.x = Math.round(target.x() - shape.width / 2)
+    shape.y = Math.round(target.y() - shape.height / 2)
+    return
+  }
+  if (shape.kind === 'line') {
+    shape.x = Math.round(target.x())
+    shape.y = Math.round(target.y() - shape.height / 2)
+    return
+  }
+  shape.x = Math.round(target.x())
+  shape.y = Math.round(target.y())
+}
+
+function onImageDragEnd(image: SlideImageElement, event: unknown): void {
+  const target = (event as { target?: { x?: () => number; y?: () => number } }).target
+  if (!target?.x || !target.y) return
+  image.x = Math.round(target.x())
+  image.y = Math.round(target.y())
+}
+
+function onTableDragEnd(table: SlideTableElement, event: unknown): void {
+  const target = (event as { target?: { x?: () => number; y?: () => number } }).target
+  if (!target?.x || !target.y) return
+  table.x = Math.round(target.x())
+  table.y = Math.round(target.y())
+}
+
+function onChartDragEnd(chart: SlideChartElement, event: unknown): void {
+  const target = (event as { target?: { x?: () => number; y?: () => number } }).target
+  if (!target?.x || !target.y) return
+  chart.x = Math.round(target.x())
+  chart.y = Math.round(target.y())
+}
+
+function onSmartArtDragEnd(element: SlideSmartArtElement, event: unknown): void {
+  const target = (event as { target?: { x?: () => number; y?: () => number } }).target
+  if (!target?.x || !target.y) return
+  element.x = Math.round(target.x())
+  element.y = Math.round(target.y())
+}
+
+function onDragEnd(element: SlideTextElement, event: unknown): void {
+  const target = (event as { target?: { x?: () => number; y?: () => number } }).target
+  if (!target?.x || !target.y) return
+  element.x = Math.round(target.x())
+  element.y = Math.round(target.y())
+}
+
+function addText(): void {
+  const slide = activeSlide.value
+  if (!slide) return
+  const element = createText()
+  slide.elements.push(element)
+  selectedImageId.value = null
+  selectedShapeId.value = null
+  selectedId.value = element.id
+  beginEdit(element)
+}
+
+function insertShape(kind: SlideShapeElement['kind']): void {
+  const slide = activeSlide.value
+  if (!slide) return
+  const width = kind === 'line' ? 360 : 320
+  const height = kind === 'line' ? 2 : 180
+  const shape: SlideShapeElement = {
+    id: createId('slide-shape'),
+    kind,
+    x: Math.round((CANVAS_WIDTH - width) / 2),
+    y: Math.round((CANVAS_HEIGHT - height) / 2),
+    width,
+    height,
+    fill: deckTheme.value?.accent ?? '#185abd',
+    stroke: kind === 'line' ? (deckTheme.value?.accent ?? '#185abd') : '#ffffff',
+    strokeWidth: kind === 'line' ? 2 : 1,
+    radius: 12,
+  }
+  const order = layerOrderOf(slide)
+  slide.shapes = [...(slide.shapes ?? []), shape]
+  slide.layerOrder = [...order, shape.id]
+  selectedId.value = null
+  selectedImageId.value = null
+  selectedShapeId.value = shape.id
+  selectedTableId.value = null
+}
+
+function insertTable(rows: number, cols: number): void {
+  const slide = activeSlide.value
+  if (!slide) return
+  const safeRows = Math.min(12, Math.max(2, Math.round(rows)))
+  const safeCols = Math.min(8, Math.max(1, Math.round(cols)))
+  const width = Math.min(720, safeCols * 150)
+  const height = Math.min(360, safeRows * 38)
+  const headerRow = Array.from({ length: safeCols }, (_, index) => `列 ${index + 1}`)
+  const bodyRows = Array.from({ length: safeRows - 1 }, () =>
+    Array.from({ length: safeCols }, () => ''),
+  )
+  const table: SlideTableElement = {
+    id: createId('slide-table'),
+    x: Math.round((CANVAS_WIDTH - width) / 2),
+    y: Math.round((CANVAS_HEIGHT - height) / 2),
+    width,
+    height,
+    rows: safeRows,
+    cols: safeCols,
+    cells: [headerRow, ...bodyRows],
+    header: true,
+    fontSize: 14,
+    fill: '#ffffff',
+    textColor: '#1f2328',
+    borderColor: '#d5dae1',
+    headerFill: '#eef1f6',
+    headerTextColor: '#1f2328',
+  }
+  const order = layerOrderOf(slide)
+  slide.tables = [...(slide.tables ?? []), table]
+  slide.layerOrder = [...order, table.id]
+  selectedId.value = null
+  selectedImageId.value = null
+  selectedShapeId.value = null
+  selectedTableId.value = table.id
+}
+
+function editTable(id: string): void {
+  if (!activeSlide.value?.tables?.some((table) => table.id === id)) return
+  editingTableId.value = id
+  selectedTableId.value = id
+}
+
+function saveTableEdit(cells: string[][], header: boolean): void {
+  const table = editingTable.value
+  editingTableId.value = null
+  if (!table) return
+  table.cells = cells
+  table.rows = cells.length
+  table.cols = Math.max(1, ...cells.map((row) => row.length))
+  table.header = header
+}
+
+function toggleTableHeader(event: Event): void {
+  if (!selectedTable.value) return
+  selectedTable.value.header = (event.target as HTMLInputElement).checked
+}
+
+function insertChart(kind: SlideChartElement['kind']): void {
+  const slide = activeSlide.value
+  if (!slide) return
+  const width = 620
+  const height = 340
+  const chart: SlideChartElement = {
+    id: createId('slide-chart'),
+    x: Math.round((CANVAS_WIDTH - width) / 2),
+    y: Math.round((CANVAS_HEIGHT - height) / 2),
+    width,
+    height,
+    kind,
+    title: '季度数据',
+    categories: ['Q1', 'Q2', 'Q3', 'Q4'],
+    series: [
+      { name: '收入', values: [120, 150, 180, 210] },
+      { name: '成本', values: [80, 95, 110, 130] },
+    ],
+    background: '#ffffff',
+    textColor: '#1f2328',
+    axisColor: '#8a8f99',
+    fontSize: 13,
+    legend: true,
+    stacked: false,
+    showValues: false,
+  }
+  const order = layerOrderOf(slide)
+  slide.charts = [...(slide.charts ?? []), chart]
+  slide.layerOrder = [...order, chart.id]
+  selectedId.value = null
+  selectedImageId.value = null
+  selectedShapeId.value = null
+  selectedTableId.value = null
+  selectedChartId.value = chart.id
+}
+
+function editChart(id: string): void {
+  if (!activeSlide.value?.charts?.some((chart) => chart.id === id)) return
+  editingChartId.value = id
+  selectedChartId.value = id
+}
+
+function saveChart(payload: {
+  kind: SlideChartElement['kind']
+  title: string
+  legend: boolean
+  stacked: boolean
+  showValues: boolean
+  categories: string[]
+  series: SlideChartElement['series']
+}): void {
+  const chart = editingChart.value
+  editingChartId.value = null
+  if (!chart) return
+  chart.kind = payload.kind
+  chart.title = payload.title
+  chart.legend = payload.legend
+  chart.stacked = payload.stacked
+  chart.showValues = payload.showValues
+  chart.categories = payload.categories
+  chart.series = payload.series
+}
+
+const SMARTART_DEFAULTS: Record<SlideSmartArtElement['kind'], SlideSmartArtElement['nodes']> = {
+  process: [{ title: '需求' }, { title: '方案' }, { title: '开发' }, { title: '上线' }],
+  cycle: [{ title: '计划' }, { title: '执行' }, { title: '检查' }, { title: '改进' }],
+  hierarchy: [{ title: '目标' }, { title: '产品' }, { title: '研发' }, { title: '运营' }],
+  list: [
+    { title: '背景', desc: '为什么做这件事' },
+    { title: '目标', desc: '希望达成的结果' },
+    { title: '行动', desc: '接下来怎么做' },
+  ],
+}
+
+function insertSmartArt(kind: SlideSmartArtElement['kind']): void {
+  const slide = activeSlide.value
+  if (!slide) return
+  const width = 660
+  const height = 300
+  const element: SlideSmartArtElement = {
+    id: createId('slide-smartart'),
+    x: Math.round((CANVAS_WIDTH - width) / 2),
+    y: Math.round((CANVAS_HEIGHT - height) / 2),
+    width,
+    height,
+    kind,
+    nodes: SMARTART_DEFAULTS[kind].map((node) => ({ ...node })),
+    fontSize: 14,
+  }
+  const order = layerOrderOf(slide)
+  slide.smartarts = [...(slide.smartarts ?? []), element]
+  slide.layerOrder = [...order, element.id]
+  selectedId.value = null
+  selectedImageId.value = null
+  selectedShapeId.value = null
+  selectedTableId.value = null
+  selectedChartId.value = null
+  selectedSmartArtId.value = element.id
+}
+
+function editSmartArt(id: string): void {
+  if (!activeSlide.value?.smartarts?.some((item) => item.id === id)) return
+  editingSmartArtId.value = id
+  selectedSmartArtId.value = id
+}
+
+function saveSmartArt(payload: {
+  kind: SlideSmartArtElement['kind']
+  nodes: SlideSmartArtElement['nodes']
+}): void {
+  const element = editingSmartArt.value
+  editingSmartArtId.value = null
+  if (!element) return
+  element.kind = payload.kind
+  element.nodes = payload.nodes
+}
+
+async function insertImage(): Promise<void> {
+  const slide = activeSlide.value
+  if (!slide) return
+  try {
+    const picked = await openImage()
+    if (!picked) return
+    const size = await new Promise<{ width: number; height: number }>((resolve) => {
+      const image = new window.Image()
+      image.onload = () => resolve({ width: image.naturalWidth, height: image.naturalHeight })
+      image.onerror = () => resolve({ width: 480, height: 270 })
+      image.src = picked.dataUrl
+    })
+    const width = Math.min(520, Math.max(200, size.width))
+    const height = Math.max(
+      80,
+      Math.round(width * ((size.height || 270) / (size.width || 480))),
+    )
+    const element: SlideImageElement = {
+      id: createId('slide-image'),
+      src: picked.dataUrl,
+      x: Math.round((CANVAS_WIDTH - width) / 2),
+      y: Math.round((CANVAS_HEIGHT - height) / 2),
+      width,
+      height,
+    }
+    const order = layerOrderOf(slide)
+    slide.images = [...(slide.images ?? []), element]
+    slide.layerOrder = [...order, element.id]
+    ensureImage(element.src)
+    selectedId.value = null
+    selectedImageId.value = element.id
+  } catch (error) {
+    toast.error(`插入图片失败：${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
+/** 功能区「AI 配图」：把当前页标题/要点转成英文关键词，检索并插入一张公共图库图片 */
+async function autoImageForActiveSlide(): Promise<void> {
+  const slide = activeSlide.value
+  if (!slide) return
+  if (!isTauri()) {
+    toast.info('AI 配图需要在桌面端使用')
+    return
+  }
+  if (autoImageBusy.value) return
+  autoImageBusy.value = true
+  const loading = toast.loading('正在搜索配图…', { duration: 0 })
+  try {
+    const text = [slide.title, ...slide.elements.slice(0, 3).map((element) => element.text)]
+      .filter(Boolean)
+      .join('\n')
+    const query = await suggestImageQuery(text)
+    if (!query) {
+      toast.warning('没有提炼出合适的图片关键词，请先把页面标题/要点写清楚')
+      return
+    }
+    const hits = await searchImages(query, 10)
+    const best = pickBestImage(hits)
+    if (!best) {
+      toast.warning(`没有找到“${query}”的合适图片`)
+      return
+    }
+    const image = await fetchImage(best.thumbUrl || best.url)
+    const element: SlideImageElement = {
+      id: createId('slide-image'),
+      src: image.dataUrl,
+      x: 608,
+      y: 292,
+      width: 320,
+      height: 196,
+    }
+    const order = layerOrderOf(slide)
+    slide.images = [...(slide.images ?? []), element]
+    slide.layerOrder = [...order, element.id]
+    slide.notes = [slide.notes, `图片来源：${imageCreditOf(best)}`].filter(Boolean).join('\n')
+    ensureImage(element.src)
+    selectedId.value = null
+    selectedShapeId.value = null
+    selectedImageId.value = element.id
+    toast.success(`已插入配图：${query}`)
+  } catch (error) {
+    toast.error(`搜索配图失败：${error instanceof Error ? error.message : String(error)}`)
+  } finally {
+    loading.destroy()
+    autoImageBusy.value = false
+  }
+}
+
+function removeSelected(): void {
+  const slide = activeSlide.value
+  if (!slide) return
+  if (selectedSmartArtId.value) {
+    slide.smartarts = (slide.smartarts ?? []).filter(
+      (item) => item.id !== selectedSmartArtId.value,
+    )
+    slide.layerOrder = layerOrderOf(slide)
+    selectedSmartArtId.value = null
+    return
+  }
+  if (selectedChartId.value) {
+    slide.charts = (slide.charts ?? []).filter((chart) => chart.id !== selectedChartId.value)
+    slide.layerOrder = layerOrderOf(slide)
+    selectedChartId.value = null
+    return
+  }
+  if (selectedTableId.value) {
+    slide.tables = (slide.tables ?? []).filter((table) => table.id !== selectedTableId.value)
+    slide.layerOrder = layerOrderOf(slide)
+    selectedTableId.value = null
+    return
+  }
+  if (selectedShapeId.value) {
+    slide.shapes = (slide.shapes ?? []).filter((shape) => shape.id !== selectedShapeId.value)
+    slide.layerOrder = layerOrderOf(slide)
+    selectedShapeId.value = null
+    return
+  }
+  if (selectedImageId.value) {
+    slide.images = (slide.images ?? []).filter((image) => image.id !== selectedImageId.value)
+    slide.layerOrder = layerOrderOf(slide)
+    selectedImageId.value = null
+    return
+  }
+  if (!selectedId.value) return
+  slide.elements = slide.elements.filter((element) => element.id !== selectedId.value)
+  selectedId.value = null
+  editingId.value = null
+}
+
+function setShapeFill(event: Event): void {
+  if (!selectedShape.value) return
+  selectedShape.value.fill = (event.target as HTMLInputElement).value
+}
+
+function setShapeStroke(event: Event): void {
+  if (!selectedShape.value) return
+  selectedShape.value.stroke = (event.target as HTMLInputElement).value
+}
+
+function setAssetOpacity(event: Event): void {
+  const value = Number((event.target as HTMLInputElement).value) / 100
+  if (selectedShape.value) selectedShape.value.opacity = value
+  else if (selectedImage.value) selectedImage.value.opacity = value
+}
+
+/** 跨形状/图片调整绘制顺序：+1 向后画（更靠上），-1 向前画 */
+function moveAsset(delta: number): void {
+  const slide = activeSlide.value
+  const box = selectedAssetBox.value
+  if (!slide || !box) return
+  const assets = orderedAssets(slide)
+  const index = assets.findIndex((asset) => asset.item.id === box.item.id)
+  const target = index + delta
+  if (index < 0 || target < 0 || target >= assets.length) return
+  const current = assets[index]
+  assets[index] = assets[target]
+  assets[target] = current
+  slide.layerOrder = assets.map((asset) => asset.item.id)
+}
+
+async function replaceSelectedImage(): Promise<void> {
+  const image = selectedImage.value
+  if (!image) return
+  try {
+    const picked = await openImage()
+    if (!picked) return
+    image.src = picked.dataUrl
+    ensureImage(image.src)
+  } catch (error) {
+    toast.error(`替换图片失败：${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
+function beginEdit(element: SlideTextElement): void {
+  selectedImageId.value = null
+  selectedShapeId.value = null
+  selectedId.value = element.id
+  editingId.value = element.id
+  editingText.value = element.text
+  void nextTick(() => {
+    inlineRef.value?.focus()
+    inlineRef.value?.select()
+  })
+}
+
+function commitEdit(): void {
+  const element = editingElement.value
+  if (element) element.text = editingText.value
+  editingId.value = null
+}
+
+function cancelEdit(): void {
+  editingId.value = null
+  editingText.value = ''
+}
+
+function formatSelected(patch: Partial<SlideTextElement>): void {
+  if (!selectedElement.value) return
+  Object.assign(selectedElement.value, patch)
+}
+
+function addSlide(): void {
+  const slide = createSlide(slides.value.length + 1)
+  slides.value.push(slide)
+  activeSlideId.value = slide.id
+  selectedId.value = null
+  selectedImageId.value = null
+  selectedShapeId.value = null
+  editingId.value = null
+}
+
+function removeSlide(): void {
+  if (slides.value.length <= 1) return
+  const index = slides.value.findIndex((slide) => slide.id === activeSlideId.value)
+  if (index < 0) return
+  slides.value.splice(index, 1)
+  const next = slides.value[Math.max(0, index - 1)]
+  if (next) {
+    activeSlideId.value = next.id
+    selectedId.value = null
+    selectedImageId.value = null
+    selectedShapeId.value = null
+    editingId.value = null
+  }
+}
+
+function selectSlide(id: string): void {
+  commitEdit()
+  activeSlideId.value = id
+  selectedId.value = null
+  selectedImageId.value = null
+  selectedShapeId.value = null
+  editingId.value = null
+}
+
+function prevSlide(): void {
+  if (canPrev.value) selectSlide(slides.value[activeIndex.value - 1].id)
+}
+
+function nextSlide(): void {
+  if (canNext.value) selectSlide(slides.value[activeIndex.value + 1].id)
+}
+
+function copySelected(cut = false): void {
+  const element = selectedElement.value
+  if (!element) return
+  clipboardElement.value = JSON.parse(JSON.stringify(element)) as SlideTextElement
+  if (cut) removeSelected()
+}
+
+function pasteElement(): void {
+  const source = clipboardElement.value
+  const slide = activeSlide.value
+  if (!source || !slide) return
+  const element: SlideTextElement = {
+    ...JSON.parse(JSON.stringify(source)),
+    id: createId('slide-text'),
+    x: source.x + 24,
+    y: source.y + 24,
+  }
+  slide.elements.push(element)
+  clipboardElement.value = { ...source, x: element.x, y: element.y }
+  selectedId.value = element.id
+}
+
+function applyBackground(color: string, all: boolean): void {
+  const targets = all ? slides.value : activeSlide.value ? [activeSlide.value] : []
+  for (const slide of targets) {
+    slide.background = color
+    // 深色背景自动把文字切到浅色；浅色背景只把浅色文字切回深色，保留自定义颜色
+    if (color === '#0f172a') {
+      slide.elements.forEach((element) => (element.fill = '#f8fafc'))
+    } else {
+      slide.elements.forEach((element) => {
+        if (element.fill === '#f8fafc' || element.fill === '#ffffff') element.fill = '#171717'
+      })
+    }
+  }
+}
+
+/** 向导选择的主题：覆盖当前 deck，后续 Agent 生成的新页也按这个主题补齐 */
+function applyDeckTheme(theme: SlideTheme): void {
+  deckTheme.value = theme
+  for (const slide of slides.value) {
+    slide.background = theme.background
+    slide.elements.forEach((element) => (element.fill = theme.text))
+  }
+}
+
+function applyThemeToRemote(list: SlidePage[]): void {
+  const theme = deckTheme.value
+  if (!theme) return
+  const titleFont = theme.titleFont ? slideFontStack(theme.titleFont) : ''
+  const bodyFont = theme.bodyFont ? slideFontStack(theme.bodyFont) : ''
+  for (const slide of list) {
+    if (!slide.background || slide.background === '#ffffff') slide.background = theme.background
+    for (const element of slide.elements) {
+      if (element.fill === '#171717' || element.fill === '#1f2328' || element.fill === '#ffffff') {
+        element.fill = theme.text
+      }
+      if ((titleFont || bodyFont) && (!element.fontFamily || element.fontFamily === 'Arial')) {
+        element.fontFamily =
+          element.fontSize >= 30 ? titleFont || bodyFont : bodyFont || titleFont
+      }
+    }
+  }
+}
+
+/** 问卷提交后：优先用 LLM 规划的 DeckSpec，失败时用本地模板骨架，再让 Agent 补全文案 */
+async function generateDeckFromWizard(
+  result: SlideWizardResult,
+  spec?: DeckSpec | null,
+): Promise<void> {
+  const theme = spec?.theme ?? result.theme
+  applyDeckTheme(theme)
+  const built = spec ? buildDeckFromSpec(spec) : buildDeckFromBrief(result)
+  const qc = qcSlidePages(built)
+  const pages = qc.pages
+  const first = pages[0]
+  slides.value = pages
+  activeSlideId.value = first?.id ?? ''
+  selectedId.value = null
+  selectedImageId.value = null
+  selectedShapeId.value = null
+  editingId.value = null
+  ensureSlideImages(pages)
+  if (first) {
+    await updateSlideDeck(DECK_ID, pages, first.id).catch(() => undefined)
+    persistDeckDraft(pages, first.id)
+    touchRecent('slide', DECK_TITLE, props.docId)
+  }
+  if (qc.fixes > 0) toast.info(`已自动修正 ${qc.fixes} 处排版`)
+}
+
+function startShow(from: 'current' | 'first'): void {
+  if (slides.value.length === 0) return
+  showIndex.value =
+    from === 'first' ? 0 : Math.max(0, slides.value.findIndex((slide) => slide.id === activeSlideId.value))
+  showOpen.value = true
+}
+
+function handleAiRequest(instruction: string): void {
+  void aiPanelRef.value?.runSlideAction(instruction)
+}
+
+function openAiPanel(): void {
+  aiPanelRef.value?.focusPrompt()
+}
+
+function locate(slideId: string, elementId: string): void {
+  activeSlideId.value = slideId
+  selectedId.value = elementId
+}
+
+async function exportPptx(): Promise<void> {
+  if (exporting.value) return
+  exporting.value = true
+  try {
+    const pptx = new pptxgen()
+    pptx.layout = 'LAYOUT_16x9'
+    for (const page of slides.value) {
+      const slide = pptx.addSlide()
+      slide.background = { color: (page.background || '#ffffff').replace('#', '') }
+      for (const asset of orderedAssets(page)) {
+        if (asset.kind === 'shape') {
+          const shape = asShape(asset)
+          const box = {
+            x: (shape.x / CANVAS_WIDTH) * 10,
+            y: (shape.y / CANVAS_HEIGHT) * 5.625,
+            w: (shape.width / CANVAS_WIDTH) * 10,
+            h: (shape.height / CANVAS_HEIGHT) * 5.625,
+          }
+          if (shape.kind === 'line') {
+            slide.addShape(pptx.ShapeType.line, {
+              ...box,
+              line: { color: (shape.stroke || shape.fill).replace('#', ''), width: shape.strokeWidth ?? 2 },
+            })
+          } else {
+            const type =
+              shape.kind === 'ellipse'
+                ? pptx.ShapeType.ellipse
+                : shape.kind === 'roundRect'
+                  ? pptx.ShapeType.roundRect
+                  : pptx.ShapeType.rect
+            slide.addShape(type, {
+              ...box,
+              fill: {
+                color: shape.fill.replace('#', ''),
+                transparency: Math.round((1 - (shape.opacity ?? 1)) * 100),
+              },
+              line: shape.stroke
+                ? { color: shape.stroke.replace('#', ''), width: shape.strokeWidth ?? 1 }
+                : { color: 'FFFFFF', width: 0 },
+            })
+          }
+        } else if (asset.kind === 'image') {
+          const image = asImage(asset)
+          const w = (image.width / CANVAS_WIDTH) * 10
+          const h = (image.height / CANVAS_HEIGHT) * 5.625
+          slide.addImage({
+            data: image.src,
+            x: (image.x / CANVAS_WIDTH) * 10,
+            y: (image.y / CANVAS_HEIGHT) * 5.625,
+            w,
+            h,
+            sizing: { type: 'cover', w, h },
+            transparency: Math.round((1 - (image.opacity ?? 1)) * 100),
+          })
+        } else if (asset.kind === 'table') {
+          const table = asTable(asset)
+          const fill = (table.fill ?? '#ffffff').replace('#', '')
+          const textColor = (table.textColor ?? '#1f2328').replace('#', '')
+          const borderColor = (table.borderColor ?? '#d5dae1').replace('#', '')
+          const headerFill = (table.headerFill ?? '#eef1f6').replace('#', '')
+          const rows = table.cells.map((row, rowIndex) =>
+            row.map((text) => ({
+              text,
+              options: {
+                bold: Boolean(table.header) && rowIndex === 0,
+                fill: { color: Boolean(table.header) && rowIndex === 0 ? headerFill : fill },
+                color: textColor,
+                fontSize: table.fontSize ?? 14,
+                border: { type: 'solid' as const, color: borderColor, pt: 1 },
+                valign: 'middle' as const,
+              },
+            })),
+          )
+          slide.addTable(rows, {
+            x: (table.x / CANVAS_WIDTH) * 10,
+            y: (table.y / CANVAS_HEIGHT) * 5.625,
+            w: (table.width / CANVAS_WIDTH) * 10,
+            h: (table.height / CANVAS_HEIGHT) * 5.625,
+            colW: Array.from({ length: table.cols }, () => (table.width / CANVAS_WIDTH) * 10 / table.cols),
+            rowH: Array.from({ length: table.rows }, () => (table.height / CANVAS_HEIGHT) * 5.625 / table.rows),
+            border: { type: 'solid', color: borderColor, pt: 1 },
+            fill: { color: fill },
+            color: textColor,
+            fontSize: table.fontSize ?? 14,
+            valign: 'middle',
+          })
+        } else if (asset.kind === 'chart') {
+          const chart = asChart(asset)
+          const type =
+            chart.kind === 'pie'
+              ? pptx.ChartType.pie
+              : chart.kind === 'line'
+                ? pptx.ChartType.line
+                : pptx.ChartType.bar
+          const data = chart.series.map((series) => ({
+            name: series.name,
+            labels: chart.categories,
+            values: series.values,
+          }))
+          slide.addChart(type, data, {
+            x: (chart.x / CANVAS_WIDTH) * 10,
+            y: (chart.y / CANVAS_HEIGHT) * 5.625,
+            w: (chart.width / CANVAS_WIDTH) * 10,
+            h: (chart.height / CANVAS_HEIGHT) * 5.625,
+            showTitle: Boolean(chart.title?.trim()),
+            title: chart.title,
+            showLegend: chart.legend !== false,
+            chartColors: (chart.colors ?? CHART_PALETTE).map((color) => color.replace('#', '')),
+            catAxisLabelColor: (chart.axisColor ?? '#8a8f99').replace('#', ''),
+            valAxisLabelColor: (chart.axisColor ?? '#8a8f99').replace('#', ''),
+            dataLabelColor: (chart.textColor ?? '#1f2328').replace('#', ''),
+            showSerName: chart.kind !== 'pie',
+            showPercent: chart.kind === 'pie',
+            showValue: chart.showValues === true,
+            barGrouping: chart.stacked ? 'stacked' : 'clustered',
+            border: { type: 'solid', color: 'E3E6EA', pt: 1 },
+          })
+        } else {
+          const element = asSmartArt(asset)
+          const layout = smartartLayout(element)
+          const toX = (x: number) => ((element.x + x) / CANVAS_WIDTH) * 10
+          const toY = (y: number) => ((element.y + y) / CANVAS_HEIGHT) * 5.625
+          const toW = (w: number) => (w / CANVAS_WIDTH) * 10
+          const toH = (h: number) => (h / CANVAS_HEIGHT) * 5.625
+          for (const rect of layout.rects) {
+            slide.addShape(
+              rect.radius > 0 ? pptx.ShapeType.roundRect : pptx.ShapeType.rect,
+              {
+                x: toX(rect.x),
+                y: toY(rect.y),
+                w: toW(rect.width),
+                h: toH(rect.height),
+                fill: { color: rect.fill.replace('#', '') },
+                line: rect.stroke
+                  ? { color: rect.stroke.replace('#', ''), width: rect.strokeWidth ?? 1 }
+                  : { color: rect.fill.replace('#', ''), width: 0 },
+              },
+            )
+          }
+          for (const line of layout.lines) {
+            if (line.points.length < 4) continue
+            const x1 = line.points[0]
+            const y1 = line.points[1]
+            const x2 = line.points[line.points.length - 2]
+            const y2 = line.points[line.points.length - 1]
+            slide.addShape(pptx.ShapeType.line, {
+              x: toX(Math.min(x1, x2)),
+              y: toY(Math.min(y1, y2)),
+              w: toW(Math.abs(x2 - x1)),
+              h: toH(Math.abs(y2 - y1)),
+              line: {
+                color: line.stroke.replace('#', ''),
+                width: line.strokeWidth,
+                dashType: line.dash ? 'dash' : 'solid',
+              },
+            })
+          }
+          for (const text of layout.texts) {
+            slide.addText(text.text, {
+              x: toX(text.x),
+              y: toY(text.y),
+              w: toW(text.width),
+              h: toH(text.fontSize * 1.5),
+              fontSize: text.fontSize,
+              color: text.fill.replace('#', ''),
+              bold: Boolean(text.bold),
+              align: text.align ?? 'left',
+              valign: 'top',
+              fontFace: 'Arial',
+            })
+          }
+        }
+      }
+      for (const element of page.elements) {
+        slide.addText(element.text, {
+          x: (element.x / CANVAS_WIDTH) * 10,
+          y: (element.y / CANVAS_HEIGHT) * 5.625,
+          w: (element.width / CANVAS_WIDTH) * 10,
+          h: Math.max(0.3, (element.fontSize * 1.5) / CANVAS_HEIGHT * 5.625),
+          fontSize: element.fontSize,
+          color: element.fill.replace('#', ''),
+          fontFace: slideFontFace(element.fontFamily),
+          bold: Boolean(element.bold),
+          italic: Boolean(element.italic),
+          underline: element.underline ? { style: 'sng' } : undefined,
+          align: element.align ?? 'left',
+          valign: 'top',
+        })
+      }
+      if (page.notes?.trim()) slide.addNotes(page.notes)
+    }
+    const output = await pptx.write({ outputType: 'blob' })
+    const blob =
+      output instanceof Blob
+        ? output
+        : new Blob([output as ArrayBuffer], {
+            type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+          })
+    const saved = await saveBlob(blob, '演示文稿.pptx')
+    if (saved) toast.success('已导出 PPT')
+  } catch (error) {
+    toast.error(`导出失败：${error instanceof Error ? error.message : String(error)}`)
+  } finally {
+    exporting.value = false
+  }
+}
+</script>
+
+<template>
+  <section class="flex min-h-0 flex-1 flex-col bg-surface-app">
+    <SlideRibbon
+      :slides="slides"
+      :selected="selectedElement"
+      :exporting="exporting"
+      :zoom="zoom"
+      :show-notes="showNotes"
+      @export="exportPptx"
+      @ai-request="handleAiRequest"
+      @open-ai="openAiPanel"
+      @add-slide="addSlide"
+      @add-text="addText"
+      @add-image="insertImage"
+      @auto-image="autoImageForActiveSlide"
+      @add-shape="insertShape"
+      @add-table="insertTable"
+      @add-chart="insertChart"
+      @add-smartart="insertSmartArt"
+      @start-show="startShow"
+      @copy="copySelected(false)"
+      @cut="copySelected(true)"
+      @paste="pasteElement"
+      @locate="locate"
+      @format="formatSelected"
+      @update:zoom="zoom = $event"
+      @update:show-notes="showNotes = $event"
+      @apply-background="applyBackground"
+    />
+
+    <div class="flex min-h-0 flex-1">
+      <OfficeAiPanel ref="aiPanelRef" mode="slide" side="left" :slide-deck-handler="generateDeckFromWizard" />
+
+      <div class="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div class="flex min-h-0 flex-1">
+          <!-- 缩略图 -->
+          <aside class="slide-thumbs">
+            <div ref="thumbListRef" class="thumb-list flex min-h-0 flex-1 flex-col items-center gap-1.5 overflow-y-auto p-2">
+              <button
+                v-for="(page, index) in slides"
+                :key="page.id"
+                class="thumb"
+                :class="{ active: page.id === activeSlideId }"
+                @click="selectSlide(page.id)"
+              >
+                <div class="thumb-frame">
+                  <SlidePreview :slide="page" :width="88" />
+                  <span class="thumb-num">{{ index + 1 }}</span>
+                </div>
+              </button>
+            </div>
+            <div class="thumb-footer">
+              <button class="thumb-footer-btn" :disabled="slides.length <= 1" title="删除当前页" @click="removeSlide">
+                <Trash2 class="h-3.5 w-3.5" />
+                删除
+              </button>
+              <button class="thumb-footer-btn" title="新建幻灯片" @click="addSlide">
+                <Plus class="h-3.5 w-3.5" />
+                新建
+              </button>
+            </div>
+          </aside>
+
+          <!-- 画布 + 备注 -->
+          <div class="flex min-h-0 min-w-0 flex-1 flex-col">
+            <div v-if="selectedAssetBox" class="asset-bar">
+              <span class="asset-title">{{ selectedAssetBox.kind === 'shape' ? '形状' : selectedAssetBox.kind === 'table' ? '表格' : selectedAssetBox.kind === 'chart' ? '图表' : selectedAssetBox.kind === 'smartart' ? 'SmartArt' : '图片' }}</span>
+              <template v-if="selectedShape">
+                <label class="asset-color">
+                  填充
+                  <input type="color" :value="selectedShape.fill" @input="setShapeFill" />
+                </label>
+                <label class="asset-color">
+                  描边
+                  <input type="color" :value="selectedShape.stroke ?? '#ffffff'" @input="setShapeStroke" />
+                </label>
+              </template>
+              <template v-else-if="selectedImage">
+                <button class="asset-btn" @click="replaceSelectedImage">替换图片</button>
+              </template>
+              <template v-else-if="selectedTable">
+                <button class="asset-btn" @click="editTable(selectedTable.id)">编辑内容</button>
+                <label class="asset-check">
+                  <input type="checkbox" :checked="selectedTable.header" @change="toggleTableHeader" />
+                  首行表头
+                </label>
+              </template>
+              <template v-else-if="selectedChart">
+                <button class="asset-btn" @click="editChart(selectedChart.id)">编辑数据</button>
+              </template>
+              <template v-else-if="selectedSmartArt">
+                <button class="asset-btn" @click="editSmartArt(selectedSmartArt.id)">编辑内容</button>
+              </template>
+              <label v-if="selectedShape || selectedImage" class="asset-opacity">
+                透明度
+                <input
+                  type="range"
+                  min="20"
+                  max="100"
+                  step="5"
+                  :value="Math.round((selectedShape?.opacity ?? selectedImage?.opacity ?? 1) * 100)"
+                  @input="setAssetOpacity"
+                />
+              </label>
+              <span class="flex-1" />
+              <button class="asset-btn" @click="moveAsset(-1)">下移一层</button>
+              <button class="asset-btn" @click="moveAsset(1)">上移一层</button>
+              <button class="asset-btn danger" @click="removeSelected">删除</button>
+            </div>
+            <div ref="canvasEl" class="slide-canvas" @click.self="selectedId = null; selectedImageId = null; selectedShapeId = null; selectedTableId = null; selectedChartId = null; selectedSmartArtId = null; commitEdit()">
+              <div class="slide-paper" :style="slideWrapperStyle">
+                <Stage :config="stageConfig">
+                  <Layer>
+                    <Rect :config="backgroundConfig" />
+                    <template v-for="asset in activeAssets" :key="`${asset.kind}:${asset.item.id}`">
+                      <template v-if="asset.kind === 'shape'">
+                        <Ellipse
+                          v-if="asShape(asset).kind === 'ellipse'"
+                          :config="shapeConfig(asShape(asset))"
+                          @click="selectShape(asset.item.id)"
+                          @dragend="onShapeDragEnd(asShape(asset), $event)"
+                        />
+                        <Line
+                          v-else-if="asShape(asset).kind === 'line'"
+                          :config="shapeConfig(asShape(asset))"
+                          @click="selectShape(asset.item.id)"
+                          @dragend="onShapeDragEnd(asShape(asset), $event)"
+                        />
+                        <Rect
+                          v-else
+                          :config="shapeConfig(asShape(asset))"
+                          @click="selectShape(asset.item.id)"
+                          @dragend="onShapeDragEnd(asShape(asset), $event)"
+                        />
+                        <Rect
+                          v-if="selectedShapeId === asset.item.id"
+                          :config="shapeSelectionConfig(asShape(asset))"
+                        />
+                      </template>
+                      <template v-else-if="asset.kind === 'image'">
+                        <KonvaImage
+                          :config="imageConfig(asImage(asset))"
+                          @click="selectImage(asset.item.id)"
+                          @dragend="onImageDragEnd(asImage(asset), $event)"
+                        />
+                        <Rect
+                          v-if="selectedImageId === asset.item.id"
+                          :config="imageSelectionConfig(asImage(asset))"
+                        />
+                      </template>
+                      <template v-else-if="asset.kind === 'table'">
+                        <Group
+                          :config="tableGroupConfig(asTable(asset))"
+                          @click="selectTable(asset.item.id)"
+                          @dblclick="editTable(asset.item.id)"
+                          @dragend="onTableDragEnd(asTable(asset), $event)"
+                        >
+                          <template v-for="cell in tableCellViews(asTable(asset))" :key="cell.key">
+                            <Rect :config="cell.rect" />
+                            <KonvaText :config="cell.text" />
+                          </template>
+                        </Group>
+                        <Rect
+                          v-if="selectedTableId === asset.item.id"
+                          :config="tableSelectionConfig(asTable(asset))"
+                        />
+                      </template>
+                      <template v-else-if="asset.kind === 'chart'">
+                        <SlideChart
+                          :chart="asChart(asset)"
+                          @select="selectChart(asset.item.id)"
+                          @edit="editChart(asset.item.id)"
+                          @dragend="onChartDragEnd(asChart(asset), $event)"
+                        />
+                        <Rect
+                          v-if="selectedChartId === asset.item.id"
+                          :config="chartSelectionConfig(asChart(asset))"
+                        />
+                      </template>
+                      <template v-else>
+                        <SlideSmartArt
+                          :element="asSmartArt(asset)"
+                          @select="selectSmartArt(asset.item.id)"
+                          @edit="editSmartArt(asset.item.id)"
+                          @dragend="onSmartArtDragEnd(asSmartArt(asset), $event)"
+                        />
+                        <Rect
+                          v-if="selectedSmartArtId === asset.item.id"
+                          :config="smartArtSelectionConfig(asSmartArt(asset))"
+                        />
+                      </template>
+                    </template>
+                    <template v-for="element in activeSlide?.elements ?? []" :key="element.id">
+                      <Rect
+                        v-if="selectedId === element.id"
+                        :config="selectionConfig(element)"
+                      />
+                      <KonvaText
+                        v-if="editingId !== element.id"
+                        :config="textConfig(element)"
+                        @click="selectElement(element.id)"
+                        @dblclick="beginEdit(element)"
+                        @dragend="onDragEnd(element, $event)"
+                      />
+                    </template>
+                  </Layer>
+                </Stage>
+
+                <div
+                  v-if="selectedAssetBox"
+                  class="resize-frame"
+                  :style="{
+                    left: `${selectedAssetBox.x * scale}px`,
+                    top: `${selectedAssetBox.y * scale}px`,
+                    width: `${selectedAssetBox.width * scale}px`,
+                    height: `${selectedAssetBox.height * scale}px`,
+                  }"
+                >
+                  <span
+                    v-for="corner in ['nw', 'ne', 'sw', 'se'] as const"
+                    :key="corner"
+                    class="resize-handle"
+                    :class="corner"
+                    @pointerdown.stop.prevent="startResize(corner, $event)"
+                  />
+                </div>
+
+                <textarea
+                  v-if="editingElement"
+                  ref="inlineRef"
+                  v-model="editingText"
+                  class="inline-editor"
+                  :style="inlineStyle"
+                  @click.stop
+                  @blur="commitEdit"
+                  @keydown.enter.exact.prevent="commitEdit"
+                  @keydown.esc.prevent="cancelEdit"
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div v-if="showNotes" class="notes-bar">
+          <span class="notes-label">
+            <StickyNote class="h-3.5 w-3.5" />
+            备注
+          </span>
+          <textarea
+            class="notes-input"
+            :value="activeSlide?.notes ?? ''"
+            placeholder="单击此处添加演讲者备注（随文档保存进 pptx）"
+            @input="activeSlide && (activeSlide.notes = ($event.target as HTMLTextAreaElement).value)"
+          />
+        </div>
+
+        <!-- 状态栏 -->
+        <footer class="status-bar">
+          <span class="tnum">
+            幻灯片 {{ Math.max(1, activeIndex + 1) }} / {{ slides.length }}
+          </span>
+          <span class="flex-1" />
+          <button class="status-btn" :class="{ active: showNotes }" title="显示 / 隐藏备注" @click="showNotes = !showNotes">
+            <StickyNote class="h-3.5 w-3.5" />
+            备注
+          </button>
+          <button class="status-btn" title="从当前页开始放映" @click="startShow('current')">
+            <Play class="h-3.5 w-3.5" />
+            放映
+          </button>
+          <button class="status-btn" title="上一页" :disabled="!canPrev" @click="prevSlide">
+            <ChevronLeft class="h-3.5 w-3.5" />
+          </button>
+          <button class="status-btn" title="下一页" :disabled="!canNext" @click="nextSlide">
+            <ChevronRight class="h-3.5 w-3.5" />
+          </button>
+          <div class="zoom">
+            <button class="zoom-btn" title="缩小" @click="setZoom(zoom - 10)">−</button>
+            <input v-model.number="zoom" type="range" min="30" max="200" step="1" class="zoom-range" aria-label="缩放" />
+            <button class="zoom-btn" title="放大" @click="setZoom(zoom + 10)">＋</button>
+            <span class="tnum zoom-value">{{ zoom }}%</span>
+          </div>
+        </footer>
+      </div>
+    </div>
+
+    <SlideSmartArtEditor
+      v-if="editingSmartArt"
+      :element="editingSmartArt"
+      @save="saveSmartArt"
+      @cancel="editingSmartArtId = null"
+    />
+
+    <SlideChartEditor
+      v-if="editingChart"
+      :chart="editingChart"
+      @save="saveChart"
+      @cancel="editingChartId = null"
+    />
+
+    <SlideTableEditor
+      v-if="editingTable"
+      :table="editingTable"
+      @save="saveTableEdit"
+      @cancel="editingTableId = null"
+    />
+
+    <SlideShow
+      v-if="showOpen"
+      :slides="slides"
+      :start-index="showIndex"
+      @close="showOpen = false"
+    />
+  </section>
+</template>
+
+<style scoped>
+.slide-thumbs {
+  display: flex;
+  width: 112px;
+  flex-shrink: 0;
+  flex-direction: column;
+  border-right: 1px solid #d9dde3;
+  background: #f0f1f3;
+}
+
+/* 缩略图列：隐藏滚动条外观，同时避免出现横向滚动条 */
+.thumb-list {
+  overflow-x: hidden;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.thumb-list::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.thumb {
+  position: relative;
+  display: block;
+  width: 96px;
+  flex-shrink: 0;
+  cursor: pointer;
+  border: 2px solid transparent;
+  border-radius: 4px;
+  padding: 2px;
+  background: transparent;
+}
+
+.thumb-frame {
+  position: relative;
+  width: 88px;
+}
+
+.thumb.active {
+  border-color: #e34234;
+}
+
+.thumb-num {
+  position: absolute;
+  left: 3px;
+  bottom: 3px;
+  border-radius: 2px;
+  background: rgb(255 255 255 / 90%);
+  padding: 0 3px;
+  font-size: 10px;
+  line-height: 14px;
+  color: #4b5057;
+}
+
+.thumb-footer {
+  display: flex;
+  flex-shrink: 0;
+  border-top: 1px solid #d9dde3;
+  height: 30px;
+}
+
+.thumb-footer-btn {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  font-size: 11px;
+  color: #4b5057;
+  cursor: pointer;
+}
+
+.thumb-footer-btn:hover:not(:disabled) {
+  background: #e7e9ed;
+  color: #185abd;
+}
+
+.thumb-footer-btn:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
+.slide-canvas {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  align-items: flex-start;
+  justify-content: center;
+  overflow: auto;
+  background: #d9dde3;
+  padding: 28px;
+}
+
+.asset-bar {
+  display: flex;
+  height: 34px;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 10px;
+  border-bottom: 1px solid #e1e4e8;
+  background: #fff;
+  padding: 0 10px;
+  font-size: 11.5px;
+  color: #4b5057;
+}
+
+.asset-title {
+  font-weight: 600;
+  color: #232528;
+}
+
+.asset-color {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.asset-color input[type='color'] {
+  width: 24px;
+  height: 20px;
+  border: 1px solid #d0d3d8;
+  border-radius: 3px;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+.asset-check {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.asset-check input {
+  accent-color: #185abd;
+}
+
+.asset-btn {
+  height: 24px;
+  border: 1px solid #e3e6ea;
+  border-radius: 4px;
+  background: #fff;
+  padding: 0 8px;
+  font-size: 11.5px;
+  color: #4b5057;
+  cursor: pointer;
+}
+
+.asset-btn:hover {
+  border-color: #185abd;
+  color: #185abd;
+}
+
+.asset-btn.danger {
+  color: #b42318;
+}
+
+.asset-btn.danger:hover {
+  border-color: #b42318;
+  color: #b42318;
+}
+
+.asset-opacity {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.asset-opacity input[type='range'] {
+  width: 80px;
+  height: 3px;
+  cursor: pointer;
+  accent-color: #185abd;
+}
+
+.slide-paper {
+  position: relative;
+  flex-shrink: 0;
+  background: #fff;
+  box-shadow:
+    0 2px 6px rgb(0 0 0 / 22%),
+    0 10px 30px rgb(0 0 0 / 12%);
+}
+
+.inline-editor {
+  position: absolute;
+  z-index: 5;
+  resize: none;
+  overflow: hidden;
+  border: 1px solid #185abd;
+  border-radius: 2px;
+  background: rgb(255 255 255 / 92%);
+  padding: 2px 3px;
+  line-height: 1.25;
+  outline: none;
+}
+
+.resize-frame {
+  position: absolute;
+  z-index: 6;
+  pointer-events: none;
+}
+
+.resize-handle {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  border: 1px solid #185abd;
+  border-radius: 2px;
+  background: #fff;
+  pointer-events: auto;
+}
+
+.resize-handle.nw {
+  top: -4px;
+  left: -4px;
+  cursor: nwse-resize;
+}
+
+.resize-handle.ne {
+  top: -4px;
+  right: -4px;
+  cursor: nesw-resize;
+}
+
+.resize-handle.sw {
+  bottom: -4px;
+  left: -4px;
+  cursor: nesw-resize;
+}
+
+.resize-handle.se {
+  right: -4px;
+  bottom: -4px;
+  cursor: nwse-resize;
+}
+
+.notes-bar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: stretch;
+  gap: 8px;
+  border-top: 1px solid #d9dde3;
+  background: #fff;
+  padding: 8px 12px;
+}
+
+.notes-label {
+  display: flex;
+  width: 52px;
+  flex-shrink: 0;
+  align-items: flex-start;
+  gap: 4px;
+  padding-top: 4px;
+  font-size: 11px;
+  color: #6b7077;
+}
+
+.notes-input {
+  min-height: 46px;
+  flex: 1;
+  resize: none;
+  border: none;
+  background: transparent;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: #3a3d42;
+  outline: none;
+}
+
+.notes-input::placeholder {
+  color: #9aa0a8;
+}
+
+.status-bar {
+  display: flex;
+  height: 28px;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  border-top: 1px solid #d9dde3;
+  background: #f3f4f6;
+  padding: 0 10px;
+  font-size: 11.5px;
+  color: #5c6067;
+}
+
+.status-btn {
+  display: inline-flex;
+  height: 22px;
+  align-items: center;
+  gap: 3px;
+  border-radius: 4px;
+  padding: 0 6px;
+  font-size: 11px;
+  color: #5c6067;
+  cursor: pointer;
+}
+
+.status-btn:hover {
+  background: #e5e7eb;
+  color: #232528;
+}
+
+.status-btn.active {
+  color: #185abd;
+}
+
+.status-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.zoom {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 8px;
+}
+
+.zoom-btn {
+  display: flex;
+  height: 20px;
+  width: 20px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 3px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.zoom-btn:hover {
+  background: #e5e7eb;
+}
+
+.zoom-range {
+  width: 110px;
+  height: 3px;
+  cursor: pointer;
+  accent-color: #8a8886;
+}
+
+.zoom-value {
+  min-width: 36px;
+  text-align: right;
+}
+</style>

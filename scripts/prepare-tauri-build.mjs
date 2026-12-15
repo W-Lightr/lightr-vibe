@@ -7,32 +7,29 @@
  *   2. `browser-agent/build.mjs --check`：校验隔离世界脚本包未漂移
  *      （vendored Playwright 哈希 + bundle 与提交版本逐字节一致）。
  *   3. `pnpm build`：生成前端产物（Tauri `frontendDist` 指向 ../dist）。
- *   4. `cargo build --release --bin lightr-ask-mcp --bin lightr-browser-mcp`：
- *      同时编译两个伴生 MCP 进程；CI 交叉编译时由 LIGHTR_TARGET_TRIPLE
- *      指定目标三元组。
+ *   4. `cargo build --release --bin lightr-ask-mcp ...`：编译四个伴生 MCP
+ *      进程（ask / browser / kb / office）；CI 交叉编译时由
+ *      LIGHTR_TARGET_TRIPLE 指定目标三元组。
  *   5. Windows 本地构建时依次运行 ask 与 browser 的 smoke 测试，确认伴生
  *      进程可正常响应；任一失败即退出。
  *
- * 伴生进程是同一个 Cargo 包里的另外两个 `[[bin]]`，Tauri CLI 会自动把它们作为
- * external binary 打进安装包（Windows 安装目录 / macOS Contents/MacOS /
- * Linux usr/bin），运行时由 `ask_bin_path` / `browser_bin_path` 优先在主程序
- * 同目录查找。
- *
- * 因此这里不再复制到 `src-tauri/binaries`，也不使用 bundle.resources：
- * tauri-build 会在编译期校验 resources 路径，而本脚本的 cargo build 发生在
- * 伴生进程生成之前，干净工作区会直接构建失败。
+ * 伴生进程是同一个 Cargo 包里的另外四个 `[[bin]]`。Tauri 只会打包
+ * `bundle.externalBin` 显式列出的文件，因此这里必须把编译产物复制到
+ * `src-tauri/binaries/<name>-<target-triple>[.exe]`，再由 tauri.conf.json
+ * 的 externalBin 打进安装包（Windows 安装目录 / macOS Contents/MacOS /
+ * Linux usr/bin）。运行时由 `*_bin_path` 优先在主程序同目录查找。
  */
 
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tauriDir = path.join(projectRoot, 'src-tauri');
 
-function run(command, args, { cwd = projectRoot } = {}) {
-  const result = spawnSync(command, args, { cwd, stdio: 'inherit' });
+function run(command, args, { cwd = projectRoot, env = process.env } = {}) {
+  const result = spawnSync(command, args, { cwd, stdio: 'inherit', env });
   if (result.error) {
     console.error(`[prepare] 无法启动 ${command}: ${result.error.message}`);
     process.exit(1);
@@ -92,21 +89,47 @@ const cargoArgs = [
   'lightr-browser-mcp',
   '--bin',
   'lightr-kb-mcp',
+  '--bin',
+  'lightr-office-mcp',
 ];
 if (triple) {
   cargoArgs.push('--target', triple);
 }
-run('cargo', cargoArgs, { cwd: tauriDir });
+// 编译伴生进程时，主 crate 的 tauri-build 也会校验 externalBin。
+// 此时四个伴生文件尚未复制到 binaries/，用临时配置只保留 goose-acp，
+// 避免「文件还没生成就要求文件存在」的鸡生蛋失败。
+const companionBuildConfig = JSON.stringify({
+  bundle: { externalBin: ['binaries/goose-acp'] },
+});
+run('cargo', cargoArgs, {
+  cwd: tauriDir,
+  env: { ...process.env, TAURI_CONFIG: companionBuildConfig },
+});
 
 const releaseDir = path.join(tauriDir, 'target', ...(triple ? [triple] : []), 'release');
-const companionBins = ['lightr-ask-mcp', 'lightr-browser-mcp', 'lightr-kb-mcp'];
+const companionBins = ['lightr-ask-mcp', 'lightr-browser-mcp', 'lightr-kb-mcp', 'lightr-office-mcp'];
+const targetTriple = triple || hostTriple();
+if (!targetTriple) {
+  console.error('[prepare] 无法确定目标三元组，无法生成 externalBin 文件名');
+  process.exit(1);
+}
+const binariesDir = path.join(tauriDir, 'binaries');
+mkdirSync(binariesDir, { recursive: true });
 for (const name of companionBins) {
   const builtBinary = path.join(releaseDir, `${name}${exeSuffix}`);
   if (!existsSync(builtBinary)) {
     console.error(`[prepare] 未找到伴生 MCP 构建产物: ${builtBinary}`);
     process.exit(1);
   }
-  console.log(`[prepare] 伴生 MCP 产物: ${path.relative(projectRoot, builtBinary)}`);
+  const destination = path.join(binariesDir, `${name}-${targetTriple}${exeSuffix}`);
+  copyFileSync(builtBinary, destination);
+  if (!existsSync(destination)) {
+    console.error(`[prepare] 伴生 MCP 复制失败: ${destination}`);
+    process.exit(1);
+  }
+  console.log(
+    `[prepare] 伴生 MCP 产物: ${path.relative(projectRoot, builtBinary)} -> ${path.relative(projectRoot, destination)}`,
+  );
 }
 
 if (process.platform === 'win32' && !triple) {

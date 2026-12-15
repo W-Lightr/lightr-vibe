@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/frontend/index.md", "reason": "Frontend guideline index"}
+{"file": ".trellis/spec/frontend/tauri-bridge.md", "reason": "Tauri command/event and companion bridge conventions"}
+{"file": ".trellis/spec/frontend/type-safety.md", "reason": "Vue/TS strict conventions"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "Verification commands"}

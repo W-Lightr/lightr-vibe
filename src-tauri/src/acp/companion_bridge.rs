@@ -21,6 +21,8 @@ pub enum CompanionKind {
     Browser,
     /// 知识库加工会话：`kb_write_page` / `kb_filter_by_tags` / `kb_list_available_tags`。
     Knowledge,
+    /// Office 文档：`office_get_document` / `office_apply_ops`。
+    Office,
 }
 
 impl CompanionKind {
@@ -29,6 +31,7 @@ impl CompanionKind {
             Self::Ask => "ask",
             Self::Browser => "browser",
             Self::Knowledge => "knowledge",
+            Self::Office => "office",
         }
     }
 }
@@ -110,6 +113,7 @@ fn register_into(map: &mut TokenMap, conn_id: &str, salt: &str) {
         CompanionKind::Ask,
         CompanionKind::Browser,
         CompanionKind::Knowledge,
+        CompanionKind::Office,
     ] {
         // 同一 connId 重复登记覆盖旧值（重连场景）。
         map.insert((conn_id.to_string(), kind), make_token(salt, kind, conn_id));
@@ -124,6 +128,7 @@ fn unregister_from(map: &mut TokenMap, conn_id: &str) {
     map.remove(&(conn_id.to_string(), CompanionKind::Ask));
     map.remove(&(conn_id.to_string(), CompanionKind::Browser));
     map.remove(&(conn_id.to_string(), CompanionKind::Knowledge));
+    map.remove(&(conn_id.to_string(), CompanionKind::Office));
 }
 
 /// 为会话登记 Ask 与 Browser 两个 token（spawn 时调用）。
@@ -153,6 +158,8 @@ enum Dispatch {
     Browser,
     /// 知识库工具：交给 `knowledge::mcp::call_tool` 分派。
     Knowledge,
+    /// Office 工具：交给 `office::call_tool` 分派。
+    Office,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -190,6 +197,12 @@ fn classify(wire_kind: &str) -> Option<(CompanionKind, Dispatch)> {
         "kb_write_page" | "kb_read_source" | "kb_filter_by_tags" | "kb_list_available_tags" => {
             Some((CompanionKind::Knowledge, Dispatch::Knowledge))
         }
+        "office_get_document"
+        | "office_apply_ops"
+        | "slide_get"
+        | "slide_apply_ops"
+        | "sheet_get_values"
+        | "sheet_apply_cells" => Some((CompanionKind::Office, Dispatch::Office)),
         _ => None,
     }
 }
@@ -327,6 +340,10 @@ pub fn handle_connection(stream: TcpStream, app: &AppHandle) {
             let result = crate::knowledge::mcp::call_tool(wire_kind, &arguments);
             write_line(&stream, &json!({ "ok": true, "result": result }));
         }
+        Ok(Dispatch::Office) => {
+            let result = crate::office::call_tool(app, wire_kind, &arguments);
+            write_line(&stream, &json!({ "ok": true, "result": result }));
+        }
         Err(rejection) => write_line(&stream, &rejection_payload(rejection)),
     }
 }
@@ -358,14 +375,18 @@ mod tests {
         let ask = token_in(&map, "c1", CompanionKind::Ask).expect("ask token");
         let browser = token_in(&map, "c1", CompanionKind::Browser).expect("browser token");
         let knowledge = token_in(&map, "c1", CompanionKind::Knowledge).expect("knowledge token");
+        let office = token_in(&map, "c1", CompanionKind::Office).expect("office token");
         assert_ne!(ask, browser);
         assert_ne!(ask, knowledge);
+        assert_ne!(ask, office);
         assert_eq!(ask, make_token(SALT, CompanionKind::Ask, "c1"));
         assert_eq!(browser, make_token(SALT, CompanionKind::Browser, "c1"));
         assert_eq!(knowledge, make_token(SALT, CompanionKind::Knowledge, "c1"));
+        assert_eq!(office, make_token(SALT, CompanionKind::Office, "c1"));
         assert!(ask.contains(":ask:"));
         assert!(browser.contains(":browser:"));
         assert!(knowledge.contains(":knowledge:"));
+        assert!(office.contains(":office:"));
         // 未登记的 connId 查不到
         assert_eq!(token_in(&map, "c2", CompanionKind::Ask), None);
     }
@@ -377,6 +398,7 @@ mod tests {
         assert_eq!(token_in(&map, "c1", CompanionKind::Ask), None);
         assert_eq!(token_in(&map, "c1", CompanionKind::Browser), None);
         assert_eq!(token_in(&map, "c1", CompanionKind::Knowledge), None);
+        assert_eq!(token_in(&map, "c1", CompanionKind::Office), None);
         assert!(map.is_empty());
 
         // 重复注销幂等
@@ -396,7 +418,7 @@ mod tests {
             token_in(&map, "c1", CompanionKind::Ask).as_deref(),
             Some(make_token(SALT, CompanionKind::Ask, "c1").as_str())
         );
-        assert_eq!(map.len(), 3);
+        assert_eq!(map.len(), 4);
     }
 
     #[test]
@@ -433,6 +455,25 @@ mod tests {
         let ask = token_in(&map, "c1", CompanionKind::Ask).unwrap();
         assert_eq!(
             authorize(&map, "c1", "kb_read_source", &ask),
+            Err(Rejection::Unauthorized)
+        );
+    }
+
+    #[test]
+    fn authorize_routes_office_tools_by_kind() {
+        let map = token_map();
+        let office = token_in(&map, "c1", CompanionKind::Office).unwrap();
+        assert_eq!(
+            authorize(&map, "c1", "office_get_document", &office),
+            Ok(Dispatch::Office)
+        );
+        assert_eq!(
+            authorize(&map, "c1", "office_apply_ops", &office),
+            Ok(Dispatch::Office)
+        );
+        let knowledge = token_in(&map, "c1", CompanionKind::Knowledge).unwrap();
+        assert_eq!(
+            authorize(&map, "c1", "office_get_document", &knowledge),
             Err(Rejection::Unauthorized)
         );
     }

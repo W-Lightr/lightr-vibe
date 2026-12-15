@@ -91,6 +91,26 @@ fn ensure_inside(path: &str, root_path: &str) -> Result<PathBuf, String> {
     }
 }
 
+/// 原子写二进制：先写同目录临时文件再 rename（Windows 下 rename 覆盖既有文件）。
+fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {}", e))?;
+    }
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or("目标文件名不合法")?;
+    let tmp = path.with_file_name(format!("{}.lightr-tmp-{}", file_name, now_ms()));
+    fs::write(&tmp, bytes).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("写入临时文件失败: {}", e)
+    })?;
+    fs::rename(&tmp, path).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("重命名写入失败: {}", e)
+    })
+}
+
 /// 原子写：先写同目录临时文件再 rename（Windows 下 rename 覆盖既有文件），
 /// 避免写一半崩溃留下损坏文件。失败时清理临时文件。
 fn atomic_write(path: &Path, text: &str) -> Result<(), String> {
@@ -257,6 +277,25 @@ pub fn fs_write_text(path: String, text: String) -> Result<(), String> {
     atomic_write(&target, &text)
 }
 
+/// 读取用户通过打开对话框选择的二进制文件（docx/xlsx/pptx）。
+/// 路径来自系统对话框，与 fs_write_binary 对称，不受项目根目录限制。
+#[tauri::command]
+pub fn fs_read_binary(path: String) -> Result<Vec<u8>, String> {
+    let target = normalize_path(&path);
+    if !target.is_file() {
+        return Err(format!("文件不存在或不是普通文件: {}", target.display()));
+    }
+    fs::read(&target).map_err(|e| format!("读取文件失败: {}", e))
+}
+
+/// 保存用户通过保存对话框选择的二进制文件（docx/xlsx/pptx）。
+/// 路径来自系统保存对话框，不受项目根目录限制。
+#[tauri::command]
+pub fn fs_write_binary(path: String, bytes: Vec<u8>) -> Result<(), String> {
+    let target = normalize_path(&path);
+    atomic_write_bytes(&target, &bytes)
+}
+
 // ---------- 单元测试（cargo test -p lightr-vibe；覆盖 design §5 测试要点） ----------
 
 #[cfg(test)]
@@ -367,6 +406,21 @@ mod tests {
         // 不存在目录 → not-found
         let err = fs_list_dir(root.join("nope").to_string_lossy().into_owned(), root_str).unwrap_err();
         assert_eq!(err, "not-found");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn binary_read_write_roundtrip() {
+        let root = tmp_root("binary");
+        let path = root.join("nested/doc.docx");
+        let bytes: Vec<u8> = vec![0x50, 0x4b, 0x03, 0x04, 0x00, 0xff, 0x12];
+        fs_write_binary(path.to_string_lossy().into_owned(), bytes.clone()).unwrap();
+        assert_eq!(
+            fs_read_binary(path.to_string_lossy().into_owned()).unwrap(),
+            bytes
+        );
+        let missing = fs_read_binary(root.join("nope.docx").to_string_lossy().into_owned());
+        assert!(missing.is_err());
         let _ = fs::remove_dir_all(&root);
     }
 

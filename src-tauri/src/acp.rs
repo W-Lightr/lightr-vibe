@@ -1613,8 +1613,8 @@ fn ensure_idle_sweep(app: &AppHandle) {
 /// 定位随应用发布的 `lightr-ask-mcp` companion。
 ///
 /// 开发时它由 `tauri-dev.bat` 先行编译，和主程序位于同一 `target/debug`
-/// 目录；打包时 Tauri 会把同包的第二个 `[[bin]]` 作为 external binary 放到
-/// 主程序同目录（Windows 安装目录 / macOS Contents/MacOS / Linux usr/bin）。
+/// 目录；打包时 Tauri 会按 `bundle.externalBin` 把它放到主程序同目录
+/// （Windows 安装目录 / macOS Contents/MacOS / Linux usr/bin）。
 /// 仍保留 resource 目录的回退，兼容把 companion 作为资源打包的旧安装。
 fn ask_bin_path(app: &AppHandle) -> Option<PathBuf> {
     let name = if cfg!(windows) {
@@ -1811,6 +1811,16 @@ fn mcp_servers_for(app: &AppHandle, conn_id: &str, engine: AgentType) -> Value {
             builtins.push(kb);
         }
     }
+    // Office 窗口注册了当前文档/幻灯片时，只给内置 Lightr Agent 注入 office 工具。
+    if engine == AgentType::LightrAgent
+        && (crate::office::has_active_document()
+            || crate::office::has_active_slide_deck()
+            || crate::office::has_active_sheet())
+    {
+        if let Some(office) = builtin_office_server(app, conn_id) {
+            builtins.push(office);
+        }
+    }
     merge_mcp_servers(builtins, crate::mcp::servers_for_engine(engine))
 }
 
@@ -1867,6 +1877,61 @@ fn builtin_kb_server(app: &AppHandle, conn_id: &str, write: bool) -> Option<Valu
         "name": "lightr-kb",
         "command": bin.to_string_lossy(),
         "args": ["--socket", addr, "--token", token, "--conn-id", conn_id, "--write-tools", write.to_string()],
+        "env": []
+    }))
+}
+
+/// 定位随应用发布的 `lightr-office-mcp` companion（策略与 kb 相同）。
+fn office_bin_path(app: &AppHandle) -> Option<PathBuf> {
+    let name = if cfg!(target_os = "windows") {
+        "lightr-office-mcp.exe"
+    } else {
+        "lightr-office-mcp"
+    };
+    if let Some(candidate) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join(name)))
+        .filter(|candidate| candidate.is_file())
+    {
+        return Some(candidate);
+    }
+    app.path()
+        .resource_dir()
+        .ok()
+        .map(|dir| dir.join(name))
+        .filter(|candidate| candidate.is_file())
+}
+
+/// 构造内置 `lightr-office` 注入项；bin / 监听 / token 任一缺失时返回 None。
+fn builtin_office_server(app: &AppHandle, conn_id: &str) -> Option<Value> {
+    let Some(bin) = office_bin_path(app) else {
+        eprintln!(
+            "[acp] companion MCP unavailable for connection {conn_id}; office tools were not injected"
+        );
+        return None;
+    };
+    let addr = match companion_bridge::ensure_listener(app) {
+        Ok(addr) => addr.to_string(),
+        Err(error) => {
+            eprintln!(
+                "[acp] companion bridge unavailable for connection {conn_id} ({error}); office tools were not injected"
+            );
+            return None;
+        }
+    };
+    let Some(token) =
+        companion_bridge::token_for(conn_id, companion_bridge::CompanionKind::Office)
+    else {
+        eprintln!(
+            "[acp] office token not registered for connection {conn_id}; office tools were not injected"
+        );
+        return None;
+    };
+    Some(json!({
+        "type": "stdio",
+        "name": "lightr-office",
+        "command": bin.to_string_lossy(),
+        "args": ["--socket", addr, "--token", token, "--conn-id", conn_id],
         "env": []
     }))
 }
