@@ -1,15 +1,21 @@
-// 幻灯片素材顺序：形状、图片、表格、图表共用一条 layerOrder，支持跨类型上移/下移。
+// 幻灯片素材顺序：形状、图片、表格、图表、SmartArt 共用一条 layerOrder。
 import type {
   SlideChartElement,
   SlideImageElement,
   SlidePage,
   SlideShapeElement,
+  SlideSmartArtElement,
   SlideTableElement,
 } from '../../../types/office'
 
 export interface SlideAsset {
-  kind: 'shape' | 'image' | 'table' | 'chart'
-  item: SlideShapeElement | SlideImageElement | SlideTableElement | SlideChartElement
+  kind: 'shape' | 'image' | 'table' | 'chart' | 'smartart'
+  item:
+    | SlideShapeElement
+    | SlideImageElement
+    | SlideTableElement
+    | SlideChartElement
+    | SlideSmartArtElement
 }
 
 /**
@@ -22,6 +28,7 @@ export function orderedAssets(slide: SlidePage | null | undefined): SlideAsset[]
   const images = new Map((slide.images ?? []).map((image) => [image.id, image]))
   const tables = new Map((slide.tables ?? []).map((table) => [table.id, table]))
   const charts = new Map((slide.charts ?? []).map((chart) => [chart.id, chart]))
+  const smartarts = new Map((slide.smartarts ?? []).map((item) => [item.id, item]))
   const result: SlideAsset[] = []
   const seen = new Set<string>()
   for (const id of slide.layerOrder ?? []) {
@@ -47,6 +54,12 @@ export function orderedAssets(slide: SlidePage | null | undefined): SlideAsset[]
     if (chart && !seen.has(id)) {
       result.push({ kind: 'chart', item: chart })
       seen.add(id)
+      continue
+    }
+    const smartart = smartarts.get(id)
+    if (smartart && !seen.has(id)) {
+      result.push({ kind: 'smartart', item: smartart })
+      seen.add(id)
     }
   }
   for (const shape of slide.shapes ?? []) {
@@ -71,6 +84,12 @@ export function orderedAssets(slide: SlidePage | null | undefined): SlideAsset[]
     if (!seen.has(chart.id)) {
       result.push({ kind: 'chart', item: chart })
       seen.add(chart.id)
+    }
+  }
+  for (const smartart of slide.smartarts ?? []) {
+    if (!seen.has(smartart.id)) {
+      result.push({ kind: 'smartart', item: smartart })
+      seen.add(smartart.id)
     }
   }
   return result

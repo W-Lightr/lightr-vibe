@@ -128,6 +128,32 @@ export interface SlideChartElement {
   axisColor?: string
   fontSize?: number
   legend?: boolean
+  /** 柱状图是否堆叠 */
+  stacked?: boolean
+  /** 是否显示数值标签（饼图显示百分比） */
+  showValues?: boolean
+}
+
+/** 幻灯片 SmartArt 元素 */
+export type SlideSmartArtKind = 'process' | 'cycle' | 'hierarchy' | 'list'
+
+export interface SlideSmartArtNode {
+  title: string
+  desc?: string
+}
+
+export interface SlideSmartArtElement {
+  id: string
+  x: number
+  y: number
+  width: number
+  height: number
+  kind: SlideSmartArtKind
+  nodes: SlideSmartArtNode[]
+  colors?: string[]
+  textColor?: string
+  fontWeight?: number
+  fontSize?: number
 }
 
 /** 单页幻灯片 */
@@ -143,7 +169,9 @@ export interface SlidePage {
   tables?: SlideTableElement[]
   /** 图表层 */
   charts?: SlideChartElement[]
-  /** 形状/图片/表格/图表共用的绘制顺序（从下到上） */
+  /** SmartArt 层 */
+  smartarts?: SlideSmartArtElement[]
+  /** 形状/图片/表格/图表/SmartArt 共用的绘制顺序（从下到上） */
   layerOrder?: string[]
   /** 演讲者备注，随草稿和 pptx 保存 */
   notes?: string

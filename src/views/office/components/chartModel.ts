@@ -161,8 +161,15 @@ export function chartLayout(chart: SlideChartElement): ChartLayout {
       cursor += angle
     })
     if (legendVisible) {
+      const legendLabels =
+        chart.showValues && total > 0
+          ? chart.categories.map((category, index) => {
+              const value = Math.max(0, Number(values[index]) || 0)
+              return `${category} ${Math.round((value / total) * 100)}%`
+            })
+          : chart.categories
       legendItems(
-        chart.categories,
+        legendLabels,
         palette,
         titleHeight,
         fontSize,
@@ -186,12 +193,23 @@ export function chartLayout(chart: SlideChartElement): ChartLayout {
   }
 
   // 柱状 / 折线
-  const maxValue = Math.max(
-    0,
-    ...chart.series.flatMap((series) =>
-      series.values.map((value) => Math.max(0, Number(value) || 0)),
+  const categories = chart.categories.length > 0 ? chart.categories : ['1']
+  const groupWidth = plot.width / categories.length
+  const stacked = chart.kind === 'bar' && chart.stacked === true
+  const totals = categories.map((_, index) =>
+    chart.series.reduce(
+      (sum, series) => sum + Math.max(0, Number(series.values[index]) || 0),
+      0,
     ),
   )
+  const maxValue = stacked
+    ? Math.max(0, ...totals)
+    : Math.max(
+        0,
+        ...chart.series.flatMap((series) =>
+          series.values.map((value) => Math.max(0, Number(value) || 0)),
+        ),
+      )
   const TICKS = 5
   const niceStep = (raw: number): number => {
     if (!(raw > 0)) return 1
@@ -203,6 +221,8 @@ export function chartLayout(chart: SlideChartElement): ChartLayout {
   }
   const step = maxValue > 0 ? niceStep(maxValue / TICKS) : 1
   const yMax = step * TICKS
+  const formatValue = (value: number) =>
+    Number.isInteger(value) ? String(Math.round(value)) : value.toFixed(1)
   const grid: ChartLine[] = []
   for (let tick = 0; tick <= TICKS; tick += 1) {
     const value = step * tick
@@ -217,9 +237,7 @@ export function chartLayout(chart: SlideChartElement): ChartLayout {
       x: 4,
       y: y - fontSize * 0.6,
       width: plot.left - 8,
-      text: Number.isInteger(step)
-        ? String(Math.round(value))
-        : value.toFixed(1),
+      text: Number.isInteger(step) ? String(Math.round(value)) : value.toFixed(1),
       fontSize: Math.max(9, fontSize - 1),
       fill: axisColor,
       align: 'right',
@@ -231,8 +249,6 @@ export function chartLayout(chart: SlideChartElement): ChartLayout {
     strokeWidth: 1.2,
   })
 
-  const categories = chart.categories.length > 0 ? chart.categories : ['1']
-  const groupWidth = plot.width / categories.length
   categories.forEach((category, index) => {
     texts.push({
       x: plot.left + groupWidth * index,
@@ -250,40 +266,100 @@ export function chartLayout(chart: SlideChartElement): ChartLayout {
   const dots: ChartDot[] = []
   const seriesCount = Math.max(1, chart.series.length)
 
-  chart.series.forEach((series, seriesIndex) => {
-    const color = palette[seriesIndex % palette.length]
-    if (chart.kind === 'bar') {
-      const inner = groupWidth * 0.68
-      const barWidth = inner / seriesCount
+  if (stacked) {
+    const inner = groupWidth * 0.54
+    const cumulative = categories.map(() => 0)
+    chart.series.forEach((series, seriesIndex) => {
+      const color = palette[seriesIndex % palette.length]
       series.values.forEach((rawValue, categoryIndex) => {
         const value = Math.max(0, Number(rawValue) || 0)
         const barHeight = (value / yMax) * plot.height
+        const x = plot.left + groupWidth * categoryIndex + (groupWidth - inner) / 2
+        const y = plot.top + plot.height - cumulative[categoryIndex] - barHeight
         bars.push({
-          x:
-            plot.left +
-            groupWidth * categoryIndex +
-            (groupWidth - inner) / 2 +
-            barWidth * seriesIndex,
-          y: plot.top + plot.height - barHeight,
-          width: Math.max(1, barWidth - 2),
+          x,
+          y,
+          width: Math.max(1, inner),
           height: Math.max(0.5, barHeight),
           fill: color,
         })
+        cumulative[categoryIndex] += barHeight
       })
-    } else {
-      const points: number[] = []
-      series.values.forEach((rawValue, categoryIndex) => {
-        const value = Math.max(0, Number(rawValue) || 0)
-        const x = plot.left + groupWidth * (categoryIndex + 0.5)
-        const y = plot.top + plot.height - (value / yMax) * plot.height
-        points.push(x, y)
-        dots.push({ x, y, radius: 3, fill: color })
+    })
+    if (chart.showValues) {
+      totals.forEach((total, categoryIndex) => {
+        const barHeight = (total / yMax) * plot.height
+        texts.push({
+          x: plot.left + groupWidth * categoryIndex,
+          y: plot.top + plot.height - barHeight - fontSize - 2,
+          width: groupWidth,
+          text: formatValue(total),
+          fontSize: Math.max(9, fontSize - 2),
+          fill: textColor,
+          align: 'center',
+        })
       })
-      if (points.length >= 4) {
-        seriesLines.push({ points, stroke: color, strokeWidth: 2.4 })
-      }
     }
-  })
+  } else {
+    chart.series.forEach((series, seriesIndex) => {
+      const color = palette[seriesIndex % palette.length]
+      if (chart.kind === 'bar') {
+        const inner = groupWidth * 0.68
+        const barWidth = inner / seriesCount
+        series.values.forEach((rawValue, categoryIndex) => {
+          const value = Math.max(0, Number(rawValue) || 0)
+          const barHeight = (value / yMax) * plot.height
+          const x =
+            plot.left +
+            groupWidth * categoryIndex +
+            (groupWidth - inner) / 2 +
+            barWidth * seriesIndex
+          const y = plot.top + plot.height - barHeight
+          bars.push({
+            x,
+            y,
+            width: Math.max(1, barWidth - 2),
+            height: Math.max(0.5, barHeight),
+            fill: color,
+          })
+          if (chart.showValues) {
+            texts.push({
+              x: x - 6,
+              y: y - fontSize - 1,
+              width: Math.max(barWidth + 12, 32),
+              text: formatValue(value),
+              fontSize: Math.max(9, fontSize - 2),
+              fill: textColor,
+              align: 'center',
+            })
+          }
+        })
+      } else {
+        const points: number[] = []
+        series.values.forEach((rawValue, categoryIndex) => {
+          const value = Math.max(0, Number(rawValue) || 0)
+          const x = plot.left + groupWidth * (categoryIndex + 0.5)
+          const y = plot.top + plot.height - (value / yMax) * plot.height
+          points.push(x, y)
+          dots.push({ x, y, radius: 3, fill: color })
+          if (chart.showValues) {
+            texts.push({
+              x: x - 20,
+              y: y - fontSize - 4,
+              width: 40,
+              text: formatValue(value),
+              fontSize: Math.max(9, fontSize - 2),
+              fill: color,
+              align: 'center',
+            })
+          }
+        })
+        if (points.length >= 4) {
+          seriesLines.push({ points, stroke: color, strokeWidth: 2.4 })
+        }
+      }
+    })
+  }
 
   if (legendVisible) {
     legendItems(

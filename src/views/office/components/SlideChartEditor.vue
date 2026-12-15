@@ -10,6 +10,8 @@ const emit = defineEmits<{
       kind: SlideChartElement['kind']
       title: string
       legend: boolean
+      stacked: boolean
+      showValues: boolean
       categories: string[]
       series: SlideChartSeries[]
     },
@@ -20,6 +22,8 @@ const emit = defineEmits<{
 const kind = ref<SlideChartElement['kind']>(props.chart.kind)
 const title = ref(props.chart.title ?? '')
 const legend = ref(props.chart.legend !== false)
+const stacked = ref(props.chart.stacked === true)
+const showValues = ref(props.chart.showValues === true)
 const text = ref(
   [
     ['分类', ...props.chart.series.map((series) => series.name)].join('\t'),
@@ -66,6 +70,8 @@ function save(): void {
     kind: kind.value,
     title: title.value.trim(),
     legend: legend.value,
+    stacked: stacked.value,
+    showValues: showValues.value,
     categories: parsed.categories,
     series: parsed.series,
   })
@@ -100,6 +106,14 @@ function save(): void {
       <label class="chart-check">
         <input v-model="legend" type="checkbox" />
         显示图例
+      </label>
+      <label class="chart-check">
+        <input v-model="showValues" type="checkbox" />
+        显示数值
+      </label>
+      <label v-if="kind === 'bar'" class="chart-check">
+        <input v-model="stacked" type="checkbox" />
+        堆叠柱
       </label>
 
       <div class="chart-actions">
@@ -215,10 +229,10 @@ function save(): void {
 }
 
 .chart-check {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin-top: 8px;
+  margin: 8px 16px 0 0;
   font-size: 12px;
   color: #4b5057;
   cursor: pointer;

@@ -10,6 +10,7 @@ import {
   type SlideColumnSpec,
   type SlideContentLayout,
   type SlideMilestoneSpec,
+  type SlideSmartArtSpec,
   type SlideSpec,
   type SlideSpecKind,
   type SlideTableSpec,
@@ -35,6 +36,7 @@ const KINDS: SlideSpecKind[] = [
   'section',
   'table',
   'chart',
+  'smartart',
   'closing',
 ]
 
@@ -88,6 +90,17 @@ const KIND_ALIASES: Record<string, SlideSpecKind> = {
   graph: 'chart',
   'data-chart': 'chart',
   plot: 'chart',
+  smartart: 'smartart',
+  diagram: 'smartart',
+  flowchart: 'smartart',
+  'flow-chart': 'smartart',
+  flow: 'smartart',
+  process: 'smartart',
+  cycle: 'smartart',
+  hierarchy: 'smartart',
+  org: 'smartart',
+  orgchart: 'smartart',
+  structure: 'smartart',
   closing: 'closing',
   end: 'closing',
   ending: 'closing',
@@ -136,7 +149,8 @@ export function buildDeckPrompt(brief: DeckBrief): string {
     '- comparison：columns（2–3 组 {title,points}）',
     '- timeline：milestones（3–6 个 {time,title,done}，done 为布尔值）',
     '- table：table（{headers: 2–6 列, rows: 2–6 行，单元格是字符串}）、可选 note',
-    '- chart：chart（{type:"bar"/"line"/"pie", title?, categories: 3–6 项, series: 1–3 组 {name,values}}）、可选 note',
+    '- chart：chart（{type:"bar"/"line"/"pie", title?, categories: 3–6 项, series: 1–3 组 {name,values}, 可选 stacked/showValues}）、可选 note',
+    '- smartart：smartart（{type:"process"/"cycle"/"hierarchy"/"list", nodes: 2–6 个 {title,desc?}}）、可选 note',
     '- quote：quote、source',
     '- section：title、subtitle',
     '- closing：title、subtitle',
@@ -153,7 +167,8 @@ export function buildDeckPrompt(brief: DeckBrief): string {
     '4. 不确定的数字标注“示例”，不要编造精确数据；',
     '5. 有真实或示例数据时，可用 1–2 页 table/chart 代替纯文字；数据不确定时 note 写“示例数据”。',
     '6. 页面文案只写观众要看的内容：不要出现「本页建议…」「用三栏卡片」「此处放图」这类版式/装饰/占位说明；note 只是给系统的配图/图表建议，不会显示在页面上。',
-    '7. 全中文，不要留有英文占位符或 TODO。',
+    '7. 步骤、流程、循环、组织层级、清单适合用 smartart（最多 2 页），不要把流程拆成很长的 bullet。',
+    '8. 全中文，不要留有英文占位符或 TODO。',
   ].join('\n')
 }
 
@@ -275,6 +290,8 @@ function defaultTitle(kind: SlideSpecKind, brief: DeckBrief): string {
       return '数据表'
     case 'chart':
       return '数据图表'
+    case 'smartart':
+      return '结构图'
     case 'closing':
       return '谢谢观看'
     default:
@@ -329,7 +346,56 @@ function asChartSpec(value: unknown, record: Record<string, unknown>): SlideChar
     series.push({ name, values })
   }
   if (series.length === 0) return null
-  return { type, title: asText(raw.title, 40), categories, series }
+  return {
+    type,
+    title: asText(raw.title, 40),
+    categories,
+    series,
+    ...(raw.stacked === true ? { stacked: true } : {}),
+    ...(raw.showValues === true || raw.show_values === true ? { showValues: true } : {}),
+  }
+}
+
+function asSmartArtSpec(
+  value: unknown,
+  record: Record<string, unknown>,
+): SlideSmartArtSpec | null {
+  const raw =
+    value && typeof value === 'object'
+      ? (value as Record<string, unknown>)
+      : record
+  const typeRaw = asText(raw.type ?? raw.kind, 16).toLowerCase()
+  const type: SlideSmartArtSpec['type'] =
+    typeRaw === 'cycle'
+      ? 'cycle'
+      : typeRaw === 'hierarchy' || typeRaw === 'org' || typeRaw === 'orgchart'
+        ? 'hierarchy'
+        : typeRaw === 'list'
+          ? 'list'
+          : 'process'
+  const rawNodes = Array.isArray(raw.nodes)
+    ? raw.nodes
+    : Array.isArray(raw.items)
+      ? raw.items
+      : Array.isArray(raw.steps)
+        ? raw.steps
+        : []
+  const nodes: SlideSmartArtSpec['nodes'] = []
+  for (const item of rawNodes.slice(0, 6)) {
+    if (typeof item === 'string') {
+      const title = asText(item, 30)
+      if (title) nodes.push({ title })
+      continue
+    }
+    if (!item || typeof item !== 'object') continue
+    const entry = item as Record<string, unknown>
+    const title = asText(entry.title ?? entry.label ?? entry.name, 30)
+    if (!title) continue
+    const desc = asText(entry.desc ?? entry.description ?? entry.note, 60)
+    nodes.push(desc ? { title, desc } : { title })
+  }
+  if (nodes.length < 2) return null
+  return { type, nodes }
 }
 
 function inferKind(record: Record<string, unknown>): SlideSpecKind | null {
@@ -337,6 +403,8 @@ function inferKind(record: Record<string, unknown>): SlideSpecKind | null {
   if (Array.isArray(record.headers) && Array.isArray(record.rows)) return 'table'
   if (record.chart && typeof record.chart === 'object') return 'chart'
   if (Array.isArray(record.categories) && Array.isArray(record.series)) return 'chart'
+  if (record.smartart && typeof record.smartart === 'object') return 'smartart'
+  if (Array.isArray(record.nodes) && (record.type || record.kind)) return 'smartart'
   if (Array.isArray(record.cards) && asCards(record.cards).length > 0) return 'kpi'
   if (Array.isArray(record.columns) && asColumns(record.columns).length > 0) return 'comparison'
   if (Array.isArray(record.milestones) && asMilestones(record.milestones).length > 0) return 'timeline'
@@ -498,6 +566,11 @@ export function normalizeDeckPlan(parsed: unknown, brief: DeckBrief): DeckSpec |
       if (!chart) continue
       item.chart = chart
       if (!asText(record.title, 36) && chart.title) item.title = chart.title
+    }
+    if (kind === 'smartart') {
+      const smartart = asSmartArtSpec(record.smartart, record)
+      if (!smartart) continue
+      item.smartart = smartart
     }
     const quote = asText(record.quote ?? record.quotation, 160)
     if (quote) item.quote = quote

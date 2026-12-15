@@ -2,9 +2,10 @@
 // 幻灯片缩略预览：按 960×540 逻辑坐标等比缩放文本。
 // 用于左侧缩略图和放映模式，和主画布（Konva）保持同一套内容。
 import { computed } from 'vue'
-import type { SlideChartElement, SlideImageElement, SlidePage, SlideShapeElement, SlideTableElement } from '../../../types/office'
+import type { SlideChartElement, SlideImageElement, SlidePage, SlideShapeElement, SlideSmartArtElement, SlideTableElement } from '../../../types/office'
 import { orderedAssets } from './slideAssets'
 import ChartSvg from './ChartSvg.vue'
+import SmartArtSvg from './SmartArtSvg.vue'
 
 const props = defineProps<{ slide: SlidePage; width: number }>()
 
@@ -26,6 +27,10 @@ function asTable(asset: { item: unknown }): SlideTableElement {
 
 function asChart(asset: { item: unknown }): SlideChartElement {
   return asset.item as SlideChartElement
+}
+
+function asSmartArt(asset: { item: unknown }): SlideSmartArtElement {
+  return asset.item as SlideSmartArtElement
 }
 
 function tableStyle(table: SlideTableElement) {
@@ -135,7 +140,7 @@ function shapeStyle(shape: SlideShapeElement) {
         </table>
       </div>
       <div
-        v-else
+        v-else-if="asset.kind === 'chart'"
         class="preview-chart"
         :style="{
           left: `${asChart(asset).x * scale}px`,
@@ -145,6 +150,18 @@ function shapeStyle(shape: SlideShapeElement) {
         }"
       >
         <ChartSvg :chart="asChart(asset)" />
+      </div>
+      <div
+        v-else
+        class="preview-smartart"
+        :style="{
+          left: `${asSmartArt(asset).x * scale}px`,
+          top: `${asSmartArt(asset).y * scale}px`,
+          width: `${asSmartArt(asset).width * scale}px`,
+          height: `${asSmartArt(asset).height * scale}px`,
+        }"
+      >
+        <SmartArtSvg :element="asSmartArt(asset)" />
       </div>
     </template>
     <div
@@ -197,6 +214,11 @@ function shapeStyle(shape: SlideShapeElement) {
 }
 
 .preview-chart {
+  position: absolute;
+  pointer-events: none;
+}
+
+.preview-smartart {
   position: absolute;
   pointer-events: none;
 }

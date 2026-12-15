@@ -19,7 +19,7 @@ import {
   updateSlideDeck,
 } from '../../../services/officeService'
 import { saveBlob } from '../../../services/fileSave'
-import type { SlideDeckSnapshot, SlideChartElement, SlideImageElement, SlidePage, SlideShapeElement, SlideTableElement, SlideTextElement } from '../../../types/office'
+import type { SlideDeckSnapshot, SlideChartElement, SlideImageElement, SlidePage, SlideShapeElement, SlideSmartArtElement, SlideTableElement, SlideTextElement } from '../../../types/office'
 import { touchRecent } from '../../../services/officeRecent'
 import { officeDraftKey } from '../../../services/officeDrafts'
 import { openImage } from '../../../services/openImage'
@@ -32,11 +32,14 @@ import SlideShow from './SlideShow.vue'
 import SlideTableEditor from './SlideTableEditor.vue'
 import SlideChart from './SlideChart.vue'
 import SlideChartEditor from './SlideChartEditor.vue'
+import SlideSmartArt from './SlideSmartArt.vue'
+import SlideSmartArtEditor from './SlideSmartArtEditor.vue'
 import type { SlideWizardResult } from './SlideWizard.vue'
 import { buildDeckFromBrief, buildDeckFromSpec, type DeckSpec } from './deckTemplates'
 import { qcSlidePages } from './slideQc'
 import { imageCreditOf, pickBestImage, suggestImageQuery } from './deckImages'
 import { CHART_PALETTE } from './chartModel'
+import { smartartLayout } from './smartartModel'
 import { layerOrderOf, orderedAssets, type SlideAsset } from './slideAssets'
 import type { SlideTheme } from './slideTheme'
 import { slideFontFace, slideFontStack } from './slideTheme'
@@ -112,9 +115,11 @@ const selectedImageId = ref<string | null>(null)
 const selectedShapeId = ref<string | null>(null)
 const selectedTableId = ref<string | null>(null)
 const selectedChartId = ref<string | null>(null)
+const selectedSmartArtId = ref<string | null>(null)
 const editingId = ref<string | null>(null)
 const editingTableId = ref<string | null>(null)
 const editingChartId = ref<string | null>(null)
+const editingSmartArtId = ref<string | null>(null)
 const editingText = ref('')
 const inlineRef = ref<HTMLTextAreaElement | null>(null)
 const thumbListRef = ref<HTMLElement | null>(null)
@@ -257,6 +262,11 @@ const selectedChart = computed(
   () => activeSlide.value?.charts?.find((chart) => chart.id === selectedChartId.value) ?? null,
 )
 
+const selectedSmartArt = computed(
+  () =>
+    activeSlide.value?.smartarts?.find((item) => item.id === selectedSmartArtId.value) ?? null,
+)
+
 const editingTable = computed(
   () => activeSlide.value?.tables?.find((table) => table.id === editingTableId.value) ?? null,
 )
@@ -265,9 +275,18 @@ const editingChart = computed(
   () => activeSlide.value?.charts?.find((chart) => chart.id === editingChartId.value) ?? null,
 )
 
+const editingSmartArt = computed(
+  () => activeSlide.value?.smartarts?.find((item) => item.id === editingSmartArtId.value) ?? null,
+)
+
 interface AssetBox {
-  kind: 'image' | 'shape' | 'table' | 'chart'
-  item: SlideImageElement | SlideShapeElement | SlideTableElement | SlideChartElement
+  kind: 'image' | 'shape' | 'table' | 'chart' | 'smartart'
+  item:
+    | SlideImageElement
+    | SlideShapeElement
+    | SlideTableElement
+    | SlideChartElement
+    | SlideSmartArtElement
   x: number
   y: number
   width: number
@@ -291,6 +310,17 @@ const selectedAssetBox = computed<AssetBox | null>(() => {
   if (chart) {
     return { kind: 'chart', item: chart, x: chart.x, y: chart.y, width: chart.width, height: chart.height }
   }
+  const smartart = selectedSmartArt.value
+  if (smartart) {
+    return {
+      kind: 'smartart',
+      item: smartart,
+      x: smartart.x,
+      y: smartart.y,
+      width: smartart.width,
+      height: smartart.height,
+    }
+  }
   return null
 })
 
@@ -312,12 +342,29 @@ function asChart(asset: SlideAsset): SlideChartElement {
   return asset.item as SlideChartElement
 }
 
+function asSmartArt(asset: SlideAsset): SlideSmartArtElement {
+  return asset.item as SlideSmartArtElement
+}
+
 function chartSelectionConfig(chart: SlideChartElement): Record<string, unknown> {
   return {
     x: chart.x - 2,
     y: chart.y - 2,
     width: chart.width + 4,
     height: chart.height + 4,
+    stroke: '#185abd',
+    strokeWidth: 2,
+    dash: [6, 4],
+    listening: false,
+  }
+}
+
+function smartArtSelectionConfig(element: SlideSmartArtElement): Record<string, unknown> {
+  return {
+    x: element.x - 2,
+    y: element.y - 2,
+    width: element.width + 4,
+    height: element.height + 4,
     stroke: '#185abd',
     strokeWidth: 2,
     dash: [6, 4],
@@ -720,7 +767,7 @@ function onKeydown(event: KeyboardEvent): void {
   if (event.key !== 'Delete' && event.key !== 'Backspace') return
   const target = event.target as HTMLElement | null
   if (target && ['INPUT', 'TEXTAREA'].includes(target.tagName)) return
-  if (!selectedId.value && !selectedImageId.value && !selectedShapeId.value && !selectedTableId.value && !selectedChartId.value) return
+  if (!selectedId.value && !selectedImageId.value && !selectedShapeId.value && !selectedTableId.value && !selectedChartId.value && !selectedSmartArtId.value) return
   event.preventDefault()
   removeSelected()
 }
@@ -731,6 +778,7 @@ function selectElement(id: string): void {
   selectedShapeId.value = null
   selectedTableId.value = null
   selectedChartId.value = null
+  selectedSmartArtId.value = null
   selectedId.value = id
 }
 
@@ -740,6 +788,7 @@ function selectImage(id: string): void {
   selectedShapeId.value = null
   selectedTableId.value = null
   selectedChartId.value = null
+  selectedSmartArtId.value = null
   selectedImageId.value = id
 }
 
@@ -749,6 +798,7 @@ function selectShape(id: string): void {
   selectedImageId.value = null
   selectedTableId.value = null
   selectedChartId.value = null
+  selectedSmartArtId.value = null
   selectedShapeId.value = id
 }
 
@@ -758,6 +808,7 @@ function selectTable(id: string): void {
   selectedImageId.value = null
   selectedShapeId.value = null
   selectedChartId.value = null
+  selectedSmartArtId.value = null
   selectedTableId.value = id
 }
 
@@ -767,7 +818,18 @@ function selectChart(id: string): void {
   selectedImageId.value = null
   selectedShapeId.value = null
   selectedTableId.value = null
+  selectedSmartArtId.value = null
   selectedChartId.value = id
+}
+
+function selectSmartArt(id: string): void {
+  commitEdit()
+  selectedId.value = null
+  selectedImageId.value = null
+  selectedShapeId.value = null
+  selectedTableId.value = null
+  selectedChartId.value = null
+  selectedSmartArtId.value = id
 }
 
 function onShapeDragEnd(shape: SlideShapeElement, event: unknown): void {
@@ -806,6 +868,13 @@ function onChartDragEnd(chart: SlideChartElement, event: unknown): void {
   if (!target?.x || !target.y) return
   chart.x = Math.round(target.x())
   chart.y = Math.round(target.y())
+}
+
+function onSmartArtDragEnd(element: SlideSmartArtElement, event: unknown): void {
+  const target = (event as { target?: { x?: () => number; y?: () => number } }).target
+  if (!target?.x || !target.y) return
+  element.x = Math.round(target.x())
+  element.y = Math.round(target.y())
 }
 
 function onDragEnd(element: SlideTextElement, event: unknown): void {
@@ -933,6 +1002,8 @@ function insertChart(kind: SlideChartElement['kind']): void {
     axisColor: '#8a8f99',
     fontSize: 13,
     legend: true,
+    stacked: false,
+    showValues: false,
   }
   const order = layerOrderOf(slide)
   slide.charts = [...(slide.charts ?? []), chart]
@@ -954,6 +1025,8 @@ function saveChart(payload: {
   kind: SlideChartElement['kind']
   title: string
   legend: boolean
+  stacked: boolean
+  showValues: boolean
   categories: string[]
   series: SlideChartElement['series']
 }): void {
@@ -963,8 +1036,64 @@ function saveChart(payload: {
   chart.kind = payload.kind
   chart.title = payload.title
   chart.legend = payload.legend
+  chart.stacked = payload.stacked
+  chart.showValues = payload.showValues
   chart.categories = payload.categories
   chart.series = payload.series
+}
+
+const SMARTART_DEFAULTS: Record<SlideSmartArtElement['kind'], SlideSmartArtElement['nodes']> = {
+  process: [{ title: '需求' }, { title: '方案' }, { title: '开发' }, { title: '上线' }],
+  cycle: [{ title: '计划' }, { title: '执行' }, { title: '检查' }, { title: '改进' }],
+  hierarchy: [{ title: '目标' }, { title: '产品' }, { title: '研发' }, { title: '运营' }],
+  list: [
+    { title: '背景', desc: '为什么做这件事' },
+    { title: '目标', desc: '希望达成的结果' },
+    { title: '行动', desc: '接下来怎么做' },
+  ],
+}
+
+function insertSmartArt(kind: SlideSmartArtElement['kind']): void {
+  const slide = activeSlide.value
+  if (!slide) return
+  const width = 660
+  const height = 300
+  const element: SlideSmartArtElement = {
+    id: createId('slide-smartart'),
+    x: Math.round((CANVAS_WIDTH - width) / 2),
+    y: Math.round((CANVAS_HEIGHT - height) / 2),
+    width,
+    height,
+    kind,
+    nodes: SMARTART_DEFAULTS[kind].map((node) => ({ ...node })),
+    fontSize: 14,
+  }
+  const order = layerOrderOf(slide)
+  slide.smartarts = [...(slide.smartarts ?? []), element]
+  slide.layerOrder = [...order, element.id]
+  selectedId.value = null
+  selectedImageId.value = null
+  selectedShapeId.value = null
+  selectedTableId.value = null
+  selectedChartId.value = null
+  selectedSmartArtId.value = element.id
+}
+
+function editSmartArt(id: string): void {
+  if (!activeSlide.value?.smartarts?.some((item) => item.id === id)) return
+  editingSmartArtId.value = id
+  selectedSmartArtId.value = id
+}
+
+function saveSmartArt(payload: {
+  kind: SlideSmartArtElement['kind']
+  nodes: SlideSmartArtElement['nodes']
+}): void {
+  const element = editingSmartArt.value
+  editingSmartArtId.value = null
+  if (!element) return
+  element.kind = payload.kind
+  element.nodes = payload.nodes
 }
 
 async function insertImage(): Promise<void> {
@@ -1058,6 +1187,14 @@ async function autoImageForActiveSlide(): Promise<void> {
 function removeSelected(): void {
   const slide = activeSlide.value
   if (!slide) return
+  if (selectedSmartArtId.value) {
+    slide.smartarts = (slide.smartarts ?? []).filter(
+      (item) => item.id !== selectedSmartArtId.value,
+    )
+    slide.layerOrder = layerOrderOf(slide)
+    selectedSmartArtId.value = null
+    return
+  }
   if (selectedChartId.value) {
     slide.charts = (slide.charts ?? []).filter((chart) => chart.id !== selectedChartId.value)
     slide.layerOrder = layerOrderOf(slide)
@@ -1399,7 +1536,7 @@ async function exportPptx(): Promise<void> {
             fontSize: table.fontSize ?? 14,
             valign: 'middle',
           })
-        } else {
+        } else if (asset.kind === 'chart') {
           const chart = asChart(asset)
           const type =
             chart.kind === 'pie'
@@ -1426,9 +1563,64 @@ async function exportPptx(): Promise<void> {
             dataLabelColor: (chart.textColor ?? '#1f2328').replace('#', ''),
             showSerName: chart.kind !== 'pie',
             showPercent: chart.kind === 'pie',
-            showValue: false,
+            showValue: chart.showValues === true,
+            barGrouping: chart.stacked ? 'stacked' : 'clustered',
             border: { type: 'solid', color: 'E3E6EA', pt: 1 },
           })
+        } else {
+          const element = asSmartArt(asset)
+          const layout = smartartLayout(element)
+          const toX = (x: number) => ((element.x + x) / CANVAS_WIDTH) * 10
+          const toY = (y: number) => ((element.y + y) / CANVAS_HEIGHT) * 5.625
+          const toW = (w: number) => (w / CANVAS_WIDTH) * 10
+          const toH = (h: number) => (h / CANVAS_HEIGHT) * 5.625
+          for (const rect of layout.rects) {
+            slide.addShape(
+              rect.radius > 0 ? pptx.ShapeType.roundRect : pptx.ShapeType.rect,
+              {
+                x: toX(rect.x),
+                y: toY(rect.y),
+                w: toW(rect.width),
+                h: toH(rect.height),
+                fill: { color: rect.fill.replace('#', '') },
+                line: rect.stroke
+                  ? { color: rect.stroke.replace('#', ''), width: rect.strokeWidth ?? 1 }
+                  : { color: rect.fill.replace('#', ''), width: 0 },
+              },
+            )
+          }
+          for (const line of layout.lines) {
+            if (line.points.length < 4) continue
+            const x1 = line.points[0]
+            const y1 = line.points[1]
+            const x2 = line.points[line.points.length - 2]
+            const y2 = line.points[line.points.length - 1]
+            slide.addShape(pptx.ShapeType.line, {
+              x: toX(Math.min(x1, x2)),
+              y: toY(Math.min(y1, y2)),
+              w: toW(Math.abs(x2 - x1)),
+              h: toH(Math.abs(y2 - y1)),
+              line: {
+                color: line.stroke.replace('#', ''),
+                width: line.strokeWidth,
+                dashType: line.dash ? 'dash' : 'solid',
+              },
+            })
+          }
+          for (const text of layout.texts) {
+            slide.addText(text.text, {
+              x: toX(text.x),
+              y: toY(text.y),
+              w: toW(text.width),
+              h: toH(text.fontSize * 1.5),
+              fontSize: text.fontSize,
+              color: text.fill.replace('#', ''),
+              bold: Boolean(text.bold),
+              align: text.align ?? 'left',
+              valign: 'top',
+              fontFace: 'Arial',
+            })
+          }
         }
       }
       for (const element of page.elements) {
@@ -1484,6 +1676,7 @@ async function exportPptx(): Promise<void> {
       @add-shape="insertShape"
       @add-table="insertTable"
       @add-chart="insertChart"
+      @add-smartart="insertSmartArt"
       @start-show="startShow"
       @copy="copySelected(false)"
       @cut="copySelected(true)"
@@ -1531,7 +1724,7 @@ async function exportPptx(): Promise<void> {
           <!-- 画布 + 备注 -->
           <div class="flex min-h-0 min-w-0 flex-1 flex-col">
             <div v-if="selectedAssetBox" class="asset-bar">
-              <span class="asset-title">{{ selectedAssetBox.kind === 'shape' ? '形状' : selectedAssetBox.kind === 'table' ? '表格' : selectedAssetBox.kind === 'chart' ? '图表' : '图片' }}</span>
+              <span class="asset-title">{{ selectedAssetBox.kind === 'shape' ? '形状' : selectedAssetBox.kind === 'table' ? '表格' : selectedAssetBox.kind === 'chart' ? '图表' : selectedAssetBox.kind === 'smartart' ? 'SmartArt' : '图片' }}</span>
               <template v-if="selectedShape">
                 <label class="asset-color">
                   填充
@@ -1555,6 +1748,9 @@ async function exportPptx(): Promise<void> {
               <template v-else-if="selectedChart">
                 <button class="asset-btn" @click="editChart(selectedChart.id)">编辑数据</button>
               </template>
+              <template v-else-if="selectedSmartArt">
+                <button class="asset-btn" @click="editSmartArt(selectedSmartArt.id)">编辑内容</button>
+              </template>
               <label v-if="selectedShape || selectedImage" class="asset-opacity">
                 透明度
                 <input
@@ -1571,7 +1767,7 @@ async function exportPptx(): Promise<void> {
               <button class="asset-btn" @click="moveAsset(1)">上移一层</button>
               <button class="asset-btn danger" @click="removeSelected">删除</button>
             </div>
-            <div ref="canvasEl" class="slide-canvas" @click.self="selectedId = null; selectedImageId = null; selectedShapeId = null; selectedTableId = null; selectedChartId = null; commitEdit()">
+            <div ref="canvasEl" class="slide-canvas" @click.self="selectedId = null; selectedImageId = null; selectedShapeId = null; selectedTableId = null; selectedChartId = null; selectedSmartArtId = null; commitEdit()">
               <div class="slide-paper" :style="slideWrapperStyle">
                 <Stage :config="stageConfig">
                   <Layer>
@@ -1629,7 +1825,7 @@ async function exportPptx(): Promise<void> {
                           :config="tableSelectionConfig(asTable(asset))"
                         />
                       </template>
-                      <template v-else>
+                      <template v-else-if="asset.kind === 'chart'">
                         <SlideChart
                           :chart="asChart(asset)"
                           @select="selectChart(asset.item.id)"
@@ -1639,6 +1835,18 @@ async function exportPptx(): Promise<void> {
                         <Rect
                           v-if="selectedChartId === asset.item.id"
                           :config="chartSelectionConfig(asChart(asset))"
+                        />
+                      </template>
+                      <template v-else>
+                        <SlideSmartArt
+                          :element="asSmartArt(asset)"
+                          @select="selectSmartArt(asset.item.id)"
+                          @edit="editSmartArt(asset.item.id)"
+                          @dragend="onSmartArtDragEnd(asSmartArt(asset), $event)"
+                        />
+                        <Rect
+                          v-if="selectedSmartArtId === asset.item.id"
+                          :config="smartArtSelectionConfig(asSmartArt(asset))"
                         />
                       </template>
                     </template>
@@ -1735,6 +1943,13 @@ async function exportPptx(): Promise<void> {
         </footer>
       </div>
     </div>
+
+    <SlideSmartArtEditor
+      v-if="editingSmartArt"
+      :element="editingSmartArt"
+      @save="saveSmartArt"
+      @cancel="editingSmartArtId = null"
+    />
 
     <SlideChartEditor
       v-if="editingChart"

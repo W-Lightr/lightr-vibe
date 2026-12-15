@@ -459,11 +459,17 @@ Document creation opens in its own Tauri window, mirroring the settings-window p
   table，pptx 导出用 `addTable`；`layerOrder` 与形状/图片共用（默认形状 → 图片 →
   表格），QC 会把表格拉回画布。
 - **图表**：`SlideChartElement`（bar/line/pie + categories/series + 颜色/标题/图例）
-  与 `SlidePage.charts`。功能区「插入 → 图表」选柱状/折线/饼图；Konva 用
+  与 `SlidePage.charts`。支持 `stacked` 堆叠柱和 `showValues` 数值标签（饼图显示
+  百分比）；功能区「插入 → 图表」选柱状/折线/饼图；Konva 用
   `chartModel.ts` 生成的矩形/折线/扇形/文字渲染（`SlideChart.vue`），可拖拽、
   四角缩放、删除；双击或资产条「编辑数据」用 TSV 弹窗改分类/系列/类型。缩略图
   和放映用 `ChartSvg.vue`（同一份几何的 SVG），pptx 用 `addChart` 导出；
   `layerOrder` 与形状/图片/表格共用，QC 会把图表拉回画布。
+- **SmartArt**：`SlideSmartArtElement`（process / cycle / hierarchy / list）与
+  `SlidePage.smartarts`。功能区「插入 → SmartArt」选流程/循环/层级/列表；Konva 与
+  缩略图 SVG 共用 `smartartModel.ts` 的几何；双击或资产条「编辑内容」用 TSV 改节点
+  （最多 6 个，Tab 后是说明）。可拖拽、四角缩放、删除；pptx 导出为形状+文字；
+  `layerOrder` 与形状/图片/表格/图表共用，QC 会把 SmartArt 拉回画布。
 - `SlidePage` 新增可选 `notes` / `background` / `images` / `shapes` / `tables` /
   `charts` / `layerOrder`，
   `SlideTextElement` 新增 `fontFamily` / `bold` / `italic` / `underline` / `align`，
@@ -515,9 +521,10 @@ Document creation opens in its own Tauri window, mirroring the settings-window p
   surface 与背景太近时自动提亮/压暗；字体写成 `titleFont`/`bodyFont`，模板把默认
   Arial 按字号换成标题/正文栈（`slideFontStack`），pptx 导出用 `slideFontFace` 取
   单一家族名。带 Style 后输出变长，规划 `maxTokens` 提到 6000。
-  规划还支持 `table` / `chart` 两类数据页：table 为 2–6 列 × 2–6 行字符串表格，
-  chart 为 bar/line/pie + 1–3 系列 × 3–6 分类；模板分别渲染成
-  `SlideTableElement` / `SlideChartElement`，数据不确定时 note 标「示例数据」。
+  规划还支持 `table` / `chart` / `smartart` 三类结构页：table 为 2–6 列 × 2–6 行
+  字符串表格，chart 为 bar/line/pie + 1–3 系列 × 3–6 分类，smartart 为
+  process/cycle/hierarchy/list + 2–6 个节点；模板分别渲染成 `SlideTableElement` /
+  `SlideChartElement` / `SlideSmartArtElement`，数据不确定时 note 标「示例数据」。
 - **排版自检（QC）**：`slideQc.ts` 在生成后跑一遍：形状/图片拉回画布、文本宽度不
   超右边界、按「同列下一个元素之前 / 页面底部」的可用高度逐级缩字号（最小 11px）、
   文本重叠超过 22% 时继续缩下方文本；≥80px 或单标点的大字视为装饰直接跳过。

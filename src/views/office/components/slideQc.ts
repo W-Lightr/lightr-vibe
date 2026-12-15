@@ -162,6 +162,9 @@ export function qcSlidePages(
     for (const chart of page.charts ?? []) {
       fixes += clampBox(chart, false)
     }
+    for (const smartart of page.smartarts ?? []) {
+      fixes += clampBox(smartart, false)
+    }
 
     for (const element of page.elements) {
       if (element.x < PAGE_PAD) {

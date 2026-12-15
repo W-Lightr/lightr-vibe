@@ -28,6 +28,7 @@ import {
   Type,
   Underline,
   WandSparkles,
+  Workflow,
 } from 'lucide-vue-next'
 import type { SlidePage, SlideTextElement } from '../../../types/office'
 import { FONT_STACKS, detectInstalledFontFamilies, discoverSystemFonts, fontStackFor, sortFontFamilies } from '../systemFonts'
@@ -55,6 +56,7 @@ const emit = defineEmits<{
   'add-shape': [kind: 'rect' | 'roundRect' | 'ellipse' | 'line']
   'add-table': [rows: number, cols: number]
   'add-chart': [kind: 'bar' | 'line' | 'pie']
+  'add-smartart': [kind: 'process' | 'cycle' | 'hierarchy' | 'list']
   'start-show': [from: 'current' | 'first']
   copy: []
   cut: []
@@ -74,6 +76,8 @@ const tableAnchor = ref({ left: 0, top: 0 })
 const tableHover = ref({ rows: 2, cols: 3 })
 const chartOpen = ref(false)
 const chartAnchor = ref({ left: 0, top: 0 })
+const smartartOpen = ref(false)
+const smartartAnchor = ref({ left: 0, top: 0 })
 const TABLE_ROWS = 5
 const TABLE_COLS = 6
 const findAnchor = ref({ left: 0, top: 0 })
@@ -208,6 +212,15 @@ function openChartMenu(event: MouseEvent): void {
   chartOpen.value = !chartOpen.value
 }
 
+function openSmartArtMenu(event: MouseEvent): void {
+  const button = event.currentTarget as HTMLElement | null
+  if (button) {
+    const rect = button.getBoundingClientRect()
+    smartartAnchor.value = { left: Math.round(rect.left), top: Math.round(rect.bottom + 4) }
+  }
+  smartartOpen.value = !smartartOpen.value
+}
+
 function findNext(): void {
   const query = findText.value.trim().toLowerCase()
   if (!query) return
@@ -244,6 +257,7 @@ function closeMenus(): void {
   shapeOpen.value = false
   tableOpen.value = false
   chartOpen.value = false
+  smartartOpen.value = false
 }
 
 function onDocumentPointerDown(event: PointerEvent): void {
@@ -571,6 +585,33 @@ onBeforeUnmount(() => {
                   </button>
                   <button class="chart-option" @click="emit('add-chart', 'pie'); chartOpen = false">
                     饼图
+                  </button>
+                </div>
+              </Teleport>
+            </div>
+            <div class="relative">
+              <button class="big" data-popover-trigger title="插入 SmartArt" @mousedown.prevent @click.stop="openSmartArtMenu">
+                <span class="big-icon"><Workflow class="h-6 w-6" /></span>
+                <span class="big-label">SmartArt</span>
+              </button>
+              <Teleport to="body">
+                <div
+                  v-if="smartartOpen"
+                  class="popover floating chart-popover"
+                  :style="{ left: `${smartartAnchor.left}px`, top: `${smartartAnchor.top}px` }"
+                  @click.stop
+                >
+                  <button class="chart-option" @click="emit('add-smartart', 'process'); smartartOpen = false">
+                    流程
+                  </button>
+                  <button class="chart-option" @click="emit('add-smartart', 'cycle'); smartartOpen = false">
+                    循环
+                  </button>
+                  <button class="chart-option" @click="emit('add-smartart', 'hierarchy'); smartartOpen = false">
+                    层级
+                  </button>
+                  <button class="chart-option" @click="emit('add-smartart', 'list'); smartartOpen = false">
+                    列表
                   </button>
                 </div>
               </Teleport>

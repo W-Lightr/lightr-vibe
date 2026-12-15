@@ -7,6 +7,7 @@ import type {
   SlideImageElement,
   SlidePage,
   SlideShapeElement,
+  SlideSmartArtElement,
   SlideTableElement,
   SlideTextElement,
 } from '../../../types/office'
@@ -40,6 +41,7 @@ export type SlideSpecKind =
   | 'section'
   | 'table'
   | 'chart'
+  | 'smartart'
   | 'closing'
 
 export interface SlideColumnSpec {
@@ -63,6 +65,13 @@ export interface SlideChartSpec {
   title?: string
   categories: string[]
   series: { name: string; values: number[] }[]
+  stacked?: boolean
+  showValues?: boolean
+}
+
+export interface SlideSmartArtSpec {
+  type: 'process' | 'cycle' | 'hierarchy' | 'list'
+  nodes: { title: string; desc?: string }[]
 }
 
 /** 正文配图版式：无图 / 图右 / 图左 / 右侧整栏大图 */
@@ -83,6 +92,8 @@ export interface SlideSpec {
   table?: SlideTableSpec
   /** 图表页数据 */
   chart?: SlideChartSpec
+  /** SmartArt 页数据 */
+  smartart?: SlideSmartArtSpec
   /** 正文页配图版式（只有配图时生效） */
   layout?: SlideContentLayout
   /** 英文配图关键词（仅 cover / content 版式使用） */
@@ -264,6 +275,7 @@ function page(
   images?: SlideImageElement[],
   tables?: SlideTableElement[],
   charts?: SlideChartElement[],
+  smartarts?: SlideSmartArtElement[],
 ): SlidePage {
   return {
     id: createId('slide'),
@@ -275,6 +287,7 @@ function page(
     ...(images && images.length > 0 ? { images } : {}),
     ...(tables && tables.length > 0 ? { tables } : {}),
     ...(charts && charts.length > 0 ? { charts } : {}),
+    ...(smartarts && smartarts.length > 0 ? { smartarts } : {}),
   }
 }
 
@@ -584,6 +597,8 @@ function chartPage(spec: DeckSpec, item: SlideSpec): SlidePage {
     axisColor: '#8a8f99',
     fontSize: 13,
     legend: true,
+    stacked: chartSpec?.stacked === true,
+    showValues: chartSpec?.showValues === true,
   }
   const shapes = [makeShape('rect', 64, 104, 56, 4, t.accent)]
   const elements = [makeText(item.title, 64, 44, 720, 32, t.text, { bold: true })]
@@ -591,6 +606,37 @@ function chartPage(spec: DeckSpec, item: SlideSpec): SlidePage {
     elements.push(makeText(item.note, 64, 486, 720, 11, t.muted))
   }
   return page(item.title, t.background, shapes, elements, '', undefined, undefined, [chart])
+}
+
+function smartartPage(spec: DeckSpec, item: SlideSpec): SlidePage {
+  const t = spec.theme
+  const smartartSpec = item.smartart
+  const type = smartartSpec?.type ?? 'process'
+  const rawNodes = (smartartSpec?.nodes ?? []).filter((node) => node.title.trim().length > 0)
+  const nodes =
+    rawNodes.length > 0
+      ? rawNodes.slice(0, 6)
+      : [
+          { title: '现状' },
+          { title: '目标' },
+          { title: '行动' },
+        ]
+  const element: SlideSmartArtElement = {
+    id: createId('slide-smartart'),
+    x: 64,
+    y: 136,
+    width: 832,
+    height: 340,
+    kind: type,
+    nodes,
+    fontSize: 15,
+  }
+  const shapes = [makeShape('rect', 64, 104, 56, 4, t.accent)]
+  const elements = [makeText(item.title, 64, 44, 720, 32, t.text, { bold: true })]
+  if (item.note) {
+    elements.push(makeText(item.note, 64, 486, 720, 11, t.muted))
+  }
+  return page(item.title, t.background, shapes, elements, '', undefined, undefined, undefined, [element])
 }
 
 function closingPage(spec: DeckSpec, item: SlideSpec): SlidePage {
@@ -620,6 +666,7 @@ export function buildDeckFromSpec(spec: DeckSpec): SlidePage[] {
     if (item.kind === 'section') return sectionPage(spec, item)
     if (item.kind === 'table') return tablePage(spec, item)
     if (item.kind === 'chart') return chartPage(spec, item)
+    if (item.kind === 'smartart') return smartartPage(spec, item)
     if (item.kind === 'closing') return closingPage(spec, item)
     return contentPage(spec, item)
   })
