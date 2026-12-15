@@ -5,6 +5,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
   AArrowDown,
   AArrowUp,
+  BarChart3,
   Baseline,
   Bold,
   ClipboardPaste,
@@ -20,6 +21,7 @@ import {
   ShieldCheck,
   Sparkles,
   Strikethrough,
+  Table2,
   TextAlignCenter,
   TextAlignEnd,
   TextAlignStart,
@@ -51,6 +53,8 @@ const emit = defineEmits<{
   'add-image': []
   'auto-image': []
   'add-shape': [kind: 'rect' | 'roundRect' | 'ellipse' | 'line']
+  'add-table': [rows: number, cols: number]
+  'add-chart': [kind: 'bar' | 'line' | 'pie']
   'start-show': [from: 'current' | 'first']
   copy: []
   cut: []
@@ -65,6 +69,13 @@ const emit = defineEmits<{
 const activeTab = ref<Tab>('home')
 const findOpen = ref(false)
 const shapeOpen = ref(false)
+const tableOpen = ref(false)
+const tableAnchor = ref({ left: 0, top: 0 })
+const tableHover = ref({ rows: 2, cols: 3 })
+const chartOpen = ref(false)
+const chartAnchor = ref({ left: 0, top: 0 })
+const TABLE_ROWS = 5
+const TABLE_COLS = 6
 const findAnchor = ref({ left: 0, top: 0 })
 const shapeAnchor = ref({ left: 0, top: 0 })
 const findText = ref('')
@@ -171,6 +182,32 @@ function openShapeMenu(event: MouseEvent): void {
   shapeOpen.value = !shapeOpen.value
 }
 
+function openTableMenu(event: MouseEvent): void {
+  const button = event.currentTarget as HTMLElement | null
+  if (button) {
+    const rect = button.getBoundingClientRect()
+    tableAnchor.value = { left: Math.round(rect.left), top: Math.round(rect.bottom + 4) }
+  }
+  tableOpen.value = !tableOpen.value
+  tableHover.value = { rows: 2, cols: 3 }
+}
+
+function tableCellIndex(index: number): { rows: number; cols: number } {
+  return {
+    rows: Math.floor(index / TABLE_COLS) + 1,
+    cols: (index % TABLE_COLS) + 1,
+  }
+}
+
+function openChartMenu(event: MouseEvent): void {
+  const button = event.currentTarget as HTMLElement | null
+  if (button) {
+    const rect = button.getBoundingClientRect()
+    chartAnchor.value = { left: Math.round(rect.left), top: Math.round(rect.bottom + 4) }
+  }
+  chartOpen.value = !chartOpen.value
+}
+
 function findNext(): void {
   const query = findText.value.trim().toLowerCase()
   if (!query) return
@@ -205,6 +242,8 @@ const shapeOptions: { kind: 'rect' | 'roundRect' | 'ellipse' | 'line'; label: st
 function closeMenus(): void {
   findOpen.value = false
   shapeOpen.value = false
+  tableOpen.value = false
+  chartOpen.value = false
 }
 
 function onDocumentPointerDown(event: PointerEvent): void {
@@ -472,6 +511,67 @@ onBeforeUnmount(() => {
                       {{ option.label }}
                     </button>
                   </div>
+                </div>
+              </Teleport>
+            </div>
+            <div class="relative">
+              <button class="big" data-popover-trigger title="插入表格" @mousedown.prevent @click.stop="openTableMenu">
+                <span class="big-icon"><Table2 class="h-6 w-6" /></span>
+                <span class="big-label">表格</span>
+              </button>
+              <Teleport to="body">
+                <div
+                  v-if="tableOpen"
+                  class="popover floating table-popover"
+                  :style="{ left: `${tableAnchor.left}px`, top: `${tableAnchor.top}px` }"
+                  @click.stop
+                >
+                  <p class="table-popover-hint">{{ tableHover.rows }} × {{ tableHover.cols }}</p>
+                  <div class="table-grid">
+                    <button
+                      v-for="index in TABLE_ROWS * TABLE_COLS"
+                      :key="index"
+                      class="table-grid-cell"
+                      :class="{
+                        active:
+                          tableCellIndex(index - 1).rows <= tableHover.rows &&
+                          tableCellIndex(index - 1).cols <= tableHover.cols,
+                      }"
+                      @mouseenter="tableHover = tableCellIndex(index - 1)"
+                      @click="
+                        emit(
+                          'add-table',
+                          tableCellIndex(index - 1).rows,
+                          tableCellIndex(index - 1).cols,
+                        );
+                        tableOpen = false
+                      "
+                    />
+                  </div>
+                </div>
+              </Teleport>
+            </div>
+            <div class="relative">
+              <button class="big" data-popover-trigger title="插入图表" @mousedown.prevent @click.stop="openChartMenu">
+                <span class="big-icon"><BarChart3 class="h-6 w-6" /></span>
+                <span class="big-label">图表</span>
+              </button>
+              <Teleport to="body">
+                <div
+                  v-if="chartOpen"
+                  class="popover floating chart-popover"
+                  :style="{ left: `${chartAnchor.left}px`, top: `${chartAnchor.top}px` }"
+                  @click.stop
+                >
+                  <button class="chart-option" @click="emit('add-chart', 'bar'); chartOpen = false">
+                    柱状图
+                  </button>
+                  <button class="chart-option" @click="emit('add-chart', 'line'); chartOpen = false">
+                    折线图
+                  </button>
+                  <button class="chart-option" @click="emit('add-chart', 'pie'); chartOpen = false">
+                    饼图
+                  </button>
                 </div>
               </Teleport>
             </div>
@@ -872,6 +972,63 @@ onBeforeUnmount(() => {
 
 .shape-popover {
   width: 200px;
+}
+
+.table-popover {
+  padding: 8px;
+}
+
+.table-popover-hint {
+  margin: 0 0 6px;
+  text-align: center;
+  font-size: 11px;
+  color: #6b7077;
+}
+
+.table-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 16px);
+  gap: 3px;
+}
+
+.table-grid-cell {
+  width: 16px;
+  height: 16px;
+  border: 1px solid #d9dde3;
+  border-radius: 2px;
+  background: #fff;
+  padding: 0;
+  cursor: pointer;
+}
+
+.table-grid-cell.active {
+  border-color: #185abd;
+  background: #eef4fd;
+}
+
+.chart-popover {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 110px;
+  padding: 6px;
+}
+
+.chart-option {
+  height: 28px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  padding: 0 8px;
+  text-align: left;
+  font-size: 11.5px;
+  color: #323438;
+  cursor: pointer;
+}
+
+.chart-option:hover {
+  background: #f3f6fb;
+  color: #185abd;
 }
 
 .shape-grid {

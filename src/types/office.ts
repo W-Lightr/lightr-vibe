@@ -84,6 +84,52 @@ export interface SlideShapeElement {
   opacity?: number
 }
 
+/** 幻灯片表格元素 */
+export interface SlideTableElement {
+  id: string
+  x: number
+  y: number
+  width: number
+  height: number
+  rows: number
+  cols: number
+  /** 行优先的单元格文本 */
+  cells: string[][]
+  /** 首行是否按表头样式渲染 */
+  header?: boolean
+  fontSize?: number
+  fill?: string
+  textColor?: string
+  borderColor?: string
+  headerFill?: string
+  headerTextColor?: string
+}
+
+/** 幻灯片图表元素 */
+export interface SlideChartSeries {
+  name: string
+  values: number[]
+}
+
+export interface SlideChartElement {
+  id: string
+  x: number
+  y: number
+  width: number
+  height: number
+  kind: 'bar' | 'line' | 'pie'
+  title?: string
+  categories: string[]
+  series: SlideChartSeries[]
+  /** 系列颜色；缺省用内置调色板 */
+  colors?: string[]
+  background?: string
+  textColor?: string
+  axisColor?: string
+  fontSize?: number
+  legend?: boolean
+}
+
 /** 单页幻灯片 */
 export interface SlidePage {
   id: string
@@ -93,7 +139,11 @@ export interface SlidePage {
   shapes?: SlideShapeElement[]
   /** 图片层：画在背景之上、文本之下 */
   images?: SlideImageElement[]
-  /** 形状/图片共用的绘制顺序（从下到上） */
+  /** 表格层 */
+  tables?: SlideTableElement[]
+  /** 图表层 */
+  charts?: SlideChartElement[]
+  /** 形状/图片/表格/图表共用的绘制顺序（从下到上） */
   layerOrder?: string[]
   /** 演讲者备注，随草稿和 pptx 保存 */
   notes?: string

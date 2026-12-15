@@ -3,7 +3,7 @@
 // 任何一步失败都只计入 failed，不阻断整份演示的生成。
 import { fetchImage, searchImages, type ImageHit } from '../../../services/imageService'
 import { lightrAgentService } from '../../../services/lightrAgentService'
-import type { DeckSpec, SlideSpec } from './deckTemplates'
+import type { DeckSpec, SlideContentLayout, SlideSpec } from './deckTemplates'
 
 const IMAGE_KINDS = new Set<SlideSpec['kind']>(['cover', 'content'])
 const MAX_IMAGES = 4
@@ -21,13 +21,25 @@ export interface DeckImageResult {
   failed: number
 }
 
-function scoreHit(hit: ImageHit): number {
+function scoreHit(hit: ImageHit, layout?: SlideContentLayout): number {
   const width = hit.width || 0
   const height = hit.height || 0
   const ratio = height > 0 ? width / height : 1
   let score = Math.min(width || 640, 1600)
-  if (ratio >= 1.2 && ratio <= 2.1) score += 500
-  if (ratio < 0.6 || ratio > 2.8) score -= 800
+
+  if (layout === 'image-full') {
+    // 右侧整栏：偏竖图
+    if (ratio >= 0.55 && ratio <= 0.85) score += 600
+    else if (ratio >= 0.9 && ratio <= 1.4) score += 200
+    if (ratio > 1.8) score -= 600
+  } else if (layout === 'image-left' || layout === 'image-right') {
+    // 侧边卡片：方图/略竖最好
+    if (ratio >= 0.7 && ratio <= 1.4) score += 500
+    if (ratio < 0.5 || ratio > 2.2) score -= 500
+  } else {
+    if (ratio >= 1.2 && ratio <= 2.1) score += 500
+    if (ratio < 0.6 || ratio > 2.8) score -= 800
+  }
   return score
 }
 
@@ -38,11 +50,15 @@ function creditOf(hit: ImageHit): string {
 }
 
 /** 从结果里挑一张最合适的：横图、宽度大、同一批未用过。 */
-export function pickBestImage(hits: ImageHit[], exclude?: Set<string>): ImageHit | null {
+export function pickBestImage(
+  hits: ImageHit[],
+  exclude?: Set<string>,
+  layout?: SlideContentLayout,
+): ImageHit | null {
   const best = hits
     .filter((hit) => hit.thumbUrl || hit.url)
     .filter((hit) => !exclude?.has(hit.thumbUrl || hit.url))
-    .sort((a, b) => scoreHit(b) - scoreHit(a))[0]
+    .sort((a, b) => scoreHit(b, layout) - scoreHit(a, layout))[0]
   return best ?? null
 }
 
@@ -101,7 +117,7 @@ export async function attachDeckImages(
         hits = await searchImages(query, SEARCH_COUNT)
         searchCache.set(query, hits)
       }
-      const best = pickBestImage(hits, usedUrls)
+      const best = pickBestImage(hits, usedUrls, page.layout)
       if (!best) {
         failed += 1
         continue

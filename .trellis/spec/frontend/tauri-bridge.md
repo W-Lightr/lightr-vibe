@@ -310,6 +310,23 @@ Document creation opens in its own Tauri window, mirroring the settings-window p
 - `OfficeAiPanel` 可折叠：header 右侧 `PanelLeftClose` / `PanelRightClose` 收起为
   48px 窄轨（展开按钮 + Logo + 状态点）；折叠偏好写 localStorage
   `lightr.office.aiPanelCollapsed`，重开窗口保持。
+- 生成中要有明确动效：header 状态点变蓝并脉冲（窄轨同样），面板顶部一条 2px
+  流光条循环扫过，**会话底部**显示三点跳动 + 「正在工作」；发送按钮切换为
+  红色停止按钮（白色小方块 + 呼吸光晕），点击调用 `stop()`。
+  `prefers-reduced-motion` 下关闭动画、保留静态高亮。注意：首次发送会先
+  `ensureSession`（连接 + session/new），这段不能把 `generating` 覆盖成
+  `connecting` / `ready`，否则第一轮消息全程没有工作动画（第二次因会话已存在才出现）。
+- 对话渲染对齐主 Agent：助手正文用 `coding/components/MarkdownContent.vue`
+  （marked，支持代码块/列表/引用/表格）。一条助手消息先渲染**过程区**：标题行
+  「正在工作 / 正在编辑文件 …」或结束后「工作了 X 秒」+ 下划线 + 折叠箭头；
+  思考（`agent_thought_chunk`）与工具卡片（`tool_call` / `tool_call_update`）都在
+  过程区里，运行中默认展开、结束后自动收起（用户点过则尊重用户选择）。
+  思考与工具是**两个平级折叠块**：思考卡片（运行中展开、结束后收起）在上，
+  「N 个工具 · 运行中/已完成/含失败」工具组在下，各自独立展开；不要把工具
+  缩进到思考卡片底下。工具按 `toolCallId` 累积成
+  `ToolCallPartData`（标题/kind/参数/输出/状态），展开后复用 `ToolCallPart`，
+  参数与输出各自限高。**最终回答恒在过程区下方、不参与折叠**；耗时从发送到
+  prompt 返回计算，取消/失败也会落耗时。
 - 骨架对齐 WPS / Office：灰色标签行 `#f0f1f3` + **白色通栏命令区**（106px、
   上下 1px 边框、无左右留白，按钮组从最左侧排起）、标签行「文件」蓝标签 +
   快速访问（保存/撤销/重做/自动保存开关）、标签 13px 半粗 + 2px 蓝色下划线、
@@ -435,21 +452,56 @@ Document creation opens in its own Tauri window, mirroring the settings-window p
   未设置时默认形状 → 图片；图片按 cover 居中裁剪。绘制顺序为背景 → 素材
   layerOrder → 文本。`SlidePreview.vue` 用 HTML 按 960×540 等比渲染图片/形状/
   文本，用于缩略图和放映，避免为缩略图创建额外 Konva 实例。
-- `SlidePage` 新增可选 `notes` / `background` / `images` / `shapes` / `layerOrder`，
+- **表格**：`SlideTableElement`（rows/cols/cells/header + 填充/文字/边框色）与
+  `SlidePage.tables`。功能区「插入 → 表格」用 5×6 网格选行列；Konva 用 Group +
+  单元格 Rect/Text 渲染，支持拖拽、四角缩放、删除；双击或资产条「编辑内容」用
+  TSV 弹窗批量改单元格（最多 8 列 × 12 行，首行可作表头）。缩略图/放映渲染 HTML
+  table，pptx 导出用 `addTable`；`layerOrder` 与形状/图片共用（默认形状 → 图片 →
+  表格），QC 会把表格拉回画布。
+- **图表**：`SlideChartElement`（bar/line/pie + categories/series + 颜色/标题/图例）
+  与 `SlidePage.charts`。功能区「插入 → 图表」选柱状/折线/饼图；Konva 用
+  `chartModel.ts` 生成的矩形/折线/扇形/文字渲染（`SlideChart.vue`），可拖拽、
+  四角缩放、删除；双击或资产条「编辑数据」用 TSV 弹窗改分类/系列/类型。缩略图
+  和放映用 `ChartSvg.vue`（同一份几何的 SVG），pptx 用 `addChart` 导出；
+  `layerOrder` 与形状/图片/表格共用，QC 会把图表拉回画布。
+- `SlidePage` 新增可选 `notes` / `background` / `images` / `shapes` / `tables` /
+  `charts` / `layerOrder`，
   `SlideTextElement` 新增 `fontFamily` / `bold` / `italic` / `underline` / `align`，
-  新增 `SlideImageElement`（dataURL，可带 opacity）与 `SlideShapeElement`
-  （可带 opacity）；旧草稿缺省白底、Arial、18pt。缩略图页码在卡片内部左下角，
+  新增 `SlideImageElement`（dataURL，可带 opacity）、`SlideShapeElement`
+  （可带 opacity）与 `SlideTableElement`；旧草稿缺省白底、Arial、18pt。缩略图页码在卡片内部左下角，
   红框包住整张缩略图，活动页自动滚入可视区。
-- 生成前问卷：`SlideWizard.vue` 在左侧面板问项目类型/汇报对象/重点内容（多选）/
-  风格，风格映射 `slideTheme.ts` 的 4 套主题（商务深蓝/科技蓝/极简白/暖色活力）。
+- 生成前问卷：`SlideWizard.vue` 的问题**由 AI 按用户请求动态生成**：`slideClarify.ts`
+  用 `lightr_agent_complete` 分析第一条请求，输出 2–4 个取舍问题（受众 / 场景 /
+  重点 / 语气 / 时长，按需），每题 2–5 个选项、最多 1 题多选；等模型返回时卡片显示
+  「AI 正在分析你的需求」并禁用生成。解析失败/浏览器/未配置模型回退
+  `DEFAULT_CLARIFY_QUESTIONS`（场景/受众/重点 3 问）。主题输入框可编辑；
+  答案作为 `clarifications` 同时进入 DeckSpec 规划和 Agent prompt。
+  风格由 `slideTheme.ts` 单独选择：原有 4 套（商务深蓝/科技蓝/极简白/暖色活力）+
+  对齐 GenOffice Design 的 8 套（办公蓝/焦糖橙/靛蓝/森林绿/米色/玫瑰/石墨黑/午夜蓝），
+  向导里 6 列紧凑色卡展示。
   提交时先应用主题到整份 deck，再让 `OfficeAiPanel` 发结构化 prompt；Agent 新增页
   由 `applyThemeToRemote` 自动补主题背景/文字色。`theme` 随草稿保存，重开窗口后
   新页仍沿用同一风格。
+- **首次发送需求确认（GenOffice Step 0 的 app 侧实现）**：演示面板第一次从输入框
+  发送时，不管发什么都**不直接发给 Agent**，而是把原文作为初始主题打开问卷卡，
+  主题输入框可编辑/修正；确认后生成 deck 并把 `slideIntakeDone` 置为 true，之后
+  的消息直接发给 Agent。取消问卷会把原文还原到输入框并视为主动跳过；从空态气泡
+  进入的问卷同样在提交后关闭拦截。空态气泡只把文案填进输入框，不直接打开问卷；
+  用户按发送后才进入确认。确认后**不插入用户气泡**，聊天直接从「工作了 X 秒」
+  过程区开始；完整的编排 prompt 只发给 Agent，不出现在对话里。
+  GenOffice 也是让模型动态提 2–4 个 trade-off 问题（audience / scenario / tone /
+  content focus）；我们同样由 AI 生成问题，但保留可编辑主题和默认问题兜底。
 - `deckTemplates.ts` 把问卷转成 `DeckSpec` → `SlidePage`：本地 8 页骨架（封面/
   目录/项目概况/目标与进展/关键里程碑/数据与增长/风险/结尾），版式覆盖
   cover / agenda / content / kpi / comparison / timeline / quote / section /
   closing；KPI 按 2–4 张卡片自适应列宽，时间线 3–6 个节点（多节点缩字号），
   空 columns/milestones 自动回退正文版式。封面标题会把「帮我做一份…」收成短标题。
+  正文有图时支持 4 种配图版式（`layout`）：text / image-right（右侧卡片）/
+  image-left（左侧卡片）/ image-full（右侧整栏大图，标题收窄到 500）；图片按版式
+  选择横竖比，image-full 偏竖图、侧卡偏方图。
+  `note` 只作为内部配图/图表建议，不再渲染成页面文字；封面/正文不再出现
+  「配图 / 图表区」「示例 / 待补充」「汇报人：待补充」这些脚手架。旧草稿加载时
+  会清掉这三类已知占位文本，避免 Agent 把它们当成正文。
 - **LLM 结构规划**：`deckPlan.ts` 用 `lightr_agent_complete` 一次性生成
   `DeckSpec` JSON（`pages[{kind,title,points|cards|columns|milestones|quote...}]`），
   `extractJsonObject` 容忍代码块/前后寒暄，`normalizeDeckPlan` 做别名归一
@@ -457,6 +509,20 @@ Document creation opens in its own Tauri window, mirroring the settings-window p
   不足 4 页或解析失败回退 `buildDeckSpec`。桌面端生成时左侧显示「正在规划
   演示结构」；浏览器端/未配置模型直接走本地骨架并给出原因 toast。规划成功后
   仍把页面清单交给 Agent 打磨文案，但要求保持页数与版式、不要新增/删除页面。
+  **Style JSON**：同一次输出还要求 `style.colors`（background/text/accent/surface/
+  muted，必须是 #RRGGBB）和可选 `style.fonts`（title/body，白名单字体）。合并时以
+  用户选的主题为底，AI 只覆盖给出的色值，并自动兜底：文字对比度 < 3.2 时改黑/白、
+  surface 与背景太近时自动提亮/压暗；字体写成 `titleFont`/`bodyFont`，模板把默认
+  Arial 按字号换成标题/正文栈（`slideFontStack`），pptx 导出用 `slideFontFace` 取
+  单一家族名。带 Style 后输出变长，规划 `maxTokens` 提到 6000。
+  规划还支持 `table` / `chart` 两类数据页：table 为 2–6 列 × 2–6 行字符串表格，
+  chart 为 bar/line/pie + 1–3 系列 × 3–6 分类；模板分别渲染成
+  `SlideTableElement` / `SlideChartElement`，数据不确定时 note 标「示例数据」。
+- **排版自检（QC）**：`slideQc.ts` 在生成后跑一遍：形状/图片拉回画布、文本宽度不
+  超右边界、按「同列下一个元素之前 / 页面底部」的可用高度逐级缩字号（最小 11px）、
+  文本重叠超过 22% 时继续缩下方文本；≥80px 或单标点的大字视为装饰直接跳过。
+  浏览器用 canvas 实测换行高度，Node/无 DOM 用字符数估算。正常模板应 0 修正，
+  有修正时 toast「已自动修正 N 处排版」。
 - **公共图库配图**：`deckImages.ts` 按每页 `imageQuery` 调用
   `image_search` / `image_fetch`，只处理 cover/content，最多 4 张；Rust
   `image_search.rs` 先试 Openverse（匿名 CC 图库），不可达/空结果时回退
@@ -470,7 +536,8 @@ Document creation opens in its own Tauri window, mirroring the settings-window p
 - 演讲者备注在画布下方编辑，随草稿保存；pptx 导出写 `slide.addNotes()`，并导出
   背景色、字体、粗斜体下划线、对齐、图片与矩形/椭圆/直线形状。`SlideShow.vue`
   提供黑底全屏放映，方向键/空格翻页、Esc 退出。状态栏显示页码、备注开关、放映、
-  上下页和 30–120% 缩放。
+  上下页和 30–200% 缩放；画布支持 **Ctrl + 鼠标滚轮**缩放（30–200%，按指针位置
+  锚定滚动，阻止 WebView 默认缩放）。
 - 设计页背景预设：深色背景自动把当前页文字改为浅色；切回浅色时只把浅色文字改回
   深色，保留用户自定义颜色。
 - GenOffice 生成管线研究见 `.trellis/research/genoffice-slides-pipeline.md`：

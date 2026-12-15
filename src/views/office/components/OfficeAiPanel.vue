@@ -3,8 +3,10 @@
 // POC 阶段直接建立独立 ACP 会话，通过 lightr-office MCP 读写当前文档 JSON。
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useMessage } from 'naive-ui'
-import { Layers, LoaderCircle, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Send, Sparkles, Square, Undo2 } from 'lucide-vue-next'
-import { useOfficeAgent } from '../../../composables/useOfficeAgent'
+import { Brain, ChevronRight, Layers, LoaderCircle, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Send, Sparkles, Undo2, Wrench } from 'lucide-vue-next'
+import { useOfficeAgent, type OfficeAgentMessage } from '../../../composables/useOfficeAgent'
+import MarkdownContent from '../../coding/components/MarkdownContent.vue'
+import ToolCallPart from '../../coding/components/ToolCallPart.vue'
 import {
   hasActiveOfficeDocument,
   hasActiveSheet,
@@ -14,11 +16,17 @@ import {
   undoSlideDeck,
 } from '../../../services/officeService'
 import { isTauri } from '../../../utils/isTauri'
+import { formatDuration } from '../../../utils/time'
 import type { SelectionEditRequest } from './selectionEdit'
 import SlideWizard, { type SlideWizardResult } from './SlideWizard.vue'
 import { planDeckForBrief } from './deckPlan'
 import { attachDeckImages } from './deckImages'
 import type { DeckSpec } from './deckTemplates'
+import {
+  analyzeSlideClarifications,
+  DEFAULT_CLARIFY_QUESTIONS,
+  type SlideClarifyQuestion,
+} from './slideClarify'
 
 const props = defineProps<{
   mode?: 'doc' | 'slide' | 'sheet'
@@ -38,8 +46,84 @@ const promptRef = ref<HTMLTextAreaElement | null>(null)
 const wizardOpen = ref(false)
 const wizardTopic = ref('')
 const planningLabel = ref<string | null>(null)
+/** 演示模式：首次发送先走需求确认（GenOffice Step 0 的 app 侧实现） */
+const slideIntakeDone = ref(mode !== 'slide')
+/** 从输入框进入问卷时暂存原文，取消后还原，提交后作为「原始需求」带给 Agent */
+const pendingPrompt = ref('')
+const wizardFromComposer = ref(false)
+/** AI 根据用户请求生成的问题；加载中先用默认问题占位但不显示 */
+const clarifyQuestions = ref<SlideClarifyQuestion[]>([...DEFAULT_CLARIFY_QUESTIONS])
+const clarifyLoading = ref(false)
+let clarifyToken = 0
 const scrollEl = ref<HTMLDivElement | null>(null)
-const { status, messages, toolStatus, send, stop } = useOfficeAgent(mode)
+const { status, messages, send, stop } = useOfficeAgent(mode)
+
+/**
+ * 过程区（思考 + 工具）折叠态：显式点过就用用户选择；
+ * 否则运行中展开、结束后自动收起 —— 与主 Agent 的「工作了 X 秒」一致。
+ */
+const processOpen = ref<Record<string, boolean>>({})
+
+function processExpanded(message: OfficeAgentMessage): boolean {
+  return processOpen.value[message.id] ?? message.status === 'streaming'
+}
+
+function toggleProcess(message: OfficeAgentMessage): void {
+  processOpen.value[message.id] = !processExpanded(message)
+}
+
+function hasProcess(message: OfficeAgentMessage): boolean {
+  return Boolean(message.reasoning) || message.tools.length > 0
+}
+
+/** 思考卡片自己的折叠态：运行中默认展开，结束后默认收起；用户点过则记住 */
+const reasoningOpen = ref<Record<string, boolean>>({})
+
+function reasoningExpanded(message: OfficeAgentMessage): boolean {
+  return reasoningOpen.value[message.id] ?? message.status === 'streaming'
+}
+
+function toggleReasoning(message: OfficeAgentMessage): void {
+  reasoningOpen.value[message.id] = !reasoningExpanded(message)
+}
+
+/** 工具组自己的折叠态：和思考平级，不再缩在思考卡片下面 */
+const toolsOpen = ref<Record<string, boolean>>({})
+
+function toolsExpanded(message: OfficeAgentMessage): boolean {
+  return toolsOpen.value[message.id] ?? message.status === 'streaming'
+}
+
+function toggleTools(message: OfficeAgentMessage): void {
+  toolsOpen.value[message.id] = !toolsExpanded(message)
+}
+
+function toolFailureCount(message: OfficeAgentMessage): number {
+  return message.tools.filter((tool) => tool.status === 'error').length
+}
+
+const RUNNING_LABEL: Record<string, string> = {
+  execute: '正在运行命令',
+  edit: '正在编辑文件',
+  delete: '正在删除文件',
+  move: '正在移动文件',
+  read: '正在读取文件',
+  search: '正在搜索',
+  fetch: '正在抓取网页',
+  think: '正在工作',
+}
+
+/** 过程标题：运行中显示当前动作，结束后显示「工作了 X 秒」 */
+function workedLabel(message: OfficeAgentMessage): string {
+  if (message.status === 'streaming') {
+    const tool = [...message.tools].reverse().find((item) => item.status === 'running')
+    if (tool?.kind && RUNNING_LABEL[tool.kind]) return RUNNING_LABEL[tool.kind]
+    if (tool) return '正在执行'
+    return '正在工作'
+  }
+  if (message.durationMs == null) return '工作已完成'
+  return `工作了 ${formatDuration(message.durationMs)}`
+}
 
 /** 面板折叠：偏好写进 localStorage，重开窗口后保持 */
 const COLLAPSE_KEY = 'lightr.office.aiPanelCollapsed'
@@ -138,13 +222,22 @@ async function undoLast(): Promise<void> {
 }
 
 async function submit(): Promise<void> {
+  if (wizardOpen.value) return
+  if (status.value === 'generating' || planningLabel.value) return
+  const text = prompt.value.trim()
+  if (!text) return
+
+  // 第一次对话：演示模式不管发什么，都先用问答确认主题/对象/重点/风格
+  if (mode === 'slide' && !slideIntakeDone.value) {
+    prompt.value = ''
+    openIntake(text, true)
+    return
+  }
+
   if (!isDesktop.value) {
     toast.info('Lightr Agent 需要在桌面端运行')
     return
   }
-  if (status.value === 'generating' || planningLabel.value) return
-  const text = prompt.value.trim()
-  if (!text) return
   const active =
     mode === 'slide'
       ? await hasActiveSlideDeck()
@@ -200,11 +293,11 @@ async function sendSelectionEdit(request: SelectionEditRequest): Promise<void> {
     '只修改选中的范围，其他内容保持不变。',
   ].join('\n')
 
-  await send(promptText)
+  await send(promptText, `修改选中内容：${instruction}`)
 }
 
 /** 表格 / 演示功能区 AI 按钮：直接向 Agent 发送一条任务 */
-async function runPanelAction(instruction: string): Promise<void> {
+async function runPanelAction(instruction: string, display?: string | null): Promise<void> {
   if (!isDesktop.value) {
     toast.info('AI 功能需要在桌面端使用')
     return
@@ -216,7 +309,7 @@ async function runPanelAction(instruction: string): Promise<void> {
   const text = instruction.trim()
   if (!text) return
   if (collapsed.value) collapsed.value = false
-  await send(text)
+  await send(text, display)
 }
 
 const runSheetAction = runPanelAction
@@ -228,14 +321,49 @@ function focusPrompt(): void {
   void nextTick(() => promptRef.value?.focus())
 }
 
-function chooseDraftPill(pill: string): void {
-  if (mode !== 'slide') {
-    prompt.value = pill
-    return
-  }
+/** 打开需求确认：先用默认问题占位，再让 AI 按请求生成问题 */
+function openIntake(topic: string, fromComposer: boolean): void {
   if (collapsed.value) collapsed.value = false
-  wizardTopic.value = pill
+  wizardTopic.value = topic
+  wizardFromComposer.value = fromComposer
+  pendingPrompt.value = fromComposer ? topic : ''
   wizardOpen.value = true
+  clarifyQuestions.value = [...DEFAULT_CLARIFY_QUESTIONS]
+  const token = ++clarifyToken
+  clarifyLoading.value = isDesktop.value
+  if (!isDesktop.value) return
+
+  void analyzeSlideClarifications(topic)
+    .then((questions) => {
+      if (token !== clarifyToken || !wizardOpen.value) return
+      if (questions.length >= 2) clarifyQuestions.value = questions
+    })
+    .catch(() => {
+      if (token === clarifyToken) toast.warning('AI 分析失败，先用默认问题')
+    })
+    .finally(() => {
+      if (token === clarifyToken) clarifyLoading.value = false
+    })
+}
+
+function chooseDraftPill(pill: string): void {
+  // 气泡只负责把话放进输入框；用户按发送后才进入问答确认
+  prompt.value = pill
+  if (collapsed.value) collapsed.value = false
+  void nextTick(() => promptRef.value?.focus())
+}
+
+/** 关闭需求确认：从输入框进来的把原文还回去，并视为用户主动跳过 */
+function cancelWizard(): void {
+  clarifyToken += 1
+  clarifyLoading.value = false
+  wizardOpen.value = false
+  if (wizardFromComposer.value) {
+    prompt.value = pendingPrompt.value
+    wizardFromComposer.value = false
+    pendingPrompt.value = ''
+  }
+  slideIntakeDone.value = true
 }
 
 async function submitWizard(result: SlideWizardResult): Promise<void> {
@@ -244,6 +372,13 @@ async function submitWizard(result: SlideWizardResult): Promise<void> {
     return
   }
   wizardOpen.value = false
+  clarifyToken += 1
+  clarifyLoading.value = false
+  const originalRequest = pendingPrompt.value.trim()
+  // 需求确认完成：本次会话后续消息不再强制问卷
+  slideIntakeDone.value = true
+  wizardFromComposer.value = false
+  pendingPrompt.value = ''
   // 桌面端：先让 LLM 规划结构，再按开关自动配图（失败都回退本地/占位排版）。
   let spec: DeckSpec | null = null
   if (isDesktop.value) {
@@ -273,7 +408,7 @@ async function submitWizard(result: SlideWizardResult): Promise<void> {
     }
   }
   await props.slideDeckHandler?.(result, spec)
-  const theme = result.theme
+  const theme = spec?.theme ?? result.theme
   const promptText = [
     spec
       ? `画布已按 AI 规划生成 ${spec.pages.length} 页，主题已应用。页面结构：\n${spec.pages
@@ -288,6 +423,15 @@ async function submitWizard(result: SlideWizardResult): Promise<void> {
     `汇报对象：${result.audience}`,
     `重点内容：${result.focus.join('、')}`,
     `风格：${theme.name}（背景 ${theme.background}，主色 ${theme.accent}，文字 ${theme.text}）。`,
+    ...(result.clarifications.length > 0
+      ? [
+          '需求确认：',
+          ...result.clarifications.map((item) => `- ${item.question}：${item.answer.join('、')}`),
+        ]
+      : []),
+    originalRequest && originalRequest !== result.topic
+      ? `原始需求：${originalRequest.slice(0, 500)}`
+      : '',
     spec
       ? '请先调用 slide_get 读取现有页面，然后用 set_slide_text / set_slide_element 打磨标题与要点文案；保持现有页数与版式，不要新增或删除页面。'
       : '请先调用 slide_get 读取现有页面，然后逐页用 set_slide_text / set_slide_element 补全真实文字与要点；不要重复生成已经存在的页面，需要时最多补充 1–2 页。',
@@ -295,7 +439,8 @@ async function submitWizard(result: SlideWizardResult): Promise<void> {
   ]
     .filter((line) => line !== '')
     .join('\n')
-  await runPanelAction(promptText)
+  // 问卷生成的编排 prompt 属于内部指令：不插入用户气泡
+  await runPanelAction(promptText, null)
 }
 
 defineExpose({ sendSelectionEdit, runSheetAction, runSlideAction, focusPrompt })
@@ -330,7 +475,13 @@ watch(
       </span>
       <span
         class="h-1.5 w-1.5 rounded-full"
-        :class="status === 'error' ? 'bg-red-500' : status === 'generating' ? 'bg-neutral-900' : 'bg-green-500'"
+        :class="
+          status === 'error'
+            ? 'bg-red-500'
+            : status === 'generating'
+              ? 'animate-pulse bg-blue-500 shadow-[0_0_0_3px_rgba(59,130,246,0.25)]'
+              : 'bg-green-500'
+        "
         :title="statusLabel"
       />
     </div>
@@ -346,9 +497,15 @@ watch(
       <span class="ml-auto flex items-center gap-1 text-micro text-neutral-500">
         <span
           class="h-1.5 w-1.5 rounded-full"
-          :class="status === 'error' ? 'bg-red-500' : status === 'generating' ? 'bg-neutral-900' : 'bg-green-500'"
+          :class="
+            status === 'error'
+              ? 'bg-red-500'
+              : status === 'generating'
+                ? 'animate-pulse bg-blue-500 shadow-[0_0_0_3px_rgba(59,130,246,0.2)]'
+                : 'bg-green-500'
+          "
         />
-        {{ statusLabel }}
+        <span :class="status === 'generating' ? 'text-blue-600' : ''">{{ statusLabel }}</span>
       </span>
       <button
         class="flex h-[26px] w-[26px] shrink-0 cursor-pointer items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-[#f5f5f5] hover:text-neutral-900"
@@ -366,11 +523,16 @@ watch(
       </button>
     </div>
 
+      <!-- 工作中：顶部流光条，面板收起/展开都能看到状态点脉冲 -->
+      <div v-if="status === 'generating'" class="generating-bar" aria-hidden="true" />
+
     <div ref="scrollEl" class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4" :class="wizardOpen ? 'py-4' : 'py-8'">
       <SlideWizard
         v-if="mode === 'slide' && wizardOpen"
         :topic="wizardTopic"
-        @cancel="wizardOpen = false"
+        :questions="clarifyQuestions"
+        :loading="clarifyLoading"
+        @cancel="cancelWizard"
         @submit="submitWizard"
       />
 
@@ -412,16 +574,109 @@ watch(
         </div>
         <div
           v-else
-          class="text-body leading-relaxed"
+          class="min-w-0 text-body leading-relaxed"
           :class="item.status === 'error' ? 'text-red-600' : 'text-neutral-900'"
         >
-          <p class="whitespace-pre-wrap break-words">{{ item.content || '…' }}</p>
+          <!-- 过程区：思考 + 工具，标题行「正在… / 工作了 X 秒」 -->
+          <div v-if="hasProcess(item)" class="mb-2">
+            <button
+              class="flex w-full cursor-pointer items-center gap-1.5 border-b border-[#e3e6ea] pb-1.5 text-left text-body-sm font-medium text-neutral-500 transition-colors hover:text-neutral-700"
+              :title="processExpanded(item) ? '收起过程' : '展开过程'"
+              @click="toggleProcess(item)"
+            >
+              <LoaderCircle
+                v-if="item.status === 'streaming'"
+                class="h-3.5 w-3.5 shrink-0 animate-spin opacity-70"
+              />
+              <span class="min-w-0 truncate">{{ workedLabel(item) }}</span>
+              <span class="flex-1" />
+              <ChevronRight
+                class="h-3.5 w-3.5 shrink-0 opacity-50 transition-transform"
+                :class="processExpanded(item) && 'rotate-90'"
+              />
+            </button>
+
+            <div v-if="processExpanded(item)" class="mt-2 flex flex-col gap-2">
+              <!-- 思考卡片：单独折叠，避免原始思考直接铺在标题下面 -->
+              <div v-if="item.reasoning">
+                <button
+                  class="flex w-full cursor-pointer items-center gap-1.5 rounded-md py-0.5 text-left text-body-sm text-neutral-500 transition-colors hover:text-neutral-700"
+                  :title="reasoningExpanded(item) ? '收起思考' : '展开思考'"
+                  @click="toggleReasoning(item)"
+                >
+                  <Brain class="h-3.5 w-3.5 shrink-0 opacity-60" />
+                  <span>{{ item.status === 'streaming' && !item.content ? '思考中' : '思考' }}</span>
+                  <span class="flex-1" />
+                  <ChevronRight
+                    class="h-3.5 w-3.5 shrink-0 opacity-50 transition-transform"
+                    :class="reasoningExpanded(item) && 'rotate-90'"
+                  />
+                </button>
+                <div
+                  v-if="reasoningExpanded(item)"
+                  class="mt-1 max-h-60 overflow-y-auto whitespace-pre-wrap break-words border-l-2 border-[#e3e6ea] pl-3 text-body-sm leading-5 text-neutral-500"
+                >
+                  {{ item.reasoning }}
+                </div>
+              </div>
+              <!-- 工具组：与思考平级，自己带标题和折叠 -->
+              <div v-if="item.tools.length > 0">
+                <button
+                  class="flex w-full cursor-pointer items-center gap-1.5 rounded-md py-0.5 text-left text-body-sm text-neutral-500 transition-colors hover:text-neutral-700"
+                  :title="toolsExpanded(item) ? '收起工具' : '展开工具'"
+                  @click="toggleTools(item)"
+                >
+                  <Wrench class="h-3.5 w-3.5 shrink-0 opacity-60" />
+                  <span>{{ item.tools.length }} 个工具</span>
+                  <span
+                    v-if="item.status === 'streaming'"
+                    class="flex items-center gap-1 text-caption text-blue-600"
+                  >
+                    <LoaderCircle class="h-3 w-3 animate-spin" />
+                    运行中
+                  </span>
+                  <span
+                    v-else-if="toolFailureCount(item) > 0"
+                    class="text-caption text-red-500"
+                  >
+                    · {{ toolFailureCount(item) }} 个失败
+                  </span>
+                  <span v-else class="text-caption text-neutral-400">· 已完成</span>
+                  <span class="flex-1" />
+                  <ChevronRight
+                    class="h-3.5 w-3.5 shrink-0 opacity-50 transition-transform"
+                    :class="toolsExpanded(item) && 'rotate-90'"
+                  />
+                </button>
+                <div
+                  v-if="toolsExpanded(item)"
+                  class="mt-1 flex flex-col gap-1.5 border-l border-[#e3e6ea] pl-2"
+                >
+                  <ToolCallPart v-for="tool in item.tools" :key="tool.id" :part="tool" />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 最终输出：恒可见，不参与过程折叠 -->
+          <MarkdownContent v-if="item.content" :content="item.content" />
+          <p v-else-if="item.status === 'streaming' && !hasProcess(item)" class="text-neutral-500">
+            …
+          </p>
         </div>
       </template>
 
-      <div v-if="toolStatus" class="mt-3 flex items-center gap-1.5 text-caption text-neutral-500">
-        <LoaderCircle class="h-3.5 w-3.5 animate-spin" />
-        {{ toolStatus }}
+      <!-- 会话底部的工作动画：和顶部流光条互补，滚到底也能看到在动 -->
+      <div
+        v-if="status === 'generating'"
+        class="flex items-center gap-1.5 text-caption text-neutral-500"
+      >
+        <span class="typing-dots" aria-hidden="true" title="正在工作">
+          <span />
+          <span />
+          <span />
+        </span>
+        <span>正在工作</span>
       </div>
 
       <div v-if="messages.length > 0">
@@ -465,11 +720,11 @@ watch(
           <span class="truncate text-micro text-neutral-400">Enter 发送 · Shift+Enter 换行</span>
           <button
             v-if="status === 'generating'"
-            class="ml-auto flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-[35%] bg-[#f5f5f5] text-neutral-700 transition-colors hover:bg-[#ececec]"
-            title="停止生成"
+            class="stop-button ml-auto flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-[35%] text-white"
+            title="暂停生成"
             @click="stop"
           >
-            <Square class="h-3.5 w-3.5" />
+            <span class="block h-3 w-3 rounded-[2px] bg-white" />
           </button>
           <button
             v-else
@@ -486,3 +741,103 @@ watch(
     </div>
   </aside>
 </template>
+
+<style scoped>
+/* 生成中：顶部流光条，替代不明显的静态状态 */
+.generating-bar {
+  height: 2px;
+  flex-shrink: 0;
+  background-image: linear-gradient(90deg, transparent, #3b82f6, #60a5fa, transparent);
+  background-size: 45% 100%;
+  background-repeat: no-repeat;
+  background-position: -50% 0;
+  animation: generating-slide 1.15s linear infinite;
+}
+
+@keyframes generating-slide {
+  from {
+    background-position: -50% 0;
+  }
+  to {
+    background-position: 150% 0;
+  }
+}
+
+/* 暂停生成：红色 + 呼吸光晕，明确表示「点这里可以停」 */
+.stop-button {
+  background: #dc2626;
+  animation: stop-glow 1.8s ease-out infinite;
+}
+
+.stop-button:hover {
+  background: #b91c1c;
+}
+
+@keyframes stop-glow {
+  0% {
+    box-shadow: 0 0 0 0 rgb(220 38 38 / 55%);
+  }
+  70% {
+    box-shadow: 0 0 0 9px rgb(220 38 38 / 0%);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgb(220 38 38 / 0%);
+  }
+}
+
+/* 会话底部的三点跳动：滚到底时也能确认 Agent 还在工作 */
+.typing-dots {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 14px;
+}
+
+.typing-dots > span {
+  width: 5px;
+  height: 5px;
+  border-radius: 9999px;
+  background-color: currentColor;
+  animation: typing-bounce 1.2s ease-in-out infinite;
+}
+
+.typing-dots > span:nth-child(2) {
+  animation-delay: 0.16s;
+}
+
+.typing-dots > span:nth-child(3) {
+  animation-delay: 0.32s;
+}
+
+@keyframes typing-bounce {
+  0%,
+  60%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.4;
+  }
+  30% {
+    transform: translateY(-4px);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .typing-dots > span {
+    animation: none;
+    opacity: 0.6;
+  }
+
+  .generating-bar {
+    animation: none;
+    background: #3b82f6;
+    background-size: 100% 100%;
+    background-position: 0 0;
+  }
+
+  .stop-button {
+    animation: none;
+    box-shadow: 0 0 0 3px rgb(220 38 38 / 25%);
+  }
+}
+</style>

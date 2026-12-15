@@ -180,7 +180,8 @@ GenOffice 的 PPT 不是让模型直接「一页页写 JSON 元素」，而是�
 
 ## 10. 我们已仿照的部分（2026-12-13）
 
-- **生成前问卷**：`SlideWizard.vue` 在左侧 AI 面板里问 4 个问题（项目类型、汇报对象、重点内容多选、风格），风格对应 4 套主题（商务深蓝/科技蓝/极简白/暖色活力）。
+- **生成前问卷**：`slideClarify.ts` 先用一次补全分析用户请求，按内容生成 2–4 个取舍问题（受众 / 场景 / 重点 / 语气 / 时长，按需），`SlideWizard.vue` 动态渲染，主题可编辑；失败回调默认 3 问（场景/受众/重点），风格另选 4 套主题。实测「产品发布会，面向媒体与客户」生成场景/重点/时长/语气 4 问，且没有重复问已经说清楚的受众。GenOffice 是模型调用 `ask_clarification` 动态提问，思路一致，我们是应用侧预生成、更可控。
+- **首次对话强制确认主题**：演示面板第一次从输入框发送时，不直接发给 Agent，而是把原文当初始主题打开问卷；主题输入框可改。提交后 `slideIntakeDone=true`，后续消息直接走 Agent；取消会把原文还给输入框并跳过本次拦截。
 - **主题先行**：向导提交时先把主题应用到整份 deck（背景/文字色），并写入 `deckTheme`；Agent 后续新增的页面由 `applyThemeToRemote` 自动补背景/文字色。
 - **本地模板骨架**：`deckTemplates.ts` 把问卷变成 `DeckSpec`（cover/agenda/content/
   kpi/comparison/timeline/quote/section/closing），再转成 `SlidePage`；封面/目录/
@@ -207,9 +208,50 @@ GenOffice 的 PPT 不是让模型直接「一页页写 JSON 元素」，而是�
   可用：4 条结果、1280×960、下载 329KB JPEG。向导里可关闭联网配图；功能区
   「AI 配图」会把当前页标题/要点转成英文关键词，为当前页插一张图。
 - **导航修正**：缩略图页码放到卡片内部左下角，红色边框包住整张卡片，活动页自动滚入可视区。
-- **保留的差距**：没有图片生成；没有 table/chart/SmartArt/media；没有 Style JSON
-  （配色由 4 套主题固定）与布局 QC；配图只有固定图位，缺「按内容避让文字」的
-  自动构图；图片还缺手动裁剪焦点/焦点偏移、形状旋转、文本框缩放。
+- **AI 数据页**：DeckSpec 新增 `table` / `chart` 两种页型；规划模型可直接产出
+  表格（2–6 列 × 2–6 行）和图表（bar/line/pie、1–3 系列 × 3–6 分类），模板渲染成
+  `SlideTableElement` / `SlideChartElement`，导出走 `addTable` / `addChart`。
+  实测「2026 上半年经营分析」自动生成柱状图页（2 系列 × 6 分类）和 4×5 表格页。
+- **排版 QC**：`slideQc.ts` 生成后做几何自检：素材拉回画布、文本不超右边界、
+  按可用高度缩字号、文本重叠超阈值继续缩；装饰性大字跳过。浏览器 canvas 实测换行，
+  Node 用字符估算；正常模板 0 修正。
+- **保留的差距**：没有图片生成；SmartArt / media 还没做；表格和图表已支持插入/
+  编辑/导出与 QC；布局 QC 目前只做几何兜底（缩字号 / 拉回画布），还没有重新编排
+  版面；配图已支持 image-right/left/full 三种自动构图，但还没有按文字位置任意避让；
+  图片还缺手动裁剪焦点/焦点偏移、形状旋转、文本框缩放。
+
+---
+
+## 10.1 GenOffice 的主题与风格（源码 `apps/slides` + `packages/pipelines`）
+
+**Design 标签的内置主题（`apps/slides/src/renderer/themes.ts`）**：8 套 OOXML 主题
+预设，每套定义 12 个 clrScheme 色槽（dk1/lt1/dk2/lt2/accent1..6/hlink/folHlink）
+和标题/正文字体：
+
+| id | 名称 | 底色/主色 | 字体 |
+|---|---|---|---|
+| office | Office | 白 / #4472C4 | Calibri Light / Calibri |
+| ember | Ember | 白 / #C43E1C | Trebuchet MS / Calibri |
+| indigo | Indigo | 白 / #2E4FA3 | Segoe UI |
+| forest | Forest | 白 / #217346 | Candara |
+| cream | Cream | #FBF6EC / #C0A062 | Georgia |
+| rose | Rose | 白 / #B44582 | Trebuchet MS / Calibri |
+| graphite | Graphite | #1E1E1E / #4FC3F7 | Segoe UI |
+| midnight | Midnight | #0F1C2E / #4A9EDE | Calibri Light / Calibri |
+
+- 每套还有 4 个变体（原配色 + accent 3/5/4 轮换），共约 32 个配色
+  （`theme-variants.ts`）；非内置主题时回退 `Office / Office 2007-2010 / Grayscale`。
+- 这些是**手动换主题**用的固定色板，不是 AI 生成时的风格清单。
+
+**AI 生成用的是 Style Skill（`packages/pipelines/src/slides/prompts/style-skill.md`）**：
+没有固定风格枚举；模型按主题/行业/受众自由生成 Style JSON
+（colors / fonts / text 样式 / boxes / language 段落），再让每页按这份 Style 渲染。
+`guides/parts/style-guide.md` 明确要求避免三种「烂大街」风格：暖米色+衬线+陶土色、
+近黑底+荧光单色、白底+企业蓝+圆角卡片+柔和阴影。用户明确说了偏好时以用户为准。
+
+对照我们：已有原有 4 套 + 对齐 GenOffice 的 8 套固定主题，并实现了 LLM Style JSON
+（`deckPlan` 同时返回 style，合并到用户主题上，带对比度兜底和字体白名单）。实测
+「深海勘探装备产品发布」产出 12 页 + 深蓝/金色 + SimHei/微软雅黑。
 
 ---
 

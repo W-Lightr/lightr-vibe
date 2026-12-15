@@ -3,12 +3,15 @@
 // 没有图片时不放占位图，只留「配图 / 图表区」卡片。
 import { createId } from '../../../utils/id'
 import type {
+  SlideChartElement,
   SlideImageElement,
   SlidePage,
   SlideShapeElement,
+  SlideTableElement,
   SlideTextElement,
 } from '../../../types/office'
 import type { SlideTheme } from './slideTheme'
+import { slideFontStack } from './slideTheme'
 
 export interface DeckBrief {
   topic: string
@@ -16,6 +19,8 @@ export interface DeckBrief {
   audience: string
   focus: string[]
   theme: SlideTheme
+  /** AI 需求确认的问答（原样作为规划上下文） */
+  clarifications?: { question: string; answer: string[] }[]
 }
 
 export interface SlideCardSpec {
@@ -33,6 +38,8 @@ export type SlideSpecKind =
   | 'timeline'
   | 'quote'
   | 'section'
+  | 'table'
+  | 'chart'
   | 'closing'
 
 export interface SlideColumnSpec {
@@ -46,6 +53,21 @@ export interface SlideMilestoneSpec {
   done?: boolean
 }
 
+export interface SlideTableSpec {
+  headers: string[]
+  rows: string[][]
+}
+
+export interface SlideChartSpec {
+  type: 'bar' | 'line' | 'pie'
+  title?: string
+  categories: string[]
+  series: { name: string; values: number[] }[]
+}
+
+/** 正文配图版式：无图 / 图右 / 图左 / 右侧整栏大图 */
+export type SlideContentLayout = 'text' | 'image-right' | 'image-left' | 'image-full'
+
 export interface SlideSpec {
   kind: SlideSpecKind
   title: string
@@ -57,6 +79,12 @@ export interface SlideSpec {
   quote?: string
   source?: string
   note?: string
+  /** 表格页数据 */
+  table?: SlideTableSpec
+  /** 图表页数据 */
+  chart?: SlideChartSpec
+  /** 正文页配图版式（只有配图时生效） */
+  layout?: SlideContentLayout
   /** 英文配图关键词（仅 cover / content 版式使用） */
   imageQuery?: string
   /** 已解析的配图 dataURL（由 deckImages 填充） */
@@ -234,6 +262,8 @@ function page(
   elements: SlideTextElement[],
   notes = '',
   images?: SlideImageElement[],
+  tables?: SlideTableElement[],
+  charts?: SlideChartElement[],
 ): SlidePage {
   return {
     id: createId('slide'),
@@ -243,6 +273,8 @@ function page(
     background,
     notes,
     ...(images && images.length > 0 ? { images } : {}),
+    ...(tables && tables.length > 0 ? { tables } : {}),
+    ...(charts && charts.length > 0 ? { charts } : {}),
   }
 }
 
@@ -262,10 +294,15 @@ function coverPage(spec: DeckSpec, item: SlideSpec): SlidePage {
       makeShape('rect', 824, 372, 26, 26, t.accent),
     )
   }
+  const titleText = item.title
+  // 主题可由用户编辑，长标题要自动缩字号并把副标题往下让，避免盖住副标题
+  const titleSize = titleText.length > 18 ? 34 : titleText.length > 12 ? 40 : 50
+  const charsPerLine = Math.max(6, Math.floor(510 / titleSize))
+  const titleLines = Math.max(1, Math.ceil(titleText.length / charsPerLine))
+  const subtitleTop = Math.max(304, 200 + Math.round(titleLines * titleSize * 1.2) + 16)
   const elements = [
-    makeText(item.title, 64, 200, 510, 50, t.text, { bold: true }),
-    makeText(item.subtitle ?? '', 64, 304, 500, 18, t.muted),
-    makeText('汇报人：待补充 · 2026', 64, 466, 420, 12, t.muted),
+    makeText(titleText, 64, 200, 510, titleSize, t.text, { bold: true }),
+    makeText(item.subtitle ?? '', 64, subtitleTop, 500, 18, t.muted),
   ]
   const images: SlideImageElement[] = []
   if (hasImage) {
@@ -273,8 +310,6 @@ function coverPage(spec: DeckSpec, item: SlideSpec): SlidePage {
     elements.push(
       makeText(`图片：${item.imageCredit ?? '来源见备注'}`, 636, 486, 308, 10, t.muted),
     )
-  } else {
-    elements.push(makeText('配图 / 图表区', 742, 430, 180, 12, t.muted, { align: 'center' }))
   }
   const notes = item.imageCredit
     ? `开场：说明汇报背景与目标；图片来源：${item.imageCredit}`
@@ -305,34 +340,53 @@ function agendaPage(spec: DeckSpec, item: SlideSpec): SlidePage {
 function contentPage(spec: DeckSpec, item: SlideSpec): SlidePage {
   const t = spec.theme
   const hasImage = !!item.imageSrc
-  const shapes = [
-    makeShape('rect', 64, 104, 56, 4, t.accent),
-    makeShape('roundRect', 640, 128, 256, 300, t.surface, { radius: 16 }),
-  ]
+  const layout = hasImage ? item.layout ?? 'image-right' : 'text'
+
+  const textX = layout === 'image-left' ? 360 : 64
+  const textWidth = layout === 'image-full' ? 500 : layout === 'image-left' ? 536 : 520
+  const titleWidth = layout === 'image-full' ? 500 : 560
+  const shapes = [makeShape('rect', 64, 104, 56, 4, t.accent)]
+
   if (!hasImage) {
     shapes.push(
+      makeShape('roundRect', 640, 128, 256, 300, t.surface, { radius: 16 }),
       makeShape('ellipse', 790, 158, 64, 64, 'transparent', {
         stroke: t.accent,
         strokeWidth: 2,
       }),
     )
+  } else if (layout === 'image-left') {
+    shapes.push(makeShape('roundRect', 64, 128, 256, 300, t.surface, { radius: 16 }))
+  } else if (layout !== 'image-full') {
+    shapes.push(makeShape('roundRect', 640, 128, 256, 300, t.surface, { radius: 16 }))
   }
+
   const elements = [
-    makeText(item.title, 64, 44, 560, 32, t.text, { bold: true }),
-    makeText((item.points ?? []).map((point) => `• ${point}`).join('\n'), 64, 140, 520, 19, t.text),
+    makeText(item.title, 64, 44, titleWidth, 32, t.text, { bold: true }),
+    makeText(
+      (item.points ?? []).map((point) => `• ${point}`).join('\n'),
+      textX,
+      140,
+      textWidth,
+      19,
+      t.text,
+    ),
   ]
   const images: SlideImageElement[] = []
   if (hasImage) {
-    images.push(makeImage(item.imageSrc!, 648, 136, 240, 232))
-    elements.push(
-      makeText(`图片：${item.imageCredit ?? '来源见备注'}`, 650, 376, 232, 10, t.muted),
-      makeText(item.note ?? '', 650, 394, 232, 10, t.muted),
-    )
-  } else {
-    elements.push(
-      makeText(item.note ?? '配图 / 图表区', 664, 392, 208, 12, t.muted),
-      makeText('示例 / 待补充', 664, 180, 208, 11, t.accent),
-    )
+    if (layout === 'image-left') {
+      images.push(makeImage(item.imageSrc!, 72, 136, 240, 232))
+      elements.push(
+        makeText(`图片：${item.imageCredit ?? '来源见备注'}`, 74, 376, 232, 10, t.muted),
+      )
+    } else if (layout === 'image-full') {
+      images.push(makeImage(item.imageSrc!, 600, 0, 360, 540))
+    } else {
+      images.push(makeImage(item.imageSrc!, 648, 136, 240, 232))
+      elements.push(
+        makeText(`图片：${item.imageCredit ?? '来源见备注'}`, 650, 376, 232, 10, t.muted),
+      )
+    }
   }
   const notes = item.imageCredit ? `图片来源：${item.imageCredit}` : ''
   return page(item.title, t.background, shapes, elements, notes, images)
@@ -462,6 +516,83 @@ function kpiPage(spec: DeckSpec, item: SlideSpec): SlidePage {
   return page(item.title, t.background, shapes, elements)
 }
 
+function tablePage(spec: DeckSpec, item: SlideSpec): SlidePage {
+  const t = spec.theme
+  const headers = (item.table?.headers ?? ['项目', '数值']).slice(0, 6)
+  const cols = Math.max(1, headers.length)
+  const rawRows = (item.table?.rows ?? [['示例', '—']]).slice(0, 6)
+  const rows = rawRows.map((row) => {
+    const cells = row.slice(0, cols).map((cell) => String(cell))
+    while (cells.length < cols) cells.push('')
+    return cells
+  })
+  const rowCount = rows.length + 1
+  const rowHeight = Math.min(42, Math.max(28, Math.floor(340 / rowCount)))
+  const tableHeight = rowCount * rowHeight
+  const table: SlideTableElement = {
+    id: createId('slide-table'),
+    x: 64,
+    y: 136,
+    width: 832,
+    height: tableHeight,
+    rows: rowCount,
+    cols,
+    cells: [headers, ...rows],
+    header: true,
+    fontSize: 14,
+    fill: '#ffffff',
+    textColor: '#1f2328',
+    borderColor: '#d5dae1',
+    headerFill: '#eef1f6',
+    headerTextColor: '#1f2328',
+  }
+  const shapes = [makeShape('rect', 64, 104, 56, 4, t.accent)]
+  const elements = [makeText(item.title, 64, 44, 720, 32, t.text, { bold: true })]
+  if (item.note) {
+    elements.push(makeText(item.note, 64, 136 + tableHeight + 10, 720, 11, t.muted))
+  }
+  return page(item.title, t.background, shapes, elements, '', undefined, [table])
+}
+
+function chartPage(spec: DeckSpec, item: SlideSpec): SlidePage {
+  const t = spec.theme
+  const chartSpec = item.chart
+  const kind = chartSpec?.type ?? 'bar'
+  const categories =
+    chartSpec?.categories && chartSpec.categories.length > 0
+      ? chartSpec.categories.slice(0, 8)
+      : ['Q1', 'Q2', 'Q3', 'Q4']
+  const series =
+    chartSpec?.series && chartSpec.series.length > 0
+      ? chartSpec.series.slice(0, 3).map((series) => ({
+          name: series.name,
+          values: categories.map((_, index) => Number(series.values[index]) || 0),
+        }))
+      : [{ name: '示例', values: categories.map(() => 0) }]
+  const chart: SlideChartElement = {
+    id: createId('slide-chart'),
+    x: 64,
+    y: 136,
+    width: 832,
+    height: 340,
+    kind,
+    title: '',
+    categories,
+    series,
+    background: '#ffffff',
+    textColor: '#1f2328',
+    axisColor: '#8a8f99',
+    fontSize: 13,
+    legend: true,
+  }
+  const shapes = [makeShape('rect', 64, 104, 56, 4, t.accent)]
+  const elements = [makeText(item.title, 64, 44, 720, 32, t.text, { bold: true })]
+  if (item.note) {
+    elements.push(makeText(item.note, 64, 486, 720, 11, t.muted))
+  }
+  return page(item.title, t.background, shapes, elements, '', undefined, undefined, [chart])
+}
+
 function closingPage(spec: DeckSpec, item: SlideSpec): SlidePage {
   const t = spec.theme
   const shapes = [
@@ -479,7 +610,7 @@ function closingPage(spec: DeckSpec, item: SlideSpec): SlidePage {
 }
 
 export function buildDeckFromSpec(spec: DeckSpec): SlidePage[] {
-  return spec.pages.map((item) => {
+  const pages = spec.pages.map((item) => {
     if (item.kind === 'cover') return coverPage(spec, item)
     if (item.kind === 'agenda') return agendaPage(spec, item)
     if (item.kind === 'kpi') return kpiPage(spec, item)
@@ -487,9 +618,27 @@ export function buildDeckFromSpec(spec: DeckSpec): SlidePage[] {
     if (item.kind === 'timeline') return timelinePage(spec, item)
     if (item.kind === 'quote') return quotePage(spec, item)
     if (item.kind === 'section') return sectionPage(spec, item)
+    if (item.kind === 'table') return tablePage(spec, item)
+    if (item.kind === 'chart') return chartPage(spec, item)
     if (item.kind === 'closing') return closingPage(spec, item)
     return contentPage(spec, item)
   })
+  return applyThemeFonts(pages, spec.theme)
+}
+
+/** 主题带字体时，把模板里的默认 Arial 换成主题字体（标题用 titleFont，其余用 bodyFont） */
+function applyThemeFonts(pages: SlidePage[], theme: SlideTheme): SlidePage[] {
+  if (!theme.titleFont && !theme.bodyFont) return pages
+  const titleFont = theme.titleFont ? slideFontStack(theme.titleFont) : ''
+  const bodyFont = theme.bodyFont ? slideFontStack(theme.bodyFont) : ''
+  for (const page of pages) {
+    for (const element of page.elements) {
+      if (element.fontFamily && element.fontFamily !== 'Arial') continue
+      element.fontFamily =
+        element.fontSize >= 30 ? titleFont || bodyFont : bodyFont || titleFont
+    }
+  }
+  return pages
 }
 
 export function buildDeckFromBrief(brief: DeckBrief): SlidePage[] {
