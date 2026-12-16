@@ -34,16 +34,20 @@ fn open_folder(path: String) -> Result<(), String> {
     tauri_plugin_opener::open_path(path, None::<&str>).map_err(|err| err.to_string())
 }
 
-/// 无边框窗口的 Windows 11 视觉：系统圆角 + DWM 阴影轮廓 + 细边线。
-///
-/// `decorations: false` 时 Windows 不会自动给窗口圆角，必须显式设置 DWM 属性；
-/// `shadow: true`（tauri.conf.json / WebviewWindow 选项）负责窗口外阴影。
+/// Windows 11 无边框窗口由 DWM 单独控制圆角和描边。
 #[cfg(target_os = "windows")]
 fn apply_rounded_window(window: &tauri::WebviewWindow) {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::Graphics::Dwm::{
-        DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+        DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
     };
+
+    // Tao 的无边框阴影会在客户区上方保留 1 个逻辑像素，露出浅色顶边。
+    // 先让客户区覆盖整个窗口，再设置圆角，避免依赖阴影提供圆角。
+    if let Err(error) = window.set_shadow(false) {
+        eprintln!("无法关闭窗口阴影: {error}");
+    }
 
     let Ok(raw) = window.hwnd() else {
         return;
@@ -59,8 +63,8 @@ fn apply_rounded_window(window: &tauri::WebviewWindow) {
             std::mem::size_of_val(&corner) as u32,
         );
 
-        // COLORREF = 0x00BBGGRR；#D4D4D8 的细边线，给浅色窗口一点轮廓。
-        let border: u32 = 0x00D8_D4D4;
+        // 显式禁用 DWM 描边，避免系统默认边框在深色背景上形成亮线。
+        let border = DWMWA_COLOR_NONE;
         let _ = DwmSetWindowAttribute(
             hwnd,
             DWMWA_BORDER_COLOR,
@@ -326,7 +330,7 @@ pub fn run() {
             #[cfg(target_os = "windows")]
             {
                 use tauri::Manager;
-                // 主窗口在 tauri.conf.json 中创建：启动时补上 DWM 圆角与轮廓。
+                // 主窗口在 tauri.conf.json 中创建：启动时设置 DWM 圆角并隐藏描边。
                 if let Some(window) = app.get_webview_window("main") {
                     apply_rounded_window(&window);
                 }
