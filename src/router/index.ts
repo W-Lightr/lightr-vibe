@@ -4,6 +4,10 @@ const router = createRouter({
   history: createWebHistory(),
   routes: [
     {
+      path: '/git-diff',
+      component: () => import('../views/coding/components/GitDiffWindow.vue'),
+    },
+    {
       path: '/',
       name: 'home',
       redirect: '/coding',

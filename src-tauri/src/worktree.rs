@@ -22,6 +22,8 @@
 // `worktree-missing` / `git status: <stderr>` / `git add: <stderr>` /
 // `git commit: <stderr>` / `worktree-remove: <stderr>` / `git: <stderr>`（其余 git 失败）。
 
+pub mod changes;
+
 use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
@@ -1146,6 +1148,26 @@ mod tests {
         assert!(info.is_repo);
         assert_eq!(info.current_branch, None, "detached HEAD 应为 None");
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn git_comparison_roundtrip() {
+        let (parent, root, cwd) = init_real_repo("comparison");
+        let read = |path| changes::compare(&cwd, path).unwrap();
+        fs::write(root.join("新 文件.txt"), "new").unwrap();
+        assert_eq!(read("新 文件.txt"), ("".into(), "new".into()));
+        fs::remove_file(root.join("README.md")).unwrap();
+        assert_eq!(read("README.md"), ("hello".into(), "".into()));
+        fs::write(root.join("README.md"), "hello").unwrap();
+        git_stdout(&root, &["mv", "README.md", "other.md"]).unwrap();
+        fs::write(root.join("other.md"), " changed \n").unwrap();
+        assert_eq!(read("other.md"), ("hello".into(), " changed \n".into()));
+        assert!(changes::compare(&cwd, "../outside").is_err());
+        assert!(changes::save(&cwd, "other.md", "stale", "bad".into()).is_err());
+        assert_eq!(fs::read_to_string(root.join("other.md")).unwrap(), " changed \n");
+        changes::save(&cwd, "other.md", " changed \n", "hello".into()).unwrap();
+        assert_eq!(fs::read_to_string(root.join("other.md")).unwrap(), "hello");
+        fs::remove_dir_all(parent).unwrap();
     }
 
     /// 建一个带一次提交的临时仓库，返回 (父目录, 仓库根, 仓库根的字符串形式)。

@@ -24,7 +24,7 @@ const sessionStore = useSessionStore()
 const delegation = useDelegationStore()
 const browser = useBrowserStore()
 
-// 变更页签内含 Monaco：异步加载，避免工作区首屏静态拉入编辑器核心。
+// 变更页签只加载列表，Monaco 在独立对比窗口中加载。
 const DiffViewer = defineAsyncComponent({
   loader: loadDiffViewer,
   loadingComponent: EditorLoading,

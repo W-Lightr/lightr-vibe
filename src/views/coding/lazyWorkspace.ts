@@ -10,7 +10,7 @@ export function loadTerminal(): Promise<typeof import('./components/TerminalView
   return import('./components/TerminalView.vue')
 }
 
-// 变更页签的 diff 视图同样依赖 Monaco：只在切到「变更」时加载。
+// 切到「变更」时加载 Git 文件列表。
 export function loadDiffViewer(): Promise<typeof import('./components/DiffViewer.vue')> {
   return import('./components/DiffViewer.vue')
 }
