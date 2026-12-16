@@ -28,7 +28,7 @@ import {
 } from 'lucide-vue-next'
 import GlobalHeader from '../../components/GlobalHeader.vue'
 import { useWorkbenchNavigation } from '../../utils/workbenchWindow'
-import FileTypeIcon from './components/FileTypeIcon.vue'
+import FileTypeIcon from '../../components/FileTypeIcon.vue'
 import { useKnowledgeStore } from '../../stores/knowledge'
 import { canPickFolder } from '../../services/fsService'
 import { isTauri } from '../../utils/isTauri'

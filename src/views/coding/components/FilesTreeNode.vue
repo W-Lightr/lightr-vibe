@@ -1,31 +1,53 @@
 <script setup lang="ts">
 // 文件树节点（递归组件）：目录行 + 懒加载子级 / 文件行（双击打开）。
 // 展开、缓存、loading、错误状态经 filesTreeState 控制器（inject）共享。
-import { inject } from 'vue'
+import { computed, inject } from 'vue'
 import {
   Folder,
+  FolderCode,
+  FolderCog,
+  FolderGit,
+  FolderPen,
+  FolderCheck,
+  FolderArchive,
   FolderOpen,
-  FileCode2,
-  FileText,
-  File,
   ChevronRight,
   LoaderCircle,
   RefreshCw,
 } from 'lucide-vue-next'
 import type { DirEntry } from '../../../types/project'
-import { fileIconKind } from '../../../utils/file'
+import FileTypeIcon from '../../../components/FileTypeIcon.vue'
 import { treeControllerKey } from './filesTreeState'
 
 const props = defineProps<{ entry: DirEntry; absPath: string; depth: number }>()
 
 const tree = inject(treeControllerKey)
-
-function fileIcon(name: string) {
-  const kind = fileIconKind(name)
-  if (kind === 'code') return FileCode2
-  if (kind === 'text') return FileText
-  return File
-}
+const expanded = computed(() => tree?.isExpanded(props.absPath))
+const folder = computed(() => {
+  switch (props.entry.name.toLowerCase()) {
+    case 'src':
+    case 'components':
+      return { icon: FolderCode, color: 'text-blue-600' }
+    case 'docs':
+    case 'doc':
+      return { icon: FolderPen, color: 'text-cyan-600' }
+    case 'config':
+    case '.vscode':
+      return { icon: FolderCog, color: 'text-slate-500' }
+    case '.git':
+    case '.github':
+      return { icon: FolderGit, color: 'text-orange-600' }
+    case 'tests':
+    case 'test':
+      return { icon: FolderCheck, color: 'text-emerald-600' }
+    case 'node_modules':
+    case 'dist':
+    case 'target':
+      return { icon: FolderArchive, color: 'text-violet-500' }
+    default:
+      return { icon: Folder, color: 'text-amber-600' }
+  }
+})
 
 function onRowClick() {
   if (props.entry.type === 'dir') tree?.toggle(props.absPath)
@@ -49,23 +71,25 @@ function onFileDblClick() {
       <template v-if="entry.type === 'dir'">
         <ChevronRight
           class="h-3 w-3 shrink-0 text-neutral-500 transition-transform"
-          :class="tree?.isExpanded(absPath) && 'rotate-90'"
+          :class="expanded && 'rotate-90'"
         />
         <component
-          :is="tree?.isExpanded(absPath) ? FolderOpen : Folder"
-          class="h-4 w-4 shrink-0 text-neutral-500"
+          :is="expanded ? FolderOpen : folder.icon"
+          class="h-4 w-4 shrink-0 fill-current"
+          fill-opacity="0.2"
+          :class="folder.color"
         />
       </template>
       <template v-else>
         <!-- 文件行占位缩进：与目录行的箭头对齐 -->
         <span class="w-3 shrink-0" />
-        <component :is="fileIcon(entry.name)" class="h-4 w-4 shrink-0 text-neutral-500" />
+        <FileTypeIcon :name="entry.name" type="file" size="inline" />
       </template>
       <span class="min-w-0 flex-1 truncate">{{ entry.name }}</span>
     </div>
 
     <!-- 目录子级：loading spin / 错误行内提示 + 重试 / 空占位 / 递归节点 -->
-    <template v-if="entry.type === 'dir' && tree?.isExpanded(absPath)">
+    <template v-if="entry.type === 'dir' && tree && expanded">
       <div
         v-if="tree.isLoading(absPath)"
         class="flex items-center gap-1.5 py-1 pr-2 text-body-sm text-neutral-500"

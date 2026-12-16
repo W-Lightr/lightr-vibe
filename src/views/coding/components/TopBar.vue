@@ -3,56 +3,22 @@ import {
   Minus,
   Square,
   X,
-  SquarePen,
+  Plus,
   PanelRight,
   PanelLeftOpen,
   Search,
   ListTodo,
 } from 'lucide-vue-next'
 import { useRouter } from 'vue-router'
-import { ref } from 'vue'
 import SessionTabs from './SessionTabs.vue'
 import WorkbenchMenu from '../../../components/WorkbenchMenu.vue'
-import NewSessionDialog from './NewSessionDialog.vue'
 import { useWorkspaceStore } from '../../../stores/workspace'
-import { useSessionStore } from '../../../stores/session'
-import { useProjectStore } from '../../../stores/project'
 import { getAppWindow } from '../../../utils/window'
-import type { EngineWire } from '../../../types/engine'
-import type { NewSessionTarget } from '../../../types/session'
 
 const router = useRouter()
 const workspace = useWorkspaceStore()
-const sessionStore = useSessionStore()
-const projectStore = useProjectStore()
 // 浏览器 dev 环境为 null：窗口三键隐藏（tauri-bridge gotcha：getCurrentWindow 会抛错）
 const appWindow = getAppWindow()
-
-function newSession() {
-  // 新会话：弹窗选引擎 + 文件夹（PRD R2），确认后创建草稿
-  newDialogOpen.value = true
-}
-
-/** 弹窗确认：按所选引擎 + 目标创建草稿会话（延迟入列，PRD D3） */
-const newDialogOpen = ref(false)
-function onDialogConfirm(payload: { engineId: EngineWire; target: NewSessionTarget }) {
-  if (payload.target.kind === 'tmp') {
-    const session = sessionStore.createDraft(workspace.selectedModel, {
-      kind: 'tmp',
-      engineId: payload.engineId,
-    })
-    workspace.openSession(session.id)
-    return
-  }
-  const project = projectStore.get(payload.target.projectId)
-  const session = sessionStore.createDraft(workspace.selectedModel, {
-    kind: 'folder',
-    projectId: payload.target.projectId,
-    cwd: project?.rootPath,
-    engineId: payload.engineId,
-  })
-  workspace.openSession(session.id)
-}
 </script>
 
 <template>
@@ -89,14 +55,14 @@ function onDialogConfirm(payload: { engineId: EngineWire; target: NewSessionTarg
     <!-- 会话标签 -->
     <SessionTabs />
 
-    <!-- 新建会话（编辑图标）；不再用竖线与标签区分隔 -->
+    <!-- 新建首页标签 -->
     <button
       class="ml-2 flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center self-center rounded-lg text-neutral-500 transition-colors hover:bg-surface-hover hover:text-neutral-700"
-      title="新建会话"
+      title="新建首页标签"
       data-no-drag
-      @click="newSession"
+      @click="workspace.openHome()"
     >
-      <SquarePen class="h-4 w-4" />
+      <Plus class="h-4 w-4" />
     </button>
 
     <div class="min-w-2 flex-1" />
@@ -143,13 +109,6 @@ function onDialogConfirm(payload: { engineId: EngineWire; target: NewSessionTarg
         </button>
       </template>
     </div>
-
-    <!-- 新建会话弹窗（选引擎，PRD R5） -->
-    <NewSessionDialog
-      :open="newDialogOpen"
-      @close="newDialogOpen = false"
-      @confirm="onDialogConfirm"
-    />
   </div>
 </template>
 

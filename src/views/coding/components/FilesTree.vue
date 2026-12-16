@@ -72,7 +72,7 @@ async function refresh() {
     <template v-if="project">
       <!-- 项目头：名称 + 刷新按钮 -->
       <div class="flex shrink-0 items-center gap-1.5 px-2 py-1.5 text-body-lg text-neutral-700">
-        <FolderOpen class="h-4 w-4 shrink-0 text-neutral-500" />
+        <FolderOpen class="h-4 w-4 shrink-0 fill-amber-200 text-amber-600" />
         <span class="min-w-0 flex-1 truncate" :title="project.rootPath">{{ project.name }}</span>
         <button
           class="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded text-neutral-500 hover:bg-neutral-200 hover:text-neutral-700"

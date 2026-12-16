@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // 文件类型图标：按扩展名显示对应格式的图标与彩色角标（PDF/DOC/XLS/PPT…）。
 // 风格：柔和底色方块 + 单色线性图标，保持 Codex 式黑白灰界面里的少量格式色。
+import { workspaceIcon } from './workspaceIcon'
 import { computed } from 'vue'
 import {
   File,
@@ -27,7 +28,7 @@ const props = withDefaults(
   defineProps<{
     name: string
     type: 'file' | 'directory'
-    size?: 'sm' | 'md'
+    size?: 'sm' | 'md' | 'inline' | 'dense'
   }>(),
   { size: 'md' },
 )
@@ -61,10 +62,11 @@ const KINDS: Record<string, Kind> = {
   other: { icon: File, fg: 'text-neutral-500', bg: 'bg-neutral-100', badge: 'bg-neutral-500' },
 }
 
+const fileName = computed(() => props.name.split(/[\\/]/).pop()?.toLowerCase() ?? '')
 const extension = computed(() => {
-  const name = props.name
+  const name = fileName.value
   const index = name.lastIndexOf('.')
-  return index > 0 ? name.slice(index + 1).toLowerCase() : ''
+  return index > 0 ? name.slice(index + 1) : ''
 })
 
 const kind = computed<Kind>(() => {
@@ -83,6 +85,12 @@ const kind = computed<Kind>(() => {
   return KINDS.other
 })
 
+// 工作区的紧凑图标没有扩展名角标，用图形和颜色区分常见格式。
+const inlineSize = computed(() => props.size === 'dense' ? 'h-3.5 w-3.5' : 'h-4 w-4')
+const inlineIcon = computed(() =>
+  props.type === 'directory' ? KINDS.folder : workspaceIcon(fileName.value, extension.value) ?? kind.value,
+)
+
 const badge = computed(() => {
   if (props.type === 'directory') return ''
   const ext = extension.value
@@ -97,7 +105,25 @@ const iconClass = computed(() => (props.size === 'sm' ? 'h-4 w-4' : 'h-6 w-6'))
 </script>
 
 <template>
+  <template v-if="size === 'inline' || size === 'dense'">
+    <svg
+      v-if="'label' in inlineIcon"
+      viewBox="0 0 16 16"
+      class="shrink-0"
+      :class="[inlineSize, inlineIcon.fg]"
+      aria-hidden="true"
+    >
+      <rect x="0.5" y="0.5" width="15" height="15" rx="3" fill="currentColor" />
+      <text
+        x="8" y="8.5" text-anchor="middle" dominant-baseline="central"
+        :font-size="inlineIcon.label.length > 2 ? 6.5 : 10"
+        font-weight="700" fill="white"
+      >{{ inlineIcon.label }}</text>
+    </svg>
+    <component v-else :is="inlineIcon.icon" class="shrink-0" :class="[inlineSize, inlineIcon.fg]" aria-hidden="true" />
+  </template>
   <div
+    v-else
     class="relative flex shrink-0 items-center justify-center"
     :class="[tileClass, kind.bg]"
   >

@@ -29,6 +29,7 @@ const browser = useBrowserStore()
 const sessionStore = useSessionStore()
 
 const activeTab = computed(() => workspace.activeTab)
+const homeTabs = computed(() => workspace.tabs.filter((tab) => tab.kind === 'home'))
 const activeSession = computed(() => sessionStore.get(workspace.activeSessionId))
 
 /**
@@ -213,7 +214,13 @@ onBeforeUnmount(() => {
           <FileEditorView v-else-if="activeTab?.kind === 'file'" :key="activeTab.id" :tab="activeTab" />
 
           <!-- 无打开标签：空白工作台（问候 + 目标 + 输入框），在这里直接开工 -->
-          <WorkspaceHome v-else />
+          <WorkspaceHome v-else-if="!activeTab" />
+          <!-- 保留每个首页的输入、项目与模型选择，关闭或首发后卸载。 -->
+          <WorkspaceHome
+            v-for="tab in homeTabs"
+            :key="tab.id"
+            v-show="activeTab?.id === tab.id"
+          />
         </main>
 
         <!-- 右侧面板：置于标签条下方（内部）；开合宽度过渡动画 -->

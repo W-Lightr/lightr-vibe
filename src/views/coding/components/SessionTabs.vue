@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { X, FileCode2, FileText, File } from 'lucide-vue-next'
+import { House, X } from 'lucide-vue-next'
 import { useWorkspaceStore } from '../../../stores/workspace'
 import { useSessionStore } from '../../../stores/session'
 import { useConversation, clearDraftInput } from '../../../composables/useConversation'
-import { fileIconKind } from '../../../utils/file'
+import FileTypeIcon from '../../../components/FileTypeIcon.vue'
 
 const workspace = useWorkspaceStore()
 const sessionStore = useSessionStore()
@@ -30,16 +30,11 @@ function closeTab(tabId: string) {
 function tabTitle(tabId: string): string {
   const tab = workspace.tabs.find((t) => t.id === tabId)
   if (!tab) return ''
+  if (tab.kind === 'home') return '首页'
   if (tab.kind === 'session') return sessionStore.get(tab.sessionId)?.title ?? '已删除会话'
   return tab.fileName ?? tab.filePath ?? '文件'
 }
 
-function fileIcon(name: string) {
-  const kind = fileIconKind(name)
-  if (kind === 'code') return FileCode2
-  if (kind === 'text') return FileText
-  return File
-}
 </script>
 
 <template>
@@ -62,8 +57,9 @@ function fileIcon(name: string) {
       @click="workspace.activeTabId = tab.id"
     >
       <!-- 会话标签：状态圆点（激活高饱和蓝 / 未激活灰蓝 / 生成中脉冲）；文件标签：类型图标 + dirty 圆点 -->
+      <House v-if="tab.kind === 'home'" class="h-3.5 w-3.5 shrink-0" />
       <span
-        v-if="tab.kind === 'session'"
+        v-else-if="tab.kind === 'session'"
         class="h-2 w-2 shrink-0 rounded-full"
         :class="
           workspace.isGenerating(tab.sessionId)
@@ -74,7 +70,7 @@ function fileIcon(name: string) {
         "
       />
       <template v-else>
-        <component :is="fileIcon(tab.fileName ?? '')" class="h-3.5 w-3.5 shrink-0 text-slate-400" />
+        <FileTypeIcon :name="tab.fileName ?? tab.filePath ?? ''" type="file" size="dense" />
         <!-- 未保存修改：amber 语义色圆点（ui-style：amber 仅用于警示语义） -->
         <span
           v-if="workspace.isFileDirty(tab.id)"

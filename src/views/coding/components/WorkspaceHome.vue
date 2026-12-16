@@ -1,12 +1,12 @@
 <script setup lang="ts">
-// 无打开标签时的空白工作台：一句问候 + 一个能直接开工的输入框。
+// 默认工作台与新建首页标签：一句问候 + 一个能直接开工的输入框。
 //
 // 设计取向：
 // - 与对话画布同一张白纸：不加底色块，靠 1px 发丝线切出控件与输入卡；
 // - 目标（项目）与引擎是白底描边的轻量 chip，点开才给列表；
 // - 输入框是唯一主操作面：Enter 发送（Shift+Enter 换行），底栏给快捷键与当前模型。
 //
-// 提交时走与「新建会话」弹窗相同的链路：createDraft（延迟入列）→ openSession →
+// 提交时走与「新建会话」弹窗相同的链路：createDraft（延迟入列）→ startHomeSession →
 // send。发送 = 首条消息，会话在此刻正式入列表（PRD R4）。
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
@@ -388,7 +388,7 @@ async function submit() {
     // 与对话输入框一致：本次选择成为后续新建会话的默认
     workspace.selectedModel = pickedModel.value
     draft.value = ''
-    workspace.openSession(session.id)
+    workspace.startHomeSession(session.id)
     // 发送失败（门禁拦截等）时 send 内部已提示，会话保留为草稿，用户可在输入框里继续
     await send(session.id, text)
   } finally {
@@ -402,7 +402,7 @@ async function submit() {
     <div class="my-auto w-full max-w-[800px]">
       <div class="mb-7 text-center">
         <h1 class="flex items-center justify-center gap-3 text-hero font-semibold tracking-tight text-neutral-900"><img :src="appLogo" alt="" class="size-10" />Lightr Vibe</h1>
-        <p class="mt-3 text-body-lg text-neutral-600">今天想一起完成什么？</p>
+        <p class="mt-3 text-body-lg text-neutral-600">天才就是 1% 的灵感加 99% 的 Token</p>
       </div>
 
       <div class="composer rounded-2xl border border-line-strong bg-white shadow-elev-2">

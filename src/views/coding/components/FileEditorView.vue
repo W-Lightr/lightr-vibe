@@ -5,16 +5,18 @@
 // 绝不静默覆盖（R5）。too-large/binary 等错误显示提示面板，Monaco 不挂载。
 // monacoSetup 必须是首行 import：Monaco 求值前先装好 worker 工厂。
 import '../monacoSetup'
-import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import MonacoEditor from 'monaco-editor-vue'
 import { useDialog, useMessage } from 'naive-ui'
-import { LoaderCircle, Save, TriangleAlert } from 'lucide-vue-next'
+import { CodeXml, LoaderCircle, NotebookPen, Save, TriangleAlert } from 'lucide-vue-next'
 import type { OpenTab } from '../../../types/session'
 import { classifyFsError, fsErrorMessage } from '../../../types/project'
 import { useProjectStore } from '../../../stores/project'
 import { useWorkspaceStore } from '../../../stores/workspace'
 import { fsService } from '../../../services/fsService'
 import { languageByPath } from '../../../utils/file'
+
+const MarkdownEditor = defineAsyncComponent(() => import('./MarkdownEditor.vue'))
 
 const props = defineProps<{ tab: OpenTab }>()
 
@@ -25,6 +27,8 @@ const dialog = useDialog()
 
 const path = computed(() => props.tab.filePath ?? '')
 const language = computed(() => languageByPath(path.value))
+const showSource = ref(false)
+const richText = computed(() => language.value === 'markdown' && !showSource.value)
 const rootPath = computed(() => projectStore.get(props.tab.projectId)?.rootPath ?? null)
 
 const content = ref('')
@@ -153,7 +157,10 @@ onBeforeUnmount(() => {
 // 同一组件实例被复用于不同标签时（tab.id 变化）重新加载
 watch(
   () => props.tab.id,
-  () => void load(),
+  () => {
+    showSource.value = false
+    void load()
+  },
 )
 </script>
 
@@ -165,6 +172,14 @@ watch(
         {{ path }}
       </span>
       <span v-if="dirty" class="shrink-0 text-caption text-amber-500">未保存</span>
+      <button
+        v-if="language === 'markdown' && !loading && !loadError"
+        class="flex h-6.5 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-body-sm text-blue-600 hover:bg-blue-50"
+        @click="showSource = !showSource"
+      >
+        <component :is="richText ? CodeXml : NotebookPen" class="h-3.5 w-3.5" />
+        {{ richText ? '源码' : '富文本' }}
+      </button>
       <button
         class="flex h-6.5 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-line bg-white px-2.5 text-body-sm text-neutral-700 hover:bg-surface-panel disabled:cursor-not-allowed disabled:opacity-40"
         :disabled="!dirty || saving || loading || !!loadError"
@@ -195,6 +210,8 @@ watch(
       </button>
     </div>
 
+    <MarkdownEditor v-else-if="richText" :initial-content="content" @change="onChange" />
+
     <MonacoEditor
       v-else
       :model-value="content"
@@ -205,6 +222,7 @@ watch(
       :options="{
         minimap: { enabled: false },
         fontSize: 13,
+        mouseWheelZoom: true,
         tabSize: 2,
         wordWrap: 'on',
         // 迷你灰色滚动条：窄、无阴影、半透明滑块

@@ -142,10 +142,10 @@ export interface Session {
   messagesLoaded?: boolean
 }
 
-/** 中央工作区打开的标签：会话标签或文件编辑标签 */
+/** 中央工作区打开的标签：首页、会话或文件编辑标签 */
 export interface OpenTab {
   id: string
-  kind: 'session' | 'file'
+  kind: 'home' | 'session' | 'file'
   sessionId?: string
   filePath?: string
   fileName?: string

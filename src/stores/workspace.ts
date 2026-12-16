@@ -30,11 +30,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   const tabs = ref<OpenTab[]>([])
   const activeTabId = ref<string | null>(null)
   const sidebarVisible = ref(true)
-  /**
-   * 右侧详情面板默认**打开**：首屏只有一个「开始」页，从开始页点击功能后
-   * 由该页签直接承载功能内容；标签旁的 + 用来再新建一个开始页。
-   */
-  const inspectorVisible = ref(true)
+  /** 右侧栏默认收起，首次手动展开时显示「开始」页。 */
+  const inspectorVisible = ref(false)
   let nextSidebarTabSeq = 0
   function makeSidebarTab(kind: RightTab): SidebarTab {
     nextSidebarTabSeq += 1
@@ -66,6 +63,21 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   const activeSessionId = computed(() =>
     activeTab.value?.kind === 'session' ? (activeTab.value.sessionId ?? null) : null,
   )
+
+  let nextHomeId = 0
+  function openHome() {
+    const id = `tab-home-${++nextHomeId}`
+    tabs.value.push({ id, kind: 'home' })
+    activeTabId.value = id
+  }
+
+  /** 仅首页首发时原位转为会话，侧栏打开已有会话不占用首页。 */
+  function startHomeSession(sessionId: string) {
+    const tab = activeTab.value
+    if (tab?.kind !== 'home') return openSession(sessionId)
+    tab.sessionId = sessionId
+    tab.kind = 'session'
+  }
 
   /** 打开会话标签（已打开则复用），并设为活动标签 */
   function openSession(sessionId: string) {
@@ -250,6 +262,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     executionMode,
     generatingSessionIds,
     dirtyFileTabs,
+    openHome,
+    startHomeSession,
     openSession,
     openFeature,
     openRightTab,
