@@ -268,7 +268,7 @@ Document creation opens in its own Tauri window, mirroring the settings-window p
 - **Single entry**: `openOfficeWindow()` (`src/utils/officeWindow.ts`) — `1280×860`,
   min `1000×680`, frameless, centered, module-level `inFlight` dedupe; an existing window
   is `unminimize` + `show` + `setFocus`; off-Tauri returns `false` and the caller
-  (`HomeView`) falls back to `router.push('/office')`. `window_apply_rounded` is invoked
+  (`useWorkbenchNavigation`) falls back to `router.push('/office')`. `window_apply_rounded` is invoked
   after `tauri://created`, same as settings.
 - **Route**: `/office-window` is top-level (no `WorkspaceShell`) and shares
   `views/office/OfficeWorkspaceView.vue` with the browser fallback `/office`.
@@ -2003,16 +2003,15 @@ const runningIds = computed(() =>
 > 挂在 `WorkspaceShell` 下的页面（`/tasks`、`/tasks/:projectId`、`/automations`）
 > 由页面自己的单条 header 提供返回 / 标题 / 操作 / 窗口三键。
 
-> **Warning**: 设置入口集中在三处：侧栏底部状态栏（`SidebarPanel`）、首页右上角
-> 齿轮（`HomeView`）、`useConversation.passGate()` 的门禁提示。三处都必须调用
-> `openSettingsWindow()`（桌面端独立窗口，非 Tauri 回退 `/settings`）。不要再在
-> `TopBar` 或各页 header 里另放一个 —— 侧栏常驻，所以一处即可覆盖所有页面；
-> `/coding` 顶栏曾经也有一份，会造成同屏两个设置按钮。
+> **Warning**: 设置入口集中在侧栏底部状态栏（`SidebarPanel`）和
+> `WorkbenchMenu` 的「设置」项；两者都走 `openSettingsWindow()`（桌面端独立窗口，
+> 非 Tauri 回退 `/settings`）。`useConversation.passGate()` 检测到 Agent 未配置时
+> 跳转 `/settings?section=agent`。不要再在 `TopBar` 或各页 header 里另放一个 ——
+> 侧栏常驻，所以一处即可覆盖所有页面。
 >
-> 因此所有顶层页面（`/coding`、`/tasks`、`/automations`、`/settings`）都必须
-> 挂在带侧栏的布局下；**唯一例外**是 `/settings-window`（独立窗口，不能有主应用
-> 侧栏）。新增独立顶层路由时默认走 `WorkspaceShell`，否则该页会既没有左侧菜单、
-> 也没有设置入口。
+> `/coding` 自带 `SidebarPanel`；`/tasks`、`/automations`、`/knowledge` 挂
+> `WorkspaceShell` 复用同一侧栏；`/settings`、`/settings-window`、`/office`、
+> `/tools` 为独立页面。新增顶层路由时按是否需要侧栏选择布局。
 
 ## 对话渲染：part 驱动（task 10-27-chat-ui-parity）
 

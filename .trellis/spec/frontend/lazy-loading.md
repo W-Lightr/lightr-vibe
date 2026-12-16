@@ -27,14 +27,8 @@ statically import a feature page.
 // src/router/index.ts
 {
   path: '/coding',
-  component: () => import('../layouts/WorkspaceLayout.vue'),
-  children: [
-    {
-      path: '',
-      name: 'coding',
-      component: () => import('../views/coding/CodingWorkspace.vue').then((m) => m.default),
-    },
-  ],
+  name: 'coding',
+  component: () => import('../views/coding/CodingWorkspace.vue').then((m) => m.default),
 }
 ```
 
@@ -57,7 +51,7 @@ grep -o 'from"\./[^"]*"' dist/assets/CodingWorkspace-*.js
 Monaco, xterm, canvas renderers, PDF viewers and similar multi-MB packages are
 forbidden in:
 
-- `src/views/HomeView.vue`
+- `src/views/ToolsView.vue`
 - `src/layouts/*` (shared layouts)
 - the feature page itself (`CodingWorkspace.vue` / future `WritingView.vue`)
 - the feature's statically imported child components

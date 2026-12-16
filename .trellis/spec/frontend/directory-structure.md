@@ -23,7 +23,7 @@ src/
 │   └── main.css            # Tailwind v4 entry (@import "tailwindcss") + global tweaks
 ├── composables/            # useXxx() functions (e.g. useConversation, useConversationScroll)
 ├── layouts/
-│   └── WorkspaceLayout.vue # Route layout wrapper (thin <router-view/>)
+│   └── WorkspaceShell.vue  # Shared sidebar shell (/tasks, /automations, /knowledge)
 ├── router/
 │   └── index.ts            # Route table
 ├── services/
@@ -33,10 +33,11 @@ src/
 │   └── session.ts          # Core domain model types (Session, Message, OpenTab, ...)
 ├── utils/                  # Pure helpers: appData.ts, file.ts, id.ts, time.ts
 └── views/
-    ├── HomeView.vue        # Standalone page
-    └── coding/
-        ├── CodingWorkspace.vue   # Feature root page
-        └── components/           # Feature-local components (SessionTabs, TopBar, ...)
+    ├── ToolsView.vue       # Cross-feature page (AI 工具箱)
+    ├── coding/
+    │   ├── CodingWorkspace.vue   # Feature root page (owns the sidebar)
+    │   └── components/           # Feature-local components (SessionTabs, TopBar, ...)
+    └── office/ knowledge/ settings/ tasks/ automations/   # Other feature areas
 ```
 
 ---
@@ -46,7 +47,7 @@ src/
 - **Feature-scoped components** live next to their feature page:
   `src/views/<feature>/components/`. Everything the coding workspace needs is
   in `src/views/coding/components/` (e.g. `SessionItem.vue`, `MessageComposer.vue`).
-- **Cross-feature pages** stay directly in `src/views/` (`HomeView.vue`).
+- **Cross-feature pages** stay directly in `src/views/` (`ToolsView.vue`).
 - A component used by only one feature must NOT be promoted to a global
   `components/` dir — there is no global components directory in this project.
 - **Shared pure logic** goes to `src/utils/` (no Vue imports): ID generation
@@ -102,16 +103,18 @@ src/stores/task.ts
 
 ## Routing
 
-`src/router/index.ts`: top-level pages import eagerly (`HomeView`); nested
-feature routes lazy-load with `() => import(...)` behind a layout:
+`src/router/index.ts`: `/` redirects to `/coding`; every page lazy-loads with
+`() => import(...)`. `/coding` is a top-level route rather than a nested layout
+child, so route changes do not unmount editor state; `CodingWorkspace` renders
+`SidebarPanel` itself. Only `/tasks`, `/automations` and `/knowledge` mount
+`WorkspaceShell` for the shared sidebar; `/settings`, `/tools` and `/office`
+render standalone:
 
 ```ts
 {
   path: '/coding',
-  component: () => import('../layouts/WorkspaceLayout.vue'),
-  children: [
-    { path: '', name: 'coding', component: () => import('../views/coding/CodingWorkspace.vue') },
-  ],
+  name: 'coding',
+  component: () => import('../views/coding/CodingWorkspace.vue').then((m) => m.default),
 }
 ```
 

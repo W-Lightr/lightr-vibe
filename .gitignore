@@ -25,6 +25,7 @@ src-tauri/binaries/
 .vscode/*
 !.vscode/extensions.json
 .idea
+.openidea
 .DS_Store
 *.suo
 *.ntvs*

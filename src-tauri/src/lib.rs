@@ -85,15 +85,6 @@ fn window_apply_rounded(app: tauri::AppHandle, label: String) {
     }
 }
 
-/// 仅在 Office 仍存在时隐藏主页，避免启动过程中关闭 Office 留下不可见的主窗口。
-#[tauri::command]
-fn hide_home_for_office(window: tauri::Window) {
-    use tauri::Manager;
-    if window.label() == "main" && window.get_webview_window("office-window").is_some() {
-        let _ = window.hide();
-    }
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -107,7 +98,6 @@ pub fn run() {
             open_folder,
             fonts::system_list_fonts,
             window_apply_rounded,
-            hide_home_for_office,
             agent::agent_detect,
             agent::agent_read_config,
             agent::agent_write_config,
