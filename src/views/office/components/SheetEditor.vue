@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // Univer Sheets 表格编辑器 + WPS 风格功能区 + 左侧 AI 面板。
 // 功能区按钮走 Univer Facade；AI 任务交给同一个 OfficeAiPanel（mode=sheet）。
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useAppearance } from '../../../composables/useAppearance'
 import { useMessage } from 'naive-ui'
 import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets'
 import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core'
@@ -73,6 +74,8 @@ const sheetTick = ref(0)
 const aiPanelRef = ref<SheetAiPanelExpose | null>(null)
 let univer: UniverInstance | null = null
 let univerAPI: UniverApi | null = null
+const { isDark } = useAppearance()
+watch(isDark, (dark) => univerAPI?.toggleDarkMode(dark))
 let syncTimer: ReturnType<typeof setTimeout> | null = null
 let unlistenSheet: (() => void) | null = null
 let commandDisposables: { dispose: () => void }[] = []
@@ -159,6 +162,7 @@ function openAiPanel(): void {
 
 onMounted(async () => {
   const created = createUniver({
+    darkMode: isDark.value,
     locale: LocaleType.ZH_CN,
     locales: {
       [LocaleType.ZH_CN]: mergeLocales(UniverPresetSheetsCoreZhCN),

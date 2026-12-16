@@ -10,6 +10,8 @@ import {
   BookOpen,
   Search,
   Settings,
+  Moon,
+  Sun,
   SquarePen,
   Zap,
   ListTodo,
@@ -19,6 +21,7 @@ import {
   ChevronDown,
   Trash2,
 } from 'lucide-vue-next'
+import { useAppearance } from '../../../composables/useAppearance'
 import { useWorkspaceStore } from '../../../stores/workspace'
 import { useSessionStore } from '../../../stores/session'
 import { useProjectStore } from '../../../stores/project'
@@ -33,6 +36,8 @@ import { useWorkbenchNavigation } from '../../../utils/workbenchWindow'
 import type { Session, NewSessionTarget } from '../../../types/session'
 import type { EngineWire } from '../../../types/engine'
 
+const { isDark, setAppearance } = useAppearance()
+const toggleLabel = computed(() => isDark.value ? '切换到浅色模式' : '切换到深色模式')
 const workspace = useWorkspaceStore()
 const { go } = useWorkbenchNavigation()
 const sessionStore = useSessionStore()
@@ -706,6 +711,16 @@ function activateProject(projectId: string) {
         @click="openSettings"
       >
         <Settings class="h-4 w-4" />
+      </button>
+      <button
+        class="mr-auto flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-neutral-500 hover:bg-surface-hover hover:text-neutral-700"
+        :title="toggleLabel"
+        :aria-label="toggleLabel"
+        data-no-drag
+        @click="setAppearance(isDark ? 'light' : 'dark')"
+      >
+        <Sun v-if="isDark" class="size-4" />
+        <Moon v-else class="size-4" />
       </button>
       <span class="pr-1 text-body-sm text-neutral-500">{{ sessionStore.sessions.filter((s) => s.origin !== 'delegation').length }} 个会话</span>
     </div>

@@ -231,12 +231,12 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: 6px;
   min-width: 390px;
-  border: 1px solid #d9d9d9;
+  border: 1px solid light-dark(#d9d9d9, var(--color-line-strong));
   border-radius: 6px;
-  background: #fff;
+  background: light-dark(#fff, var(--color-surface-raised));
   padding: 8px 10px;
   box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
-  color: #232425;
+  color: light-dark(#232425, var(--color-neutral-800));
 }
 
 .find-tabs {
@@ -251,13 +251,13 @@ onBeforeUnmount(() => {
   background: none;
   padding: 2px 8px 4px;
   font-size: 12px;
-  color: #605e5c;
+  color: light-dark(#605e5c, var(--color-neutral-600));
   cursor: pointer;
 }
 
 .find-tab.on {
-  color: #232425;
-  border-bottom-color: #185abd;
+  color: light-dark(#232425, var(--color-neutral-800));
+  border-bottom-color: light-dark(#185abd, var(--color-blue-300));
 }
 
 .find-btn {
@@ -269,16 +269,16 @@ onBeforeUnmount(() => {
   border: none;
   border-radius: 4px;
   background: none;
-  color: #232425;
+  color: light-dark(#232425, var(--color-neutral-800));
   cursor: pointer;
 }
 
 .find-btn:hover:not(:disabled) {
-  background: #f5f5f5;
+  background: light-dark(#f5f5f5, var(--color-surface-panel));
 }
 
 .find-btn:disabled {
-  color: #d9d9d9;
+  color: light-dark(#d9d9d9, var(--color-line-strong));
   cursor: default;
 }
 
@@ -295,16 +295,16 @@ onBeforeUnmount(() => {
 .find-input {
   width: 200px;
   height: 28px;
-  border: 1px solid #d9d9d9;
+  border: 1px solid light-dark(#d9d9d9, var(--color-line-strong));
   border-radius: 4px;
   padding: 0 8px;
   font-size: 13px;
-  color: #232425;
+  color: light-dark(#232425, var(--color-neutral-800));
   outline: none;
 }
 
 .find-input:focus {
-  border-color: #185abd;
+  border-color: light-dark(#185abd, var(--color-blue-300));
 }
 
 .find-input.invalid {
@@ -314,30 +314,30 @@ onBeforeUnmount(() => {
 .find-count {
   min-width: 44px;
   font-size: 11px;
-  color: #605e5c;
+  color: light-dark(#605e5c, var(--color-neutral-600));
   text-align: center;
 }
 
 .find-opt {
   height: 22px;
   min-width: 28px;
-  border: 1px solid #e3e6ea;
+  border: 1px solid light-dark(#e3e6ea, var(--color-line));
   border-radius: 4px;
-  background: #fff;
+  background: light-dark(#fff, var(--color-surface-raised));
   padding: 0 6px;
   font-size: 12px;
-  color: #605e5c;
+  color: light-dark(#605e5c, var(--color-neutral-600));
   cursor: pointer;
 }
 
 .find-opt:hover {
-  background: #f5f5f5;
+  background: light-dark(#f5f5f5, var(--color-surface-panel));
 }
 
 .find-opt.on {
-  border-color: #185abd;
-  background: #e8f0fe;
-  color: #185abd;
+  border-color: light-dark(#185abd, var(--color-blue-300));
+  background: light-dark(#e8f0fe, var(--color-blue-950));
+  color: light-dark(#185abd, var(--color-blue-300));
 }
 
 .find-check {
@@ -345,19 +345,19 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 4px;
   font-size: 11px;
-  color: #605e5c;
+  color: light-dark(#605e5c, var(--color-neutral-600));
   cursor: pointer;
 }
 
 .find-check input {
-  accent-color: #185abd;
+  accent-color: light-dark(#185abd, var(--color-blue-300));
 }
 
 .find-action {
   height: 26px;
-  border: 1px solid #d9d9d9;
+  border: 1px solid light-dark(#d9d9d9, var(--color-line-strong));
   border-radius: 4px;
-  background: #fff;
+  background: light-dark(#fff, var(--color-surface-raised));
   padding: 0 10px;
   font-size: 12px;
   white-space: nowrap;
@@ -365,7 +365,7 @@ onBeforeUnmount(() => {
 }
 
 .find-action:hover:not(:disabled) {
-  background: #f5f5f5;
+  background: light-dark(#f5f5f5, var(--color-surface-panel));
 }
 
 .find-action:disabled {
@@ -380,7 +380,7 @@ onBeforeUnmount(() => {
 
 .find-hint {
   font-size: 11px;
-  color: #605e5c;
+  color: light-dark(#605e5c, var(--color-neutral-600));
   opacity: 0.85;
 }
 </style>

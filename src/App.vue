@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted } from 'vue'
-import { NConfigProvider, NDialogProvider, NMessageProvider } from 'naive-ui'
+import { useAppearance } from './composables/useAppearance'
+import { darkTheme, NConfigProvider, NDialogProvider, NMessageProvider } from 'naive-ui'
 import type { GlobalThemeOverrides } from 'naive-ui'
 import { getAppWindow } from './utils/window'
 import { useWorkbenchWindowEvents } from './utils/workbenchWindow'
@@ -22,6 +23,24 @@ const FONT_SANS =
 const FONT_MONO =
   '"JetBrains Mono Variable", "Cascadia Code", "Cascadia Mono", ui-monospace, ' +
   'SFMono-Regular, Menlo, Consolas, monospace'
+
+const { isDark } = useAppearance()
+const darkOverrides: GlobalThemeOverrides = {
+  common: {
+    fontFamily: FONT_SANS,
+    fontFamilyMono: FONT_MONO,
+    borderRadius: '8px',
+    borderRadiusSmall: '6px',
+    primaryColor: '#ebebef',
+    primaryColorHover: '#ffffff',
+    primaryColorPressed: '#cdced4',
+    primaryColorSuppl: '#ebebef',
+    bodyColor: '#191a1e',
+    cardColor: '#25262c',
+    popoverColor: '#292a31',
+    modalColor: '#25262c',
+  },
+}
 
 const themeOverrides: GlobalThemeOverrides = {
   common: {
@@ -209,7 +228,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <NConfigProvider class="h-full" :theme-overrides="themeOverrides">
+  <NConfigProvider class="h-full" :theme="isDark ? darkTheme : null" :theme-overrides="isDark ? darkOverrides : themeOverrides">
     <NMessageProvider>
       <NDialogProvider>
         <div class="h-screen overflow-hidden bg-surface-app text-neutral-700">

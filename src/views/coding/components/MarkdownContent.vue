@@ -20,7 +20,7 @@ const html = computed(() =>
 .md-body {
   font-size: 15px;
   line-height: 1.7;
-  color: #262626;
+  color: var(--color-neutral-800);
   word-break: break-word;
 }
 .md-body > *:first-child {
@@ -35,7 +35,7 @@ const html = computed(() =>
   margin: 12px 0 6px;
   font-size: 16px;
   font-weight: 600;
-  color: #171717;
+  color: var(--color-neutral-900);
 }
 .md-body p {
   margin: 6px 0;
@@ -51,16 +51,16 @@ const html = computed(() =>
 .md-body blockquote {
   margin: 8px 0;
   padding: 4px 12px;
-  border-left: 3px solid #d4d4d4;
-  color: #737373;
-  background: #fafafa;
+  border-left: 3px solid var(--color-neutral-300);
+  color: var(--color-neutral-500);
+  background: var(--color-neutral-50);
   border-radius: 0 4px 4px 0;
 }
 .md-body code {
   padding: 1px 5px;
   border-radius: 4px;
-  background: #f5f5f5;
-  border: 1px solid #e5e5e5;
+  background: var(--color-neutral-100);
+  border: 1px solid var(--color-line);
   font-family: Consolas, 'Courier New', monospace;
   font-size: 13.5px;
   word-break: break-all;
@@ -88,14 +88,14 @@ const html = computed(() =>
 .md-body th,
 .md-body td {
   padding: 4px 12px;
-  border: 1px solid #e5e5e5;
+  border: 1px solid var(--color-line);
 }
 .md-body th {
-  background: #fafafa;
+  background: var(--color-neutral-50);
   font-weight: 600;
 }
 .md-body a {
-  color: #2563eb;
+  color: light-dark(#2563eb, #93c5fd);
   word-break: break-all;
 }
 </style>

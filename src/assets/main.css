@@ -61,6 +61,61 @@
   --radius-card: 10px;
 }
 
+html {
+  color-scheme: light;
+}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --color-surface-app: #191a1e;
+  --color-surface-panel: #141519;
+  --color-surface-raised: #25262c;
+  --color-surface-hover: rgb(255 255 255 / 7%);
+  --color-surface-active: rgb(255 255 255 / 12%);
+  --color-line-subtle: rgb(255 255 255 / 8%);
+  --color-line: rgb(255 255 255 / 13%);
+  --color-line-strong: rgb(255 255 255 / 23%);
+  --color-focus-ring: rgb(255 255 255 / 20%);
+  --color-neutral-50: #1d1e23;
+  --color-neutral-100: #292a31;
+  --color-neutral-200: #383940;
+  --color-neutral-300: #555760;
+  --color-neutral-400: #91939e;
+  --color-neutral-500: #acadb7;
+  --color-neutral-600: #c2c3cc;
+  --color-neutral-700: #d6d7df;
+  --color-neutral-800: #e5e5eb;
+  --color-neutral-900: #f4f4f6;
+  --color-neutral-950: #fafafa;
+}
+
+/* 旧组件的白底卡片和反色按钮。彩色按钮仍保留白字。 */
+@layer utilities {
+  :where(html[data-theme="dark"]) .bg-white {
+    background-color: var(--color-surface-raised);
+  }
+
+  :where(html[data-theme="dark"]) .bg-white\/95 {
+    background-color: color-mix(in srgb, var(--color-surface-raised) 95%, transparent);
+  }
+
+  :where(html[data-theme="dark"]) :is(.bg-neutral-700, .bg-neutral-800, .bg-neutral-900, .bg-neutral-950) {
+    --color-white: #191a1e;
+  }
+}
+
+html[data-theme="dark"] :focus-visible {
+  outline-color: var(--color-neutral-500);
+}
+
+html[data-theme="dark"] ::selection {
+  background-color: var(--color-line-strong);
+}
+
+html[data-theme="dark"] * {
+  scrollbar-color: var(--color-line-strong) transparent;
+}
+
 @layer base {
   html,
   body,
@@ -177,7 +232,7 @@ html body {
   background-color: var(--color-line);
 }
 .splitpanes__splitter:hover:before {
-  background-color: #171717;
+  background-color: var(--color-neutral-900);
 }
 
 /* 模型选择浮层：剥离 naive-ui 默认外观（背景/圆角/阴影/内边距），

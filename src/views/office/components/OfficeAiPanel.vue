@@ -529,13 +529,13 @@ watch(
 
 <template>
   <aside
-    class="flex shrink-0 flex-col overflow-hidden border-[#d9d9d9] bg-white transition-[width] duration-200 ease-out"
+    class="flex shrink-0 flex-col overflow-hidden border-line bg-white transition-[width] duration-200 ease-out"
     :class="[side === 'left' ? 'border-r' : 'border-l', collapsed ? 'w-12' : 'w-[360px]']"
   >
     <!-- 折叠态：只留一条窄轨，按钮可展开 -->
     <div v-if="collapsed" class="flex h-full w-12 flex-col items-center gap-2 py-2">
       <button
-        class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-[#f5f5f5] hover:text-neutral-900"
+        class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-surface-hover hover:text-neutral-900"
         :title="`展开${panelTitle}`"
         @click="collapsed = false"
       >
@@ -558,7 +558,7 @@ watch(
     </div>
 
     <div v-else class="flex h-full w-[360px] min-h-0 flex-col">
-      <div class="flex shrink-0 items-center gap-2 border-b border-[#e3e6ea] px-3.5 py-2.5">
+      <div class="flex shrink-0 items-center gap-2 border-b border-line px-3.5 py-2.5">
       <span
         class="flex h-[22px] w-[22px] items-center justify-center rounded-[7px] bg-neutral-900 text-white"
       >
@@ -579,7 +579,7 @@ watch(
         <span :class="status === 'generating' ? 'text-blue-600' : ''">{{ statusLabel }}</span>
       </span>
       <button
-        class="flex h-[26px] w-[26px] shrink-0 cursor-pointer items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-[#f5f5f5] hover:text-neutral-900"
+        class="flex h-[26px] w-[26px] shrink-0 cursor-pointer items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-surface-hover hover:text-neutral-900"
         title="撤销 AI 修改"
         :disabled="busy"
         @click="undoLast"
@@ -587,7 +587,7 @@ watch(
         <Undo2 class="h-4 w-4" />
       </button>
       <button
-        class="flex h-[26px] w-[26px] shrink-0 cursor-pointer items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-[#f5f5f5] hover:text-neutral-900"
+        class="flex h-[26px] w-[26px] shrink-0 cursor-pointer items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-surface-hover hover:text-neutral-900"
         :title="`收起${panelTitle}`"
         @click="collapsed = true"
       >
@@ -610,7 +610,7 @@ watch(
 
       <div
         v-if="planningLabel"
-        class="flex items-center gap-2 rounded-lg border border-[#e3e6ea] bg-[#f7f8fa] px-3 py-2.5 text-caption text-neutral-600"
+        class="flex items-center gap-2 rounded-lg border border-line bg-surface-panel px-3 py-2.5 text-caption text-neutral-600"
       >
         <LoaderCircle class="h-3.5 w-3.5 animate-spin" />
         {{ planningLabel }}（失败会自动回退）
@@ -626,7 +626,7 @@ watch(
           <button
             v-for="pill in draftPills"
             :key="pill"
-            class="cursor-pointer rounded-[30px] border border-[#d9d9d9] bg-white px-4 py-2 text-[13px] leading-[1.4] text-neutral-900 transition-colors hover:border-[#b9b9b9] hover:bg-[#f5f5f5] active:scale-[0.98]"
+            class="cursor-pointer rounded-[30px] border border-line bg-white px-4 py-2 text-[13px] leading-[1.4] text-neutral-900 transition-colors hover:border-line-strong hover:bg-surface-hover active:scale-[0.98]"
             @click="chooseDraftPill(pill)"
           >
             {{ pill }}
@@ -640,7 +640,7 @@ watch(
       <template v-for="item in messages" :key="item.id">
         <div
           v-if="item.role === 'user'"
-          class="ml-auto max-w-[80%] rounded-[14px] bg-[#f5f5f5] px-4 py-2 text-body leading-[1.5] text-neutral-900"
+          class="ml-auto max-w-[80%] rounded-[14px] bg-surface-hover px-4 py-2 text-body leading-[1.5] text-neutral-900"
         >
           <p class="whitespace-pre-wrap break-words">{{ item.content || '…' }}</p>
         </div>
@@ -656,7 +656,7 @@ watch(
           <!-- 过程区：思考 + 工具，标题行「正在… / 工作了 X 秒」 -->
           <div v-if="hasProcess(item)" class="mb-2">
             <button
-              class="flex w-full cursor-pointer items-center gap-1.5 border-b border-[#e3e6ea] pb-1.5 text-left text-body-sm font-medium text-neutral-500 transition-colors hover:text-neutral-700"
+              class="flex w-full cursor-pointer items-center gap-1.5 border-b border-line pb-1.5 text-left text-body-sm font-medium text-neutral-500 transition-colors hover:text-neutral-700"
               :title="processExpanded(item) ? '收起过程' : '展开过程'"
               @click="toggleProcess(item)"
             >
@@ -690,7 +690,7 @@ watch(
                 </button>
                 <div
                   v-if="reasoningExpanded(item)"
-                  class="mt-1 max-h-60 overflow-y-auto whitespace-pre-wrap break-words border-l-2 border-[#e3e6ea] pl-3 text-body-sm leading-5 text-neutral-500"
+                  class="mt-1 max-h-60 overflow-y-auto whitespace-pre-wrap break-words border-l-2 border-line pl-3 text-body-sm leading-5 text-neutral-500"
                 >
                   {{ item.reasoning }}
                 </div>
@@ -726,7 +726,7 @@ watch(
                 </button>
                 <div
                   v-if="toolsExpanded(item)"
-                  class="mt-1 flex flex-col gap-1.5 border-l border-[#e3e6ea] pl-2"
+                  class="mt-1 flex flex-col gap-1.5 border-l border-line pl-2"
                 >
                   <ToolCallPart v-for="tool in item.tools" :key="tool.id" :part="tool" />
                 </div>
@@ -762,7 +762,7 @@ watch(
           <button
             v-for="action in quickActions"
             :key="action"
-            class="cursor-pointer rounded-[30px] border border-[#d9d9d9] bg-white px-2.5 py-1 text-caption text-neutral-700 transition-colors hover:bg-[#f5f5f5] hover:text-neutral-900"
+            class="cursor-pointer rounded-[30px] border border-line bg-white px-2.5 py-1 text-caption text-neutral-700 transition-colors hover:bg-surface-hover hover:text-neutral-900"
             @click="useQuickAction(action)"
           >
             {{ action }}
@@ -779,7 +779,7 @@ watch(
       <PermissionCard v-if="permission" :key="permission.requestId" :event="permission" />
       <AskQuestionCard v-if="question" :key="question.requestId" :event="question" />
       <KnowledgeReferences v-model="sources" :agent-name="agentName" :disabled="busy" />
-      <div class="rounded-2xl border border-[#e3e6ea] bg-white shadow-[0_6px_30px_rgb(0_0_0/8%)]">
+      <div class="rounded-2xl border border-line bg-white shadow-[0_6px_30px_rgb(0_0_0/8%)]">
         <textarea
           ref="promptRef"
           v-model="prompt"
@@ -796,7 +796,7 @@ watch(
         />
         <div class="flex items-center gap-2 px-2.5 pt-1 pb-2">
           <label
-            class="flex min-w-0 items-center gap-1 rounded-md bg-[#f5f5f5] px-1.5 py-1 text-caption text-neutral-600"
+            class="flex min-w-0 items-center gap-1 rounded-md bg-surface-hover px-1.5 py-1 text-caption text-neutral-600"
           >
             <Sparkles class="h-3 w-3" />
             <select v-model="override" class="min-w-0 max-w-44 cursor-pointer bg-transparent" :disabled="busy" aria-label="当前文件 Agent" title="切换 Agent 将开启独立会话，不影响其他文件">

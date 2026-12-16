@@ -323,9 +323,9 @@ onBeforeUnmount(() => {
   height: 34px;
   align-items: center;
   gap: 2px;
-  border: 1px solid #e0e3e8;
+  border: 1px solid light-dark(#e0e3e8, var(--color-line));
   border-radius: 9px;
-  background: #fff;
+  background: light-dark(#fff, var(--color-surface-raised));
   padding: 3px 4px 3px 9px;
   box-shadow:
     0 8px 24px rgb(0 0 0 / 14%),
@@ -337,21 +337,21 @@ onBeforeUnmount(() => {
   max-width: 128px;
   overflow: hidden;
   font-size: 12px;
-  color: #2b2d31;
+  color: light-dark(#2b2d31, var(--color-neutral-800));
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .pill-size {
   font-size: 12px;
-  color: #5c6067;
+  color: light-dark(#5c6067, var(--color-neutral-600));
 }
 
 .pill-sep {
   width: 1px;
   height: 14px;
   margin: 0 4px;
-  background: #e6e8eb;
+  background: light-dark(#e6e8eb, var(--color-surface-active));
 }
 
 .pill-ai {
@@ -363,20 +363,20 @@ onBeforeUnmount(() => {
   padding: 0 8px;
   font-size: 12px;
   font-weight: 500;
-  color: #1f2328;
+  color: light-dark(#1f2328, var(--color-neutral-800));
   cursor: pointer;
 }
 
 .pill-ai:hover {
-  background: #f2f4f7;
-  color: #185abd;
+  background: light-dark(#f2f4f7, var(--color-surface-hover));
+  color: light-dark(#185abd, var(--color-blue-300));
 }
 
 .selection-card {
   width: 380px;
-  border: 1px solid #e3e6ea;
+  border: 1px solid light-dark(#e3e6ea, var(--color-line));
   border-radius: 12px;
-  background: #fff;
+  background: light-dark(#fff, var(--color-surface-raised));
   padding: 10px;
   box-shadow:
     0 16px 40px rgb(0 0 0 / 16%),
@@ -393,7 +393,7 @@ onBeforeUnmount(() => {
 .card-title {
   font-size: 12.5px;
   font-weight: 600;
-  color: #232528;
+  color: light-dark(#232528, var(--color-neutral-800));
 }
 
 .card-close {
@@ -403,13 +403,13 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   border-radius: 5px;
-  color: #7a7f87;
+  color: light-dark(#7a7f87, var(--color-neutral-400));
   cursor: pointer;
 }
 
 .card-close:hover {
-  background: #f2f4f7;
-  color: #232528;
+  background: light-dark(#f2f4f7, var(--color-surface-hover));
+  color: light-dark(#232528, var(--color-neutral-800));
 }
 
 .card-quote {
@@ -417,11 +417,11 @@ onBeforeUnmount(() => {
   overflow: hidden;
   margin: 0 0 8px;
   border-radius: 8px;
-  background: #f6f7f9;
+  background: light-dark(#f6f7f9, var(--color-surface-panel));
   padding: 6px 9px;
   font-size: 12px;
   line-height: 1.55;
-  color: #6b7077;
+  color: light-dark(#6b7077, var(--color-neutral-600));
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
@@ -431,22 +431,22 @@ onBeforeUnmount(() => {
   width: 100%;
   min-height: 66px;
   resize: none;
-  border: 1px solid #e3e6ea;
+  border: 1px solid light-dark(#e3e6ea, var(--color-line));
   border-radius: 8px;
-  background: #fff;
+  background: light-dark(#fff, var(--color-surface-raised));
   padding: 8px 9px;
   font-size: 13px;
   line-height: 1.55;
-  color: #232528;
+  color: light-dark(#232528, var(--color-neutral-800));
   outline: none;
 }
 
 .card-input::placeholder {
-  color: #9aa0a8;
+  color: light-dark(#9aa0a8, var(--color-neutral-400));
 }
 
 .card-input:focus {
-  border-color: #185abd;
+  border-color: light-dark(#185abd, var(--color-blue-300));
   box-shadow: 0 0 0 1px rgb(24 90 189 / 16%);
 }
 
@@ -462,7 +462,7 @@ onBeforeUnmount(() => {
   min-width: 0;
   overflow: hidden;
   font-size: 10.5px;
-  color: #9aa0a8;
+  color: light-dark(#9aa0a8, var(--color-neutral-400));
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -476,17 +476,17 @@ onBeforeUnmount(() => {
 
 .card-cancel {
   height: 28px;
-  border: 1px solid #e3e6ea;
+  border: 1px solid light-dark(#e3e6ea, var(--color-line));
   border-radius: 6px;
-  background: #fff;
+  background: light-dark(#fff, var(--color-surface-raised));
   padding: 0 10px;
   font-size: 12px;
-  color: #4b5057;
+  color: light-dark(#4b5057, var(--color-neutral-600));
   cursor: pointer;
 }
 
 .card-cancel:hover {
-  background: #f6f7f9;
+  background: light-dark(#f6f7f9, var(--color-surface-panel));
 }
 
 .card-send {

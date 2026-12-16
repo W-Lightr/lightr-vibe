@@ -25,14 +25,14 @@ const { go } = useWorkbenchNavigation()
 
 <style scoped>
 .tools { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,215px),1fr)); gap:12px }
-button { display:flex; align-items:center; gap:12px; text-align:left; padding:17px 14px; min-height:96px; border-radius:14px; border:1px solid var(--color-line-subtle); background:color-mix(in srgb,var(--tone) 3%,white); font-size:14px }
-.graphic { display:grid; place-items:center; width:40px; height:40px; flex:none; color:var(--tone); background:color-mix(in srgb,var(--tone) 11%,white); border-radius:12px }
-.illustrated { position:relative; isolation:isolate; gap:8px; padding:8px 12px 8px 4px; background:linear-gradient(115deg,color-mix(in srgb,var(--tone) 10%,white),color-mix(in srgb,var(--tone) 2%,white) 74%) }
-.illustrated::before { content:''; position:absolute; left:4px; top:50%; width:106px; height:106px; transform:translateY(-50%); border-radius:50%; background:radial-gradient(circle,color-mix(in srgb,var(--tone) 17%,white),transparent 70%); z-index:-1 }
+button { display:flex; align-items:center; gap:12px; text-align:left; padding:17px 14px; min-height:96px; border-radius:14px; border:1px solid var(--color-line-subtle); background:color-mix(in srgb,var(--tone) 3%,var(--color-surface-raised)); font-size:14px }
+.graphic { display:grid; place-items:center; width:40px; height:40px; flex:none; color:var(--tone); background:color-mix(in srgb,var(--tone) 11%,var(--color-surface-raised)); border-radius:12px }
+.illustrated { position:relative; isolation:isolate; gap:8px; padding:8px 12px 8px 4px; background:linear-gradient(115deg,color-mix(in srgb,var(--tone) 10%,var(--color-surface-raised)),color-mix(in srgb,var(--tone) 2%,var(--color-surface-raised)) 74%) }
+.illustrated::before { content:''; position:absolute; left:4px; top:50%; width:106px; height:106px; transform:translateY(-50%); border-radius:50%; background:radial-gradient(circle,color-mix(in srgb,var(--tone) 17%,var(--color-surface-raised)),transparent 70%); z-index:-1 }
 .artwork { width:clamp(78px,37%,96px); height:auto; flex:none; object-fit:contain }
-small { padding:1px 5px; border:1px solid var(--color-line-subtle); background:#ffffffad; color:#6b7079; border-radius:5px; font-size:10px; line-height:15px }
+small { padding:1px 5px; border:1px solid var(--color-line-subtle); background:var(--color-surface-raised); color:var(--color-neutral-500); border-radius:5px; font-size:10px; line-height:15px }
 button:enabled { cursor:pointer }
-button:enabled:hover { border-color:color-mix(in srgb,var(--tone) 35%,white); background:white; box-shadow:var(--shadow-elev-1) }
+button:enabled:hover { border-color:color-mix(in srgb,var(--tone) 35%,var(--color-surface-raised)); background:var(--color-surface-raised); box-shadow:var(--shadow-elev-1) }
 @media(prefers-reduced-motion:no-preference) {
   button,.graphic,.artwork { transition:background-color 160ms,transform 180ms,border-color 160ms }
   @media(hover:hover) and (pointer:fine) {

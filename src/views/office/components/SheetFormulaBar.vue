@@ -123,30 +123,30 @@ function focusEditor(): void {
   align-items: center;
   gap: 2px;
   border-bottom: 1px solid #e1e4e8;
-  background: #fff;
+  background: light-dark(#fff, var(--color-surface-raised));
   padding: 0 6px;
 }
 
 .name-box {
   width: 96px;
   height: 24px;
-  border: 1px solid #d0d3d8;
+  border: 1px solid light-dark(#d0d3d8, var(--color-line-strong));
   border-radius: 3px;
   padding: 0 6px;
   font-size: 12px;
-  color: #232528;
+  color: light-dark(#232528, var(--color-neutral-800));
   outline: none;
 }
 
 .name-box:focus {
-  border-color: #185abd;
+  border-color: light-dark(#185abd, var(--color-blue-300));
 }
 
 .bar-sep {
   width: 1px;
   height: 18px;
   margin: 0 4px;
-  background: #e6e8eb;
+  background: light-dark(#e6e8eb, var(--color-surface-active));
 }
 
 .bar-btn {
@@ -157,13 +157,13 @@ function focusEditor(): void {
   align-items: center;
   justify-content: center;
   border-radius: 3px;
-  color: #5c6067;
+  color: light-dark(#5c6067, var(--color-neutral-600));
   cursor: pointer;
 }
 
 .bar-btn:hover {
-  background: #eef0f3;
-  color: #185abd;
+  background: light-dark(#eef0f3, var(--color-surface-hover));
+  color: light-dark(#185abd, var(--color-blue-300));
 }
 
 .value-box {
@@ -174,7 +174,7 @@ function focusEditor(): void {
   background: transparent;
   padding: 0 6px;
   font-size: 12.5px;
-  color: #232528;
+  color: light-dark(#232528, var(--color-neutral-800));
   outline: none;
 }
 </style>

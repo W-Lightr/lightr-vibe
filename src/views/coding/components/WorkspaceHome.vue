@@ -714,11 +714,11 @@ async function submit() {
 <style scoped>
 .start { container-type:inline-size }
 .composer {
-  border-color:#d2e3fa;
+  border-color:light-dark(#d2e3fa, #414b5a);
   box-shadow:0 0 24px rgb(94 166 255 / 10%), 0 4px 12px rgb(37 93 155 / 4%);
 }
 .composer:focus-within {
-  border-color:#a9c9f3;
+  border-color:light-dark(#a9c9f3, #6387b5);
   box-shadow:0 0 0 3px rgb(124 183 255 / 8%), 0 0 30px rgb(82 158 255 / 15%);
 }
 @media (prefers-reduced-motion:no-preference) {

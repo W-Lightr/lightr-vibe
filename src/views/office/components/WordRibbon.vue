@@ -1080,10 +1080,10 @@ onBeforeUnmount(() => {
 <style scoped>
 .ribbon {
   flex-shrink: 0;
-  background: #f0f1f3;
-  border-bottom: 1px solid #d8dade;
+  background: light-dark(#f0f1f3, var(--color-surface-panel));
+  border-bottom: 1px solid light-dark(#d8dade, var(--color-line-strong));
   user-select: none;
-  color: #232528;
+  color: light-dark(#232528, var(--color-neutral-800));
 }
 
 .ribbon svg {
@@ -1129,12 +1129,12 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   border-radius: 4px;
-  color: #3a3d42;
+  color: light-dark(#3a3d42, var(--color-neutral-800));
   cursor: pointer;
 }
 
 .qa-btn:hover {
-  background: #e2e4e8;
+  background: light-dark(#e2e4e8, var(--color-surface-hover));
 }
 
 .autosave {
@@ -1143,7 +1143,7 @@ onBeforeUnmount(() => {
   gap: 5px;
   margin: 0 10px 0 6px;
   font-size: 11.5px;
-  color: #605e5c;
+  color: light-dark(#605e5c, var(--color-neutral-600));
   cursor: pointer;
 }
 
@@ -1153,7 +1153,7 @@ onBeforeUnmount(() => {
   width: 26px;
   height: 14px;
   border-radius: 7px;
-  background: #c8c6c4;
+  background: light-dark(#c8c6c4, var(--color-line-strong));
   transition: background-color 120ms;
 }
 
@@ -1165,7 +1165,7 @@ onBeforeUnmount(() => {
   width: 10px;
   height: 10px;
   border-radius: 50%;
-  background: #fff;
+  background: light-dark(#fff, var(--color-surface-raised));
   transition: transform 120ms;
 }
 
@@ -1190,19 +1190,19 @@ onBeforeUnmount(() => {
   padding: 0 11px;
   font-size: 13px;
   font-weight: 500;
-  color: #3a3d42;
+  color: light-dark(#3a3d42, var(--color-neutral-800));
   white-space: nowrap;
   cursor: pointer;
 }
 
 .ribbon-tab:hover {
-  color: #185abd;
+  color: light-dark(#185abd, var(--color-blue-300));
 }
 
 .ribbon-tab.active {
-  color: #185abd;
+  color: light-dark(#185abd, var(--color-blue-300));
   font-weight: 600;
-  border-bottom-color: #185abd;
+  border-bottom-color: light-dark(#185abd, var(--color-blue-300));
 }
 
 .mode-btn {
@@ -1210,18 +1210,18 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 5px;
   height: 26px;
-  border: 1px solid #d5d7db;
+  border: 1px solid light-dark(#d5d7db, var(--color-line-strong));
   border-radius: 4px;
-  background: #fff;
+  background: light-dark(#fff, var(--color-surface-raised));
   padding: 0 10px;
   font-size: 12px;
-  color: #323130;
+  color: light-dark(#323130, var(--color-neutral-800));
   cursor: pointer;
 }
 
 .mode-btn:hover:not(:disabled) {
-  border-color: #185abd;
-  color: #185abd;
+  border-color: light-dark(#185abd, var(--color-blue-300));
+  color: light-dark(#185abd, var(--color-blue-300));
 }
 
 .mode-btn:disabled {
@@ -1236,9 +1236,9 @@ onBeforeUnmount(() => {
   align-items: stretch;
   height: 106px;
   margin: 0;
-  border-top: 1px solid #e0e2e6;
-  border-bottom: 1px solid #e0e2e6;
-  background: #fff;
+  border-top: 1px solid light-dark(#e0e2e6, var(--color-line));
+  border-bottom: 1px solid light-dark(#e0e2e6, var(--color-line));
+  background: light-dark(#fff, var(--color-surface-raised));
   padding: 1px 6px 0;
   overflow-x: auto;
   overflow-y: hidden;
@@ -1281,7 +1281,7 @@ onBeforeUnmount(() => {
   line-height: 16px;
   text-align: center;
   font-size: 10.5px;
-  color: #8b9099;
+  color: light-dark(#8b9099, var(--color-neutral-400));
   letter-spacing: 0.2px;
   white-space: nowrap;
 }
@@ -1296,14 +1296,14 @@ onBeforeUnmount(() => {
   width: 1px;
   flex-shrink: 0;
   margin: 7px 7px 20px;
-  background: #e6e8eb;
+  background: light-dark(#e6e8eb, var(--color-surface-active));
 }
 
 .v-sep {
   width: 1px;
   height: 18px;
   margin: 0 4px;
-  background: #e6e8eb;
+  background: light-dark(#e6e8eb, var(--color-surface-active));
 }
 
 /* ---------- 按钮 ---------- */
@@ -1318,12 +1318,12 @@ onBeforeUnmount(() => {
   height: 82px;
   border-radius: 4px;
   font-size: 11.5px;
-  color: #232528;
+  color: light-dark(#232528, var(--color-neutral-800));
   cursor: pointer;
 }
 
 .big:hover {
-  background: #eef0f3;
+  background: light-dark(#eef0f3, var(--color-surface-hover));
 }
 
 .big-icon {
@@ -1348,13 +1348,13 @@ onBeforeUnmount(() => {
   height: 14px;
   width: 14px;
   border-radius: 3px;
-  color: #6b6f76;
+  color: light-dark(#6b6f76, var(--color-neutral-600));
   cursor: pointer;
 }
 
 .inline-caret:hover {
-  background: #e3e5e8;
-  color: #185abd;
+  background: light-dark(#e3e5e8, var(--color-surface-active));
+  color: light-dark(#185abd, var(--color-blue-300));
 }
 
 .big-split {
@@ -1375,17 +1375,17 @@ onBeforeUnmount(() => {
   justify-content: center;
   border-radius: 3px;
   padding: 0 4px;
-  color: #323438;
+  color: light-dark(#323438, var(--color-neutral-800));
   cursor: pointer;
 }
 
 .small:hover {
-  background: #eef0f3;
+  background: light-dark(#eef0f3, var(--color-surface-hover));
 }
 
 .small.active {
-  background: #dce8f9;
-  color: #185abd;
+  background: light-dark(#dce8f9, var(--color-blue-950));
+  color: light-dark(#185abd, var(--color-blue-300));
   box-shadow: inset 0 0 0 1px rgb(24 90 189 / 22%);
 }
 
@@ -1409,25 +1409,25 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   gap: 4px;
-  border: 1px solid #dcdfe3;
+  border: 1px solid light-dark(#dcdfe3, var(--color-line-strong));
   border-radius: 3px;
-  background: #fff;
+  background: light-dark(#fff, var(--color-surface-raised));
   padding: 0 9px;
   font-size: 11.5px;
-  color: #323438;
+  color: light-dark(#323438, var(--color-neutral-800));
   white-space: nowrap;
   cursor: pointer;
 }
 
 .chip:hover {
-  border-color: #185abd;
-  color: #185abd;
+  border-color: light-dark(#185abd, var(--color-blue-300));
+  color: light-dark(#185abd, var(--color-blue-300));
 }
 
 .chip.active {
-  border-color: #185abd;
-  background: #e8f0fe;
-  color: #185abd;
+  border-color: light-dark(#185abd, var(--color-blue-300));
+  background: light-dark(#e8f0fe, var(--color-blue-950));
+  color: light-dark(#185abd, var(--color-blue-300));
 }
 
 .chip.wide {
@@ -1451,7 +1451,7 @@ onBeforeUnmount(() => {
   min-width: 44px;
   text-align: center;
   font-size: 12px;
-  color: #323438;
+  color: light-dark(#323438, var(--color-neutral-800));
 }
 
 /* ---------- 样式卡 ---------- */
@@ -1462,26 +1462,26 @@ onBeforeUnmount(() => {
   width: 64px;
   align-items: flex-start;
   justify-content: flex-start;
-  border: 1px solid #dcdfe3;
+  border: 1px solid light-dark(#dcdfe3, var(--color-line-strong));
   border-radius: 4px;
-  background: #fff;
+  background: light-dark(#fff, var(--color-surface-raised));
   padding: 7px;
   text-align: left;
   font-size: 12px;
-  color: #232528;
+  color: light-dark(#232528, var(--color-neutral-800));
   cursor: pointer;
 }
 
 .style-card:hover {
-  border-color: #185abd;
-  background: #f7faff;
+  border-color: light-dark(#185abd, var(--color-blue-300));
+  background: light-dark(#f7faff, var(--color-surface-hover));
 }
 
 .style-card.active {
-  border-color: #185abd;
-  background: #eef4fd;
-  color: #185abd;
-  box-shadow: inset 0 0 0 1px #185abd;
+  border-color: light-dark(#185abd, var(--color-blue-300));
+  background: light-dark(#eef4fd, var(--color-blue-950));
+  color: light-dark(#185abd, var(--color-blue-300));
+  box-shadow: inset 0 0 0 1px light-dark(#185abd, var(--color-blue-300));
 }
 
 .style-card.h1 {
@@ -1506,9 +1506,9 @@ onBeforeUnmount(() => {
   top: calc(100% + 4px);
   left: 0;
   z-index: 70;
-  border: 1px solid #d8dade;
+  border: 1px solid light-dark(#d8dade, var(--color-line-strong));
   border-radius: 8px;
-  background: #fff;
+  background: light-dark(#fff, var(--color-surface-raised));
   padding: 5px;
   box-shadow: 0 10px 30px rgb(0 0 0 / 16%);
 }
@@ -1537,13 +1537,13 @@ onBeforeUnmount(() => {
   padding: 7px 10px;
   text-align: left;
   font-size: 12.5px;
-  color: #232528;
+  color: light-dark(#232528, var(--color-neutral-800));
   cursor: pointer;
 }
 
 .file-menu button:hover,
 .paste-menu button:hover {
-  background: #f2f4f7;
+  background: light-dark(#f2f4f7, var(--color-surface-hover));
 }
 
 .paste-menu {
@@ -1558,7 +1558,7 @@ onBeforeUnmount(() => {
 .table-hint {
   margin: 0 0 6px;
   font-size: 11.5px;
-  color: #185abd;
+  color: light-dark(#185abd, var(--color-blue-300));
 }
 
 .table-grid {
@@ -1575,14 +1575,14 @@ onBeforeUnmount(() => {
 .table-cell {
   width: 15px;
   height: 15px;
-  border: 1px solid #d7dade;
+  border: 1px solid light-dark(#d7dade, var(--color-line-strong));
   border-radius: 2px;
-  background: #fff;
+  background: light-dark(#fff, var(--color-surface-raised));
   cursor: pointer;
 }
 
 .table-cell.on {
-  border-color: #8fb4e6;
-  background: #cfe0f6;
+  border-color: light-dark(#8fb4e6, var(--color-blue-300));
+  background: light-dark(#cfe0f6, var(--color-blue-950));
 }
 </style>

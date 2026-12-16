@@ -4,6 +4,7 @@ import {
   BookOpen,
   Bot,
   Globe,
+  Palette,
   PanelsTopLeft,
   Plug,
   Sparkles,
@@ -22,6 +23,7 @@ const emit = defineEmits<{ 'update:activeSection': [value: SettingsSectionId] }>
 
 const entries: MenuEntry[] = [
   { id: 'workspace', label: '工作区偏好', icon: PanelsTopLeft },
+  { id: 'appearance', label: '外观', icon: Palette },
   { id: 'agent', label: 'Agent 管理', icon: Bot },
   { id: 'mcp', label: 'MCP', icon: Plug },
   { id: 'skills', label: 'Skills', icon: Sparkles },

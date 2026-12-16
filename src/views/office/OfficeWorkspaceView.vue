@@ -208,8 +208,8 @@ onUnmounted(() => window.removeEventListener('keydown', shortcut))
 </template>
 
 <style scoped>
-.tab { display:flex; align-items:center; flex:none; gap:8px; height:32px; padding:0 10px; border-radius:7px; color:#626262; font-size:13px; cursor:pointer }
+.tab { display:flex; align-items:center; flex:none; gap:8px; height:32px; padding:0 10px; border-radius:7px; color:var(--color-neutral-600); font-size:13px; cursor:pointer }
 div.tab { width:clamp(136px,15vw,204px); padding-right:5px }
-.tab:hover { background:#eaeaea }
-.tab.selected { background:white; color:#171717; box-shadow:0 1px 3px #17171712,inset 0 0 0 1px #1717170c }
+.tab:hover { background:var(--color-surface-hover) }
+.tab.selected { background:var(--color-surface-raised); color:var(--color-neutral-900); box-shadow:0 1px 3px #17171712,inset 0 0 0 1px #1717170c }
 </style>

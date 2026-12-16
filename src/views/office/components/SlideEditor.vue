@@ -123,6 +123,12 @@ const editingChartId = ref<string | null>(null)
 const editingSmartArtId = ref<string | null>(null)
 const editingText = ref('')
 const inlineRef = ref<HTMLTextAreaElement | null>(null)
+const thumbnailWidth = 144
+
+function thumbnailTitle(page: SlidePage) {
+  return page.elements.find((item) => item.text.trim())?.text.trim() || '无标题'
+}
+
 const thumbListRef = ref<HTMLElement | null>(null)
 const clipboardElement = ref<SlideTextElement | null>(null)
 const aiPanelRef = ref<SlideAiPanelExpose | null>(null)
@@ -1714,19 +1720,22 @@ async function exportPptx(): Promise<void> {
       <div class="flex min-h-0 min-w-0 flex-1 flex-col">
         <div class="flex min-h-0 flex-1">
           <!-- 缩略图 -->
-          <aside class="slide-thumbs">
+          <aside class="slide-thumbs" :style="{ '--thumb-width': thumbnailWidth + 'px' }">
             <div ref="thumbListRef" class="thumb-list flex min-h-0 flex-1 flex-col items-center gap-1.5 overflow-y-auto p-2">
               <button
                 v-for="(page, index) in slides"
                 :key="page.id"
                 class="thumb"
+                :aria-current="page.id === activeSlideId ? 'page' : undefined"
+                :title="thumbnailTitle(page)"
                 :class="{ active: page.id === activeSlideId }"
                 @click="selectSlide(page.id)"
               >
-                <div class="thumb-frame">
-                  <SlidePreview :slide="page" :width="88" />
-                  <span class="thumb-num">{{ index + 1 }}</span>
-                </div>
+                <SlidePreview :slide="page" :width="thumbnailWidth" />
+                <span class="mt-1 flex items-center gap-1.5 px-1 text-caption text-neutral-800">
+                  <span class="tnum shrink-0 font-medium text-neutral-600">{{ index + 1 }}</span>
+                  <span class="truncate">{{ thumbnailTitle(page) }}</span>
+                </span>
               </button>
             </div>
             <div class="thumb-footer">
@@ -1997,11 +2006,11 @@ async function exportPptx(): Promise<void> {
 <style scoped>
 .slide-thumbs {
   display: flex;
-  width: 112px;
+  width: calc(var(--thumb-width) + 25px);
   flex-shrink: 0;
   flex-direction: column;
-  border-right: 1px solid #d9dde3;
-  background: #f0f1f3;
+  border-right: 1px solid var(--color-line-strong);
+  background: light-dark(#f0f1f3, var(--color-surface-raised));
 }
 
 /* 缩略图列：隐藏滚动条外观，同时避免出现横向滚动条 */
@@ -2020,7 +2029,7 @@ async function exportPptx(): Promise<void> {
 .thumb {
   position: relative;
   display: block;
-  width: 96px;
+  width: calc(var(--thumb-width) + 8px);
   flex-shrink: 0;
   cursor: pointer;
   border: 2px solid transparent;
@@ -2029,31 +2038,20 @@ async function exportPptx(): Promise<void> {
   background: transparent;
 }
 
-.thumb-frame {
-  position: relative;
-  width: 88px;
+.thumb:hover {
+  background: var(--color-surface-hover);
+  border-color: var(--color-line-strong);
 }
 
 .thumb.active {
-  border-color: #e34234;
-}
-
-.thumb-num {
-  position: absolute;
-  left: 3px;
-  bottom: 3px;
-  border-radius: 2px;
-  background: rgb(255 255 255 / 90%);
-  padding: 0 3px;
-  font-size: 10px;
-  line-height: 14px;
-  color: #4b5057;
+  border-color: light-dark(#185abd, #85baff);
+  background: var(--color-surface-active);
 }
 
 .thumb-footer {
   display: flex;
   flex-shrink: 0;
-  border-top: 1px solid #d9dde3;
+  border-top: 1px solid var(--color-line-strong);
   height: 30px;
 }
 
@@ -2064,13 +2062,13 @@ async function exportPptx(): Promise<void> {
   justify-content: center;
   gap: 3px;
   font-size: 11px;
-  color: #4b5057;
+  color: light-dark(#4b5057, var(--color-neutral-600));
   cursor: pointer;
 }
 
 .thumb-footer-btn:hover:not(:disabled) {
-  background: #e7e9ed;
-  color: #185abd;
+  background: light-dark(#e7e9ed, var(--color-surface-hover));
+  color: light-dark(#185abd, var(--color-blue-300));
 }
 
 .thumb-footer-btn:disabled {
@@ -2085,7 +2083,7 @@ async function exportPptx(): Promise<void> {
   align-items: flex-start;
   justify-content: center;
   overflow: auto;
-  background: #d9dde3;
+  background: light-dark(#d9dde3, var(--color-surface-panel));
   padding: 28px;
 }
 
@@ -2095,16 +2093,16 @@ async function exportPptx(): Promise<void> {
   flex-shrink: 0;
   align-items: center;
   gap: 10px;
-  border-bottom: 1px solid #e1e4e8;
-  background: #fff;
+  border-bottom: 1px solid light-dark(#e1e4e8, var(--color-line));
+  background: light-dark(#fff, var(--color-surface-raised));
   padding: 0 10px;
   font-size: 11.5px;
-  color: #4b5057;
+  color: light-dark(#4b5057, var(--color-neutral-600));
 }
 
 .asset-title {
   font-weight: 600;
-  color: #232528;
+  color: light-dark(#232528, var(--color-neutral-800));
 }
 
 .asset-color {
@@ -2117,7 +2115,7 @@ async function exportPptx(): Promise<void> {
 .asset-color input[type='color'] {
   width: 24px;
   height: 20px;
-  border: 1px solid #d0d3d8;
+  border: 1px solid light-dark(#d0d3d8, var(--color-line));
   border-radius: 3px;
   background: none;
   padding: 0;
@@ -2132,32 +2130,32 @@ async function exportPptx(): Promise<void> {
 }
 
 .asset-check input {
-  accent-color: #185abd;
+  accent-color: light-dark(#185abd, var(--color-blue-300));
 }
 
 .asset-btn {
   height: 24px;
-  border: 1px solid #e3e6ea;
+  border: 1px solid light-dark(#e3e6ea, var(--color-line));
   border-radius: 4px;
-  background: #fff;
+  background: light-dark(#fff, var(--color-surface-raised));
   padding: 0 8px;
   font-size: 11.5px;
-  color: #4b5057;
+  color: light-dark(#4b5057, var(--color-neutral-600));
   cursor: pointer;
 }
 
 .asset-btn:hover {
-  border-color: #185abd;
-  color: #185abd;
+  border-color: light-dark(#185abd, var(--color-blue-300));
+  color: light-dark(#185abd, var(--color-blue-300));
 }
 
 .asset-btn.danger {
-  color: #b42318;
+  color: light-dark(#b42318, var(--color-red-400));
 }
 
 .asset-btn.danger:hover {
-  border-color: #b42318;
-  color: #b42318;
+  border-color: light-dark(#b42318, var(--color-red-400));
+  color: light-dark(#b42318, var(--color-red-400));
 }
 
 .asset-opacity {
@@ -2170,7 +2168,7 @@ async function exportPptx(): Promise<void> {
   width: 80px;
   height: 3px;
   cursor: pointer;
-  accent-color: #185abd;
+  accent-color: light-dark(#185abd, var(--color-blue-300));
 }
 
 .slide-paper {
@@ -2240,8 +2238,8 @@ async function exportPptx(): Promise<void> {
   flex-shrink: 0;
   align-items: stretch;
   gap: 8px;
-  border-top: 1px solid #d9dde3;
-  background: #fff;
+  border-top: 1px solid light-dark(#d9dde3, var(--color-surface-panel));
+  background: light-dark(#fff, var(--color-surface-raised));
   padding: 8px 12px;
 }
 
@@ -2253,7 +2251,7 @@ async function exportPptx(): Promise<void> {
   gap: 4px;
   padding-top: 4px;
   font-size: 11px;
-  color: #6b7077;
+  color: light-dark(#6b7077, var(--color-neutral-600));
 }
 
 .notes-input {
@@ -2264,12 +2262,12 @@ async function exportPptx(): Promise<void> {
   background: transparent;
   font-size: 12.5px;
   line-height: 1.55;
-  color: #3a3d42;
+  color: light-dark(#3a3d42, var(--color-neutral-800));
   outline: none;
 }
 
 .notes-input::placeholder {
-  color: #9aa0a8;
+  color: light-dark(#9aa0a8, var(--color-neutral-400));
 }
 
 .status-bar {
@@ -2278,11 +2276,11 @@ async function exportPptx(): Promise<void> {
   flex-shrink: 0;
   align-items: center;
   gap: 4px;
-  border-top: 1px solid #d9dde3;
-  background: #f3f4f6;
+  border-top: 1px solid light-dark(#d9dde3, var(--color-surface-panel));
+  background: light-dark(#f3f4f6, var(--color-surface-panel));
   padding: 0 10px;
   font-size: 11.5px;
-  color: #5c6067;
+  color: light-dark(#5c6067, var(--color-neutral-600));
 }
 
 .status-btn {
@@ -2293,17 +2291,17 @@ async function exportPptx(): Promise<void> {
   border-radius: 4px;
   padding: 0 6px;
   font-size: 11px;
-  color: #5c6067;
+  color: light-dark(#5c6067, var(--color-neutral-600));
   cursor: pointer;
 }
 
 .status-btn:hover {
-  background: #e5e7eb;
-  color: #232528;
+  background: light-dark(#e5e7eb, var(--color-surface-hover));
+  color: light-dark(#232528, var(--color-neutral-800));
 }
 
 .status-btn.active {
-  color: #185abd;
+  color: light-dark(#185abd, var(--color-blue-300));
 }
 
 .status-btn:disabled {
@@ -2330,7 +2328,7 @@ async function exportPptx(): Promise<void> {
 }
 
 .zoom-btn:hover {
-  background: #e5e7eb;
+  background: light-dark(#e5e7eb, var(--color-surface-hover));
 }
 
 .zoom-range {

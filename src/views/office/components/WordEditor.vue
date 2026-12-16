@@ -13,7 +13,8 @@ import { TextStyleKit } from '@tiptap/extension-text-style'
 import Superscript from '@tiptap/extension-superscript'
 import Subscript from '@tiptap/extension-subscript'
 import Image from '@tiptap/extension-image'
-import { ZoomIn, ZoomOut } from 'lucide-vue-next'
+import { useAppearance } from '../../../composables/useAppearance'
+import { Moon, Sun, ZoomIn, ZoomOut } from 'lucide-vue-next'
 import type { JSONContent } from '@tiptap/core'
 import { buildDocxBlob, docxFilename, DEFAULT_PAGE_SETUP, twipsToPx } from '../../../services/officeDocx'
 import { saveBlob } from '../../../services/fileSave'
@@ -46,6 +47,10 @@ type SaveState = 'idle' | 'saving' | 'saved'
 const title = defineModel<string>('title', { default: '未命名文档' })
 const emit = defineEmits<{ home: []; import: [] }>()
 /** 首页「打开本地文件」导入的结果：挂载时消费一次，避免重复导入 */
+const { isDark } = useAppearance()
+const whitePaper = ref(false)
+const paperLabel = computed(() => whitePaper.value ? '切换到深色纸张' : '切换到白色纸张')
+
 const props = defineProps<{ docId: string; active: boolean; initialImport?: ImportedDocx | null }>()
 
 /** 每个文档一份草稿；id 由首页/最近列表分配 */
@@ -508,13 +513,13 @@ onMounted(async () => {
 
         <div
           ref="canvasRef"
-          class="relative min-h-0 flex-1 overflow-auto bg-[#e6e6e6] px-6 pt-[26px] pb-[140px]"
+          class="relative min-h-0 flex-1 overflow-auto bg-[light-dark(#e6e6e6,var(--color-surface-panel))] px-6 pt-[26px] pb-[140px]"
           @scroll="handleCanvasScroll"
         >
           <div class="mx-auto" :style="{ width: `${paperWidthPx}px`, zoom: zoom / 100 }">
             <div
               class="page-sheet"
-              :class="{ 'show-marks': showMarks }"
+              :class="{ 'show-marks': showMarks, 'dark-paper': isDark && !whitePaper }"
               :style="{
                 minHeight: `${paperHeightPx}px`,
                 padding: `${padYPx}px ${padXPx}px`,
@@ -532,7 +537,7 @@ onMounted(async () => {
     </div>
 
     <footer
-      class="flex h-6 shrink-0 items-center justify-between border-t border-[#e1e4e8] bg-[#f3f4f6] px-3 text-[11.5px] text-[#605e5c]"
+      class="flex h-6 shrink-0 items-center justify-between border-t border-line bg-surface-panel px-3 text-[11.5px] text-neutral-600"
     >
       <div class="flex min-w-0 items-center overflow-hidden whitespace-nowrap">
         <span class="tnum mr-3.5">第 {{ currentPage }} 页 共 {{ totalPages }} 页</span>
@@ -541,7 +546,18 @@ onMounted(async () => {
       </div>
       <div class="flex shrink-0 items-center gap-1">
         <button
-          class="flex h-5 w-5 cursor-pointer items-center justify-center rounded text-[#605e5c] hover:bg-[#e5e7eb]"
+          v-if="isDark"
+          class="mr-2 flex h-5 cursor-pointer items-center gap-1 rounded px-1 hover:bg-surface-hover"
+          :title="paperLabel"
+          :aria-label="paperLabel"
+          @click="whitePaper = !whitePaper"
+        >
+          <Moon v-if="whitePaper" class="size-3.5" />
+          <Sun v-else class="size-3.5" />
+          {{ whitePaper ? '深色纸张' : '白色纸张' }}
+        </button>
+        <button
+          class="flex h-5 w-5 cursor-pointer items-center justify-center rounded text-neutral-600 hover:bg-surface-hover"
           title="缩小"
           @click="zoom = Math.max(50, zoom - 10)"
         >
@@ -557,7 +573,7 @@ onMounted(async () => {
           aria-label="缩放比例"
         />
         <button
-          class="flex h-5 w-5 cursor-pointer items-center justify-center rounded text-[#605e5c] hover:bg-[#e5e7eb]"
+          class="flex h-5 w-5 cursor-pointer items-center justify-center rounded text-neutral-600 hover:bg-surface-hover"
           title="放大"
           @click="zoom = Math.min(200, zoom + 10)"
         >
@@ -577,12 +593,36 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.page-sheet.dark-paper {
+  color: var(--color-neutral-800);
+  background: var(--color-surface-raised);
+}
+
+.page-sheet.dark-paper :deep(span[style*="color: rgb(0, 0, 0)"]:not([style*="background-color"])) {
+  color: var(--color-neutral-800) !important;
+}
+
+.page-sheet:not(.dark-paper) {
+  /* 白纸预览独立于应用主题，不改动文档数据。 */
+  color-scheme: light;
+  color: #262626;
+  --color-neutral-400: #a3a3a3;
+  --color-neutral-600: #525252;
+  --color-neutral-800: #262626;
+  --color-neutral-900: #171717;
+  --color-surface-raised: #fff;
+  --color-surface-panel: #f1f1f4;
+  --color-surface-active: rgb(17 24 39 / 8.5%);
+  --color-line: rgb(17 24 39 / 10%);
+  --color-line-strong: rgb(17 24 39 / 16%);
+  background: #fff;
+}
+
 .page-sheet {
   position: relative;
   /* 尺寸与内边距由页面设置内联 style 提供 */
   border: 1px solid rgba(0, 0, 0, 0.08);
   border-radius: 2px;
-  background: #ffffff;
   /* 与 GenOffice docs 的纸张阴影一致（--docs-page-shadow） */
   box-shadow:
     0 1px 3px rgb(0 0 0 / 28%),

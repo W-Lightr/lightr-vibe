@@ -6,6 +6,7 @@
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Settings } from 'lucide-vue-next'
+import AppearanceView from './components/AppearanceView.vue'
 import SettingsMenu from './components/SettingsMenu.vue'
 import WorkspacePreferencesView from './components/WorkspacePreferencesView.vue'
 import { SECTION_EVENT } from '../../utils/settingsWindow'
@@ -28,7 +29,7 @@ const isStandalone = computed(() => route.name === 'settings-window')
 
 const activeSection = ref<SettingsSectionId>('workspace')
 function selectSection(section: unknown) {
-  if (section === 'agent' || section === 'knowledge') activeSection.value = section
+  if (section === 'appearance' || section === 'agent' || section === 'knowledge') activeSection.value = section
 }
 watch(() => route.query.section, selectSection, { immediate: true })
 function onSection(event: Event) { if (event instanceof CustomEvent) selectSection(event.detail) }
@@ -80,6 +81,7 @@ function goBack() {
       <!-- overflow-hidden + flex-col：滚动只发生在左右两列内部，外层不产生整页滚动条 -->
       <main class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface-app">
         <WorkspacePreferencesView v-if="activeSection === 'workspace'" @manage="activeSection = 'agent'" />
+        <AppearanceView v-else-if="activeSection === 'appearance'" />
         <AgentManageView v-else-if="activeSection === 'agent'" />
         <SkillsManageView v-else-if="activeSection === 'skills'" />
         <McpManageView v-else-if="activeSection === 'mcp'" />

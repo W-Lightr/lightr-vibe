@@ -67,9 +67,9 @@ function insert(char: string): void {
   left: 0;
   z-index: 60;
   width: 300px;
-  border: 1px solid #d9d9d9;
+  border: 1px solid light-dark(#d9d9d9, var(--color-line-strong));
   border-radius: 6px;
-  background: #fff;
+  background: light-dark(#fff, var(--color-surface-raised));
   box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
 }
 </style>

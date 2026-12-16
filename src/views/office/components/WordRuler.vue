@@ -113,7 +113,7 @@ function stopDrag(): void {
   display: flex;
   flex-shrink: 0;
   overflow: hidden;
-  background: #e6e6e6;
+  background: light-dark(#e6e6e6, var(--color-surface-panel));
   padding: 3px 6px 0;
 }
 
@@ -121,12 +121,12 @@ function stopDrag(): void {
   position: relative;
   height: 20px;
   margin: 0 auto 6px;
-  border: 1px solid #d6d6d6;
+  border: 1px solid light-dark(#d6d6d6, var(--color-line-strong));
   border-radius: 2px;
-  background: #f3f2f1;
+  background: light-dark(#f3f2f1, var(--color-surface-panel));
   overflow: hidden;
   font-size: 9px;
-  color: #666;
+  color: light-dark(#666, var(--color-neutral-600));
   user-select: none;
 }
 
@@ -142,7 +142,7 @@ function stopDrag(): void {
   bottom: 0;
   width: 1px;
   height: 4px;
-  background: #999;
+  background: light-dark(#999, var(--color-neutral-400));
 }
 
 .ruler-tick-mid {
@@ -167,7 +167,7 @@ function stopDrag(): void {
   height: 0;
   border-left: 5px solid transparent;
   border-right: 5px solid transparent;
-  border-top: 6px solid #185abd;
+  border-top: 6px solid light-dark(#185abd, var(--color-blue-300));
   transform: translateX(-5px);
 }
 
