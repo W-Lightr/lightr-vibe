@@ -5,6 +5,17 @@ import type { EngineWire } from './engine'
 /** 技能整体状态：源目录缺失 / 任一已分配链接冲突 / 正常。 */
 export type SkillState = 'ok' | 'missing' | 'conflict'
 
+export interface AvailableSkill {
+  name: string
+  description: string
+  path: string
+  source: string
+  project: boolean
+}
+
+/** 消息仅保留技能引用，不保存 SKILL.md 正文或描述。 */
+export type SkillReference = Pick<AvailableSkill, 'name' | 'source' | 'path'>
+
 /** 单次链接操作结果（Rust `LinkOutcome`，序列化为 snake_case）。 */
 export type SkillLinkState =
   | 'linked'

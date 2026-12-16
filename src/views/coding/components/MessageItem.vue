@@ -11,6 +11,7 @@
 import { computed, nextTick, ref } from 'vue'
 import { Check, Copy, Pencil, X } from 'lucide-vue-next'
 import type { Message, MessageImage } from '../../../types/session'
+import ReferenceCards from './ReferenceCards.vue'
 import ImageLightbox from './ImageLightbox.vue'
 
 const props = withDefaults(
@@ -63,7 +64,7 @@ function cancelEdit() {
 
 function submitEdit() {
   const content = draft.value.trim()
-  if (!content && !props.message.images?.length) return
+  if (!content && !props.message.images?.length && !props.message.references?.length) return
   // 不在这里关闭编辑态：父组件成功截断后本组件会卸载；
   // 若发送被门禁拒绝，编辑框保持打开，草稿不丢。
   emit('edit-resend', content)
@@ -91,6 +92,7 @@ const thumbClass = computed(() => (props.message.images?.length === 1 ? 'h-36 w-
 
 <template>
   <div v-if="isUser" class="group/msg mb-3 flex flex-col items-end">
+    <ReferenceCards :references="message.references" class="mb-1.5 max-w-[75%] justify-end" />
     <!-- 图片附件：气泡上方、右对齐；点开看大图。编辑态也保留，清楚哪些图会一起重发 -->
     <div v-if="message.images?.length" class="mb-1.5 flex max-w-[75%] flex-wrap justify-end gap-1.5">
       <button
@@ -152,7 +154,7 @@ const thumbClass = computed(() => (props.message.images?.length === 1 ? 'h-36 w-
         </button>
         <button
           class="cursor-pointer rounded-lg bg-neutral-900 px-3 py-1.5 text-body-sm text-white transition-colors hover:bg-neutral-700 disabled:cursor-not-allowed disabled:opacity-40"
-          :disabled="!draft.trim() && !message.images?.length"
+          :disabled="!draft.trim() && !message.images?.length && !message.references?.length"
           title="保存并重新发送（Ctrl/⌘ + Enter）"
           @click="submitEdit"
         >

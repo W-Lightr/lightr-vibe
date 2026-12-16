@@ -9,13 +9,14 @@
 
 import { reactive } from 'vue'
 import { createId } from '../utils/id'
-import type { MessageImage } from '../types/session'
+import type { MessageImage, MessageReference } from '../types/session'
 
 export interface QueuedMessage {
   id: string
   content: string
   /** 随消息一起排队的图片（只有图片没有文字时 content 为空串） */
   images?: MessageImage[]
+  references?: MessageReference[]
   createdAt: number
 }
 
@@ -47,15 +48,16 @@ export function getQueueLength(sessionId: string): number {
 export function enqueue(
   sessionId: string,
   content: string,
-  opts: { images?: MessageImage[]; createdAt?: number } = {},
+  opts: { images?: MessageImage[]; references?: MessageReference[]; createdAt?: number } = {},
 ): QueuedMessage | null {
   const text = content.trim()
   const images = opts.images?.length ? opts.images : undefined
-  if (!text && !images) return null
+  if (!text && !images && !opts.references?.length) return null
   const item: QueuedMessage = {
     id: createId('quq'),
     content: text,
     images,
+    references: opts.references,
     createdAt: opts.createdAt ?? Date.now(),
   }
   stateOf(sessionId).items.push(item)
@@ -132,7 +134,7 @@ export function update(sessionId: string, id: string, content: string): boolean 
   if (!item) return false
   const text = content.trim()
   // 纯图片消息允许把文字清空；其余空内容仍视为非法
-  if (!text && !item.images?.length) return false
+  if (!text && !item.images?.length && !item.references?.length) return false
   item.content = text
   return true
 }

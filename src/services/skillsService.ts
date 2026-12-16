@@ -5,6 +5,7 @@ import { invoke } from '@tauri-apps/api/core'
 import type { EngineWire } from '../types/engine'
 import type {
   AssignResult,
+  AvailableSkill,
   SkillLink,
   SkillPatch,
   SkillView,
@@ -25,6 +26,17 @@ import {
 } from './skillsMock'
 
 export const skillsService = {
+  async available(engine: EngineWire, cwd?: string): Promise<AvailableSkill[]> {
+    if (isTauri()) return invoke('skills_available', { engine, cwd: cwd ?? null })
+    const { engines, skills } = mockList()
+    const source = engines.find((item) => item.engine === engine)?.label ?? engine
+    return skills.flatMap((skill) => {
+      const link = skill.links.find((item) => item.engine === engine && item.state === 'linked')
+      if (!skill.enabled || !link || skill.state === 'missing') return []
+      return [{ name: skill.dir, description: skill.description, path: link.path + '/SKILL.md', source, project: false }]
+    })
+  },
+
   /** 列出技能卡片与引擎目标表 */
   async list(): Promise<SkillsSnapshot> {
     if (!isTauri()) return mockList()

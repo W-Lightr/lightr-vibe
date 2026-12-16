@@ -18,7 +18,7 @@ import type {
   AcpUpdate,
   AcpUpdateEvent,
 } from '../types/acp'
-import type { ExecutionMode, MessageErrorKind, MessageImage, ToolCall } from '../types/session'
+import type { ExecutionMode, MessageErrorKind, MessageImage, MessageReference, ToolCall } from '../types/session'
 import type { EngineWire } from '../types/engine'
 import { DEFAULT_ENGINE_WIRE } from '../types/engine'
 import { acpService } from '../services/acpService'
@@ -73,6 +73,26 @@ const closingConnections = new Set<string>()
 // - 切回时 Composer 由此恢复输入文字；
 // - 关标签 / 丢弃草稿时清除对应项。
 const draftInputs = new Map<string, string>()
+const draftReferences = ref(new Map<string, MessageReference[]>())
+const draftImages = ref(new Map<string, MessageImage[]>())
+
+export function getDraftImages(sessionId: string): MessageImage[] {
+  return draftImages.value.get(sessionId) ?? []
+}
+
+export function setDraftImages(sessionId: string, images: MessageImage[]) {
+  if (images.length) draftImages.value.set(sessionId, images)
+  else draftImages.value.delete(sessionId)
+}
+
+export function getDraftReferences(sessionId: string): MessageReference[] {
+  return draftReferences.value.get(sessionId) ?? []
+}
+
+export function setDraftReferences(sessionId: string, references: MessageReference[]) {
+  if (references.length) draftReferences.value.set(sessionId, references)
+  else draftReferences.value.delete(sessionId)
+}
 
 /** 读取某会话的未发送输入（无记录返回空串） */
 export function getDraftInput(sessionId: string): string {
@@ -87,6 +107,8 @@ export function setDraftInput(sessionId: string, text: string): void {
 /** 清除某会话的未发送输入（丢弃草稿时调用） */
 export function clearDraftInput(sessionId: string): void {
   draftInputs.delete(sessionId)
+  draftReferences.value.delete(sessionId)
+  draftImages.value.delete(sessionId)
 }
 
 // ── turn 结束回调（任务看板订阅，prd 10-17-task-review-session R5） ──
@@ -1008,10 +1030,11 @@ export function useConversation() {
   async function send(
     sessionId: string,
     content: string,
-    opts?: { fromFlush?: boolean; images?: MessageImage[] },
+    opts?: { fromFlush?: boolean; images?: MessageImage[]; references?: MessageReference[] },
   ): Promise<SendResult> {
     const images = opts?.images?.length ? opts.images : undefined
-    if (!content.trim() && !images) return 'rejected'
+    const references = opts?.references?.length ? opts.references : undefined
+    if (!content.trim() && !images && !references) return 'rejected'
     // 生成中：不在这里丢弃也不偷偷入队 —— 底层函数替调用方做决定会让调用方拿到
     // 「已发送」的假象。明确返回 'would-queue'，由输入框决定入队（design §4.1）。
     // fromFlush 是队列自己的自动发送，它已经过了门禁，必须直发。
@@ -1038,18 +1061,31 @@ export function useConversation() {
       type: 'text',
       content,
       images,
+      references,
       status: 'done',
       turnId,
     })
     // 只贴图不打字时用「图片消息」占位标题，避免侧栏标题变空
-    sessionStore.applyAutoTitle(sessionId, content.trim() || '图片消息')
+    sessionStore.applyAutoTitle(sessionId, content.trim() || references?.map((s) => s.name).join('、') || '图片消息')
     sessionStore.setStatus(sessionId, 'generating')
     workspace.setGenerating(sessionId, true)
     turns.set(sessionId, { turnId })
 
     try {
       const acpSessionId = await ensureAcpSession(sessionId)
-      const result = await acpService.prompt(sessionId, acpSessionId, content, toPromptImages(images))
+      // 仅在发往引擎时展开引用，聊天记录、草稿和重发均保留独立卡片。
+      const commands = sessionStore.get(sessionId)?.availableCommands ?? []
+      const tokens = references?.map((reference) => {
+        if (reference.kind === 'command') return reference.name
+        const { name, path } = reference
+        if (reference.kind === 'file') return '@' + (/\s/.test(path) ? '"' + path + '"' : path)
+        const native = commands.some((cmd) => cmd.name.replace(/^\//, '') === name)
+        if (native || engineId === 'claude_code') return '/' + name
+        if (engineId === 'codex') return '$' + name
+        return '请使用技能 ' + name + '（' + path + '）'
+      })
+      const prompt = tokens ? [...tokens, content].filter(Boolean).join(' ') : content
+      const result = await acpService.prompt(sessionId, acpSessionId, prompt, toPromptImages(images))
       // turn 结束：流式消息收尾（cancelled → stopped；其余 → done）
       const finalStatus = result.stopReason === 'cancelled' ? 'stopped' : 'done'
       const session = sessionStore.get(sessionId)
@@ -1228,7 +1264,7 @@ export function useConversation() {
     try {
       // 只有 'sent' 算成功：'would-queue'（又被拒）与 'rejected'（门禁未通过，
       // 消息根本没发出）都必须回队首，否则就是「从队列取出后静默丢弃」。
-      const result = await send(sessionId, item.content, { fromFlush: true, images: item.images })
+      const result = await send(sessionId, item.content, { fromFlush: true, images: item.images, references: item.references })
       ok = result === 'sent'
       rejected = result === 'rejected'
     } catch {
@@ -1517,7 +1553,7 @@ export function useConversation() {
     const turnId = target.turnId
     const userMsg = [...session.messages].reverse().find((m) => m.turnId === turnId && m.role === 'user')
     session.messages = session.messages.filter((m) => m.turnId !== turnId)
-    if (userMsg) void send(sessionId, userMsg.content, { images: userMsg.images })
+    if (userMsg) void send(sessionId, userMsg.content, { images: userMsg.images, references: userMsg.references })
   }
 
   /** 编辑用户消息并重发：删除该消息及其后的全部对话，再以新内容重新发送。
@@ -1527,8 +1563,8 @@ export function useConversation() {
     const session = sessionStore.get(sessionId)
     if (!session) return
     // 编辑只改文字：原消息的图片跟着一起重发（否则改一个字就丢图）
-    const originalImages = session.messages.find((m) => m.id === userMessageId)?.images
-    if (!content.trim() && !originalImages?.length) return
+    const original = session.messages.find((m) => m.id === userMessageId)
+    if (!content.trim() && !original?.images?.length && !original?.references?.length) return
     if (workspace.isGenerating(sessionId)) return
     if (getQueueLength(sessionId) > 0) return
     const engineId = session.engineId ?? DEFAULT_ENGINE_WIRE
@@ -1538,9 +1574,9 @@ export function useConversation() {
     if (!latest || workspace.isGenerating(sessionId) || getQueueLength(sessionId) > 0) return
     const index = latest.messages.findIndex((m) => m.id === userMessageId && m.role === 'user')
     if (index < 0) return
-    const images = latest.messages[index].images
+    const { images, references } = latest.messages[index]
     latest.messages = latest.messages.slice(0, index)
-    void send(sessionId, content, { images })
+    void send(sessionId, content, { images, references })
   }
 
   return { send, stop, closeConnection, regenerate, editAndResend, setModel, setConfigOption, syncAcpMode, fork, reconnect, reconnecting, ensureConnected, resolveContextWindow, clearQueue }

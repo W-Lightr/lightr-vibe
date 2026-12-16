@@ -25,6 +25,7 @@ import {
 import { MODELS, useWorkspaceStore } from '../../../stores/workspace'
 import appLogo from '../../../../src-tauri/icons/icon.png'
 import ToolGrid from '../../tools/ToolGrid.vue'
+import ComposerMenu from './ComposerMenu.vue'
 import { homeApps } from '../../tools/catalog'
 import { useSessionStore } from '../../../stores/session'
 import { useEngineStore } from '../../../stores/engine'
@@ -36,6 +37,7 @@ import { engineIcon } from '../../../utils/engineIcons'
 import { modelLogo, shortModelName } from '../../../utils/modelIcons'
 import type { AcpConfigOption, AcpConfigOptionGroup, AcpConfigOptionValue } from '../../../types/acp'
 import type { EngineWire } from '../../../types/engine'
+import type { MessageReference } from '../../../types/session'
 
 const workspace = useWorkspaceStore()
 const sessionStore = useSessionStore()
@@ -262,10 +264,13 @@ function pickEffort(value: string) {
 }
 
 const draft = ref('')
+const references = ref<MessageReference[]>([])
+watch([engineId, projectId], () => { references.value = references.value.filter((item) => item.kind === 'file') })
 const textareaEl = ref<HTMLTextAreaElement | null>(null)
+const menu = ref<InstanceType<typeof ComposerMenu> | null>(null)
 const sending = ref(false)
 
-const canSend = computed(() => draft.value.trim().length > 0 && !sending.value)
+const canSend = computed(() => !!(draft.value.trim() || references.value.length) && !sending.value)
 
 /** 项目 / 引擎 / 模型下拉互斥展开 */
 const openMenu = ref<null | 'project' | 'engine' | 'model'>(null)
@@ -359,11 +364,13 @@ function autoResize() {
   el.style.height = `${Math.min(el.scrollHeight, 200)}px`
 }
 
-function onInput() {
+function onInput(event: Event) {
   autoResize()
+  menu.value?.onInput(event)
 }
 
 function onKeydown(e: KeyboardEvent) {
+  if (menu.value?.keydown(e)) return
   // 中文输入法组字中的 Enter 属于选词，不能当成发送
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
     e.preventDefault()
@@ -372,8 +379,9 @@ function onKeydown(e: KeyboardEvent) {
 }
 
 async function submit() {
+  menu.value?.close()
   const text = draft.value.trim()
-  if (!text || sending.value) return
+  if (!canSend.value) return
   sending.value = true
   try {
     const project = projectStore.get(projectId.value)
@@ -390,7 +398,7 @@ async function submit() {
     draft.value = ''
     workspace.startHomeSession(session.id)
     // 发送失败（门禁拦截等）时 send 内部已提示，会话保留为草稿，用户可在输入框里继续
-    await send(session.id, text)
+    await send(session.id, text, { references: references.value })
   } finally {
     sending.value = false
   }
@@ -405,7 +413,11 @@ async function submit() {
         <p class="mt-3 text-body-lg text-neutral-600">天才就是 1% 的灵感加 99% 的 Token</p>
       </div>
 
-      <div class="composer rounded-2xl border border-line-strong bg-white shadow-elev-2">
+      <div class="composer relative rounded-2xl border border-line-strong bg-white shadow-elev-2">
+        <ComposerMenu
+          ref="menu" v-model="draft" v-model:references="references" :input="textareaEl"
+          :engine="engineId" :cwd="projectStore.get(projectId)?.rootPath"
+        />
         <textarea
           :readonly="sending" ref="textareaEl" v-model="draft" rows="3"
           aria-label="新会话消息" placeholder="描述任务、粘贴报错，或提出你的问题…"

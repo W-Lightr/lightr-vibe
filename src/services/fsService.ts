@@ -42,6 +42,13 @@ export const fsService = {
     return null
   },
 
+  /** 只引用用户选择的文件路径，不读取文件内容。 */
+  async pickReferences(): Promise<string[]> {
+    if (!isTauri()) return []
+    const { open } = await import('@tauri-apps/plugin-dialog')
+    return (await open({ multiple: true })) ?? []
+  },
+
   /** 原生 JSON 文件选择对话框（MCP 导入用）；浏览器 / 取消返回 null */
   async pickFile(): Promise<string | null> {
     if (!isTauri()) return null

@@ -387,7 +387,11 @@ struct ScannedSkill {
 
 /// 扫描源目录：自动识别含 SKILL.md 的目录，跳过隐藏目录与 `.system`。
 fn scan_source(root: &Path) -> Vec<ScannedSkill> {
-    let entries = match fs::read_dir(source_dir(root)) {
+    scan_directory(&source_dir(root))
+}
+
+fn scan_directory(directory: &Path) -> Vec<ScannedSkill> {
+    let entries = match fs::read_dir(directory) {
         Ok(entries) => entries,
         Err(_) => return Vec::new(),
     };
@@ -399,7 +403,7 @@ fn scan_source(root: &Path) -> Vec<ScannedSkill> {
             continue;
         }
         // metadata 跟随链接：用户手工放入的 junction 技能也应可见
-        if !entry.metadata().map(|m| m.is_dir()).unwrap_or(false) {
+        if !entry.path().is_dir() {
             continue;
         }
         let skill_md = entry.path().join(SKILL_FILE);
@@ -1116,6 +1120,87 @@ pub(crate) fn sync_at(
 
 // ---------- Tauri commands ----------
 
+#[derive(Serialize)]
+pub struct AvailableSkill {
+    name: String,
+    description: String,
+    path: String,
+    source: String,
+    project: bool,
+}
+
+// 只读取当前引擎可发现的目录，不触发技能管理页的登记和链接同步。
+fn available_at(
+    engine: AgentType,
+    cwd: Option<&Path>,
+    home: &Path,
+    target: &Path,
+) -> Vec<AvailableSkill> {
+    let sources: &[(&str, &str)] = match engine {
+        AgentType::OpenCode => &[
+            (".opencode", "OpenCode"),
+            (".agents", "Agents"),
+            (".claude", "Claude Code"),
+        ],
+        AgentType::ClaudeCode => &[(".claude", "Claude Code")],
+        AgentType::Codex => &[(".agents", "Agents")],
+        AgentType::LightrAgent => &[],
+    };
+    let mut result = Vec::new();
+    let mut add = |dir: &Path, source: &str, project: bool| {
+        for skill in scan_directory(dir) {
+            let path = dir.join(&skill.dir).join(SKILL_FILE);
+            result.push(AvailableSkill {
+                name: skill.name.unwrap_or(skill.dir),
+                description: skill.description.unwrap_or_default(),
+                path: path.to_string_lossy().into_owned(),
+                source: source.to_owned(),
+                project,
+            });
+        }
+    };
+    if let Some(root) = cwd.filter(|p| p.is_absolute() && *p != home) {
+        for (folder, label) in sources {
+            add(&root.join(folder).join("skills"), label, true);
+        }
+    }
+    add(target, &engine_label(engine), false);
+    if matches!(engine, AgentType::Codex | AgentType::OpenCode) {
+        add(&home.join(".agents/skills"), "Agents", false);
+    }
+    if engine == AgentType::OpenCode {
+        add(&home.join(".claude/skills"), "Claude Code", false);
+    }
+    result
+}
+
+#[tauri::command]
+pub async fn skills_available(
+    engine: AgentType,
+    cwd: Option<PathBuf>,
+) -> Result<Vec<AvailableSkill>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let home = engine::home_dir()?;
+        let config = match engine {
+            AgentType::OpenCode => crate::acp::opencode_config_dir(),
+            AgentType::ClaudeCode => std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from),
+            AgentType::Codex => std::env::var_os("CODEX_HOME").map(PathBuf::from),
+            AgentType::LightrAgent => None,
+        };
+        let target = match config.filter(|dir| dir.is_absolute()) {
+            Some(dir) => dir.join("skills"),
+            None => engine_targets()?
+                .into_iter()
+                .find(|(id, _)| *id == engine)
+                .ok_or("未找到引擎技能目录")?
+                .1,
+        };
+        Ok(available_at(engine, cwd.as_deref(), &home, &target))
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
 #[tauri::command]
 pub fn skills_list() -> Result<SkillsSnapshot, String> {
     let root = app_root()?;
@@ -1319,6 +1404,33 @@ mod tests {
         fs::create_dir_all(&path).unwrap();
         fs::write(path.join(SKILL_FILE), content).unwrap();
         path
+    }
+
+    #[test]
+    fn available_skills_respect_engine_and_scope() {
+        let root = tmp_root("available");
+        let project = root.join("project");
+        let home = root.join("home");
+        let target = home.join(".config/opencode");
+        for source in [".agents", ".opencode", ".claude"] {
+            write_skill(&project.join(source), "same", "---\nname: shared\n---\n");
+        }
+        write_skill(&target, "global", "A global skill");
+        let list = available_at(
+            AgentType::OpenCode,
+            Some(&project),
+            &home,
+            &source_dir(&target),
+        );
+        let shared = list.iter().filter(|s| s.project && s.name == "shared");
+        assert_eq!(shared.count(), 3);
+        assert_eq!(list.last().unwrap().name, "global");
+        let claude = home.join(".claude/skills");
+        let list = available_at(AgentType::ClaudeCode, Some(&project), &home, &claude);
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].source, "Claude Code");
+        assert!(available_at(AgentType::ClaudeCode, None, &home, &claude).is_empty());
+        fs::remove_dir_all(root).unwrap();
     }
 
     fn find_engine<'a>(

@@ -2,6 +2,12 @@
 
 import type { AcpAvailableCommand, AcpConfigOption, AcpPlanEntry } from './acp'
 import type { EngineWire } from './engine'
+import type { SkillReference } from './skills'
+
+export type MessageReference =
+  | ({ kind: 'skill' } & SkillReference)
+  | { kind: 'file'; name: string; path: string }
+  | { kind: 'command'; name: string }
 
 export type MessageRole = 'user' | 'assistant'
 /**
@@ -69,6 +75,7 @@ export interface Message {
   content: string
   /** 用户消息附带的图片（按选择顺序）；无图缺省 */
   images?: MessageImage[]
+  references?: MessageReference[]
   status: MessageStatus
   createdAt: number
   /** 同一次问答轮次的关联 ID（用户消息 / 执行过程 / 助手回复共享） */

@@ -40,6 +40,10 @@ import {
   refreshModelOptions,
   useAcpHealth,
   getDraftInput,
+  getDraftReferences,
+  setDraftReferences,
+  getDraftImages,
+  setDraftImages,
   setDraftInput,
   clearDraftInput,
   configRejectedNotice,
@@ -51,6 +55,7 @@ import { formatTokens } from '../../../utils/time'
 import { modelLogo, shortModelName } from '../../../utils/modelIcons'
 import { filesToMessageImages, imageFilesFromClipboard } from '../../../utils/imageAttachments'
 import ImageLightbox from './ImageLightbox.vue'
+import ComposerMenu from './ComposerMenu.vue'
 
 const props = defineProps<{
   sessionId: string
@@ -80,16 +85,24 @@ const message = useMessage()
 
 // 草稿输入从模块级暂存恢复（跨会话切换保留未发送文字，延迟入列 PRD R5）
 const draft = ref(getDraftInput(props.sessionId))
+const references = computed({
+  get: () => getDraftReferences(props.sessionId),
+  set: (value) => setDraftReferences(props.sessionId, value),
+})
 /** 待发送图片（粘贴/选择后在这里预览；发送时随消息一起走） */
-const images = ref<MessageImage[]>([])
+const images = computed({
+  get: () => getDraftImages(props.sessionId),
+  set: (value) => setDraftImages(props.sessionId, value),
+})
 /** 点预览图看大图（发送前也能放大确认） */
 const previewImage = ref<MessageImage | null>(null)
 const textareaEl = ref<HTMLTextAreaElement | null>(null)
+const menu = ref<InstanceType<typeof ComposerMenu> | null>(null)
 const fileInputEl = ref<HTMLInputElement | null>(null)
 
 const generating = computed(() => workspace.isGenerating(props.sessionId))
 // 生成中也能点：发送会落到队列（design §5）。草稿与图片都为空时才禁用。
-const canSend = computed(() => draft.value.trim().length > 0 || images.value.length > 0)
+const canSend = computed(() => !!(draft.value.trim() || images.value.length || references.value.length))
 const session = computed(() => sessionStore.get(props.sessionId))
 
 /** 模型配置项（session/new configOptions）——无则用 MODELS 静态兜底 */
@@ -417,7 +430,7 @@ watch(
   (newId, oldId) => {
     // 延迟入列（PRD R5）：切走时若旧会话仍是草稿且输入为空 → 丢弃草稿 + 杀进程。
     // 先读旧 draft 判空，再切换到新会话输入，避免误判；有图片也算「有内容」。
-    const oldWasEmpty = draft.value.trim() === '' && images.value.length === 0
+    const oldWasEmpty = !draft.value.trim() && !getDraftImages(oldId).length && !getDraftReferences(oldId).length
     if (oldId) {
       setDraftInput(oldId, draft.value)
       if (oldWasEmpty && sessionStore.isDraft(oldId)) {
@@ -427,7 +440,6 @@ watch(
       }
     }
     draft.value = getDraftInput(newId)
-    images.value = []
     previewImage.value = null
     popoverOpen.value = false
     panel.value = 'root'
@@ -466,17 +478,22 @@ onMounted(() => {
 
 async function submit() {
   if (props.passive) return
+  menu.value?.close()
   const text = draft.value.trim()
   const pendingImages = images.value
-  if (!text && !pendingImages.length) return
+  const pendingReferences = references.value
+  if (!text && !pendingImages.length && !pendingReferences.length) return
+  const sessionId = props.sessionId
+  const attachments = { images: pendingImages, references: pendingReferences }
   draft.value = ''
   images.value = []
+  references.value = []
   nextTick(autoResize)
 
   // FIFO 路由（design §5）：队列非空时，即使用户此刻空闲，新消息也必须排到队尾，
   // 否则会插到已排队的消息之前。生成中同理（send 会返回 'would-queue'）。
   if (shouldQueueDirectSend(false, getQueueLength(props.sessionId))) {
-    enqueue(props.sessionId, text, { images: pendingImages })
+    enqueue(sessionId, text, attachments)
     message.info('已加入发送队列')
     return
   }
@@ -484,34 +501,54 @@ async function submit() {
   // 直发前先请求一次消费：若这一拍 turn 恰好在收尾，它的兜底 flush 会先于
   // 「直发失败再入队」跑完；提前请求保证入队后一定会有人来取（useMessageQueue 注释）。
   requestFlush(props.sessionId)
-  void send(props.sessionId, text, { images: pendingImages }).then((r) => {
+  void send(sessionId, text, attachments).then((r) => {
+    if (r === 'rejected') {
+      restoreDraft()
+      return
+    }
     if (r !== 'would-queue') return
     // 竞态兜底：判定时还没在生成，真正 send 时已有 turn 在跑（另一入口触发）。
     // 不丢消息，补进队尾。
-    if (enqueue(props.sessionId, text, { images: pendingImages })) message.info('已加入发送队列')
-  }).catch(() => {
+    if (enqueue(sessionId, text, attachments)) message.info('已加入发送队列')
+  }).catch(restoreDraft)
+
+  function restoreDraft() {
+    if (!getDraftReferences(sessionId).length) setDraftReferences(sessionId, pendingReferences)
+    if (!getDraftImages(sessionId).length) setDraftImages(sessionId, pendingImages)
+    if (props.sessionId !== sessionId) {
+      if (!getDraftInput(sessionId)) setDraftInput(sessionId, text)
+      return
+    }
     // send 自身已把失败写进错误卡（catch 分支）；这里只兜「连队列都进不去」的
     // 极端情况，不能让用户以为消息发出去了 —— 同一条消息回填到草稿框。
     if (!draft.value.trim()) draft.value = text
-    if (!images.value.length) images.value = pendingImages
-  })
+  }
 }
 
 function onKeydown(e: KeyboardEvent) {
+  if (e.isComposing || menu.value?.keydown(e)) return
   if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault()
     submit()
   }
 }
 
+async function openModels() {
+  if (generating.value) return message.info('请在生成结束后切换模型')
+  popoverOpen.value = true
+  await nextTick()
+  panel.value = 'model'
+}
+
 /** 读图并追加到待发送列表（失败单张跳过，全失败给一次提示） */
 async function addImages(files: File[]) {
+  const sessionId = props.sessionId
   const picked = await filesToMessageImages(files)
   if (!picked.length) {
     message.warning('图片读取失败，请重试')
     return
   }
-  images.value.push(...picked)
+  setDraftImages(sessionId, [...getDraftImages(sessionId), ...picked])
   nextTick(autoResize)
 }
 
@@ -524,7 +561,7 @@ function onPaste(e: ClipboardEvent) {
 }
 
 function removeImage(index: number) {
-  images.value.splice(index, 1)
+  images.value = images.value.filter((_, i) => i !== index)
   nextTick(autoResize)
 }
 
@@ -588,8 +625,14 @@ function pickFiles(e: Event) {
       <template v-if="!passive">
       <!-- 输入容器：Codex 风格单卡片布局 -->
       <div
-        class="rounded-xl border border-line bg-surface-raised shadow-elev-2 transition-colors focus-within:border-blue-400 focus-within:shadow-[0_0_0_3px_rgba(59,130,246,0.12)]"
+        class="relative rounded-xl border border-line bg-surface-raised shadow-elev-2 transition-colors focus-within:border-blue-400 focus-within:shadow-[0_0_0_3px_rgba(59,130,246,0.12)]"
       >
+        <ComposerMenu
+          v-if="session" ref="menu" v-model="draft" v-model:references="references" :input="textareaEl"
+          :session-id="sessionId" :engine="session.engineId"
+          :cwd="session.cwd ?? projectStore.get(session.projectId)?.rootPath"
+          @images="fileInputEl?.click()" @model="openModels"
+        />
         <!-- 待发送图片：粘贴/选择后的小预览；点图放大，右上角移除 -->
         <div v-if="images.length" class="flex flex-wrap gap-2 px-4 pt-3">
           <div v-for="(img, i) in images" :key="img.id" class="relative">
@@ -617,20 +660,22 @@ function pickFiles(e: Event) {
           ref="textareaEl"
           v-model="draft"
           rows="1"
-          placeholder="与 Agent 协作"
+          placeholder="与 Agent 协作，输入 / 选择技能或命令"
           class="block max-h-[200px] min-h-[52px] w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-body-lg leading-relaxed text-neutral-800 outline-none placeholder:text-neutral-500"
           @keydown="onKeydown"
+          @input="menu?.onInput($event)"
           @paste="onPaste"
         />
 
         <!-- 底部工具栏 -->
         <div class="flex items-center gap-2 px-3 pb-2.5 pt-1">
           <input ref="fileInputEl" type="file" accept="image/*" multiple class="hidden" @change="pickFiles" />
-          <!-- 添加图片 -->
+          <!-- 文件、原生命令、技能与会话 -->
           <button
             class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-neutral-500 hover:bg-surface-hover"
-            title="添加图片（也可直接粘贴）"
-            @click="fileInputEl?.click()"
+            title="添加文件或调用指令"
+            data-composer-plus
+            @click="menu?.toggle()"
           >
             <Plus class="h-4 w-4" />
           </button>

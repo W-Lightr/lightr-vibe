@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { ArrowUp, Check, Pencil, X, ListOrdered } from 'lucide-vue-next'
 import type { QueuedMessage } from '../../../composables/useMessageQueue'
+import ReferenceCards from './ReferenceCards.vue'
 
 const props = defineProps<{
   item: QueuedMessage
@@ -47,7 +48,7 @@ function commitEdit() {
   const text = editText.value.trim()
   // 空内容不提交：与 enqueue 的守卫一致，避免 flush 时白跑一轮；
   // 带图片的消息允许把文字清空。
-  if (text || props.item.images?.length) emit('edit', props.item.id, text)
+  if (text || props.item.images?.length || props.item.references?.length) emit('edit', props.item.id, text)
 }
 
 function cancelEdit() {
@@ -89,6 +90,11 @@ watch(
       :title="index === 0 ? '下一个发送' : `队列第 ${index + 1} 条`"
     >{{ index + 1 }}</span>
 
+    <div v-if="item.references?.length || item.images?.length" class="flex min-w-0 max-w-[45%] flex-wrap gap-1">
+      <ReferenceCards :references="item.references" />
+      <img v-for="img in item.images" :key="img.id" :src="img.dataUrl" :alt="img.name" :title="img.name"
+        class="h-7 w-7 rounded border border-line object-cover" />
+    </div>
     <template v-if="!editing">
       <span class="min-w-0 flex-1 break-words leading-5 text-neutral-700">{{ summary }}</span>
       <span

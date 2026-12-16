@@ -2692,7 +2692,7 @@ fn home_dir_from(home: Option<String>, userprofile: Option<String>) -> Option<Pa
 
 /// `~/.config/opencode`（XDG 语义）：`$XDG_CONFIG_HOME/opencode`，否则 `$HOME/.config/opencode`。
 /// Windows 上 opencode 1.x 同样用 `~/.config/opencode`（本机实测存在）。
-fn opencode_config_dir() -> Option<PathBuf> {
+pub(crate) fn opencode_config_dir() -> Option<PathBuf> {
     if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
         if !xdg.trim().is_empty() {
             return Some(PathBuf::from(xdg).join("opencode"));

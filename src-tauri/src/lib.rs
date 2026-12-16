@@ -119,6 +119,7 @@ pub fn run() {
             image_search::image_fetch,
             // 技能管理（task 11-25-skills-mcp-management Step 2）
             skills::skills_list,
+            skills::skills_available,
             skills::skills_create,
             skills::skills_import,
             skills::skills_update,

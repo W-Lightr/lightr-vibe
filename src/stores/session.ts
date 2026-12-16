@@ -6,6 +6,7 @@
 import { defineStore } from 'pinia'
 import { computed, reactive, ref } from 'vue'
 import type { Message, Session, ToolCall } from '../types/session'
+import type { SkillReference } from '../types/skills'
 import type { SessionIndexEntry } from '../types/acp'
 import type { EngineWire } from '../types/engine'
 import type { DelegationRecord } from '../types/delegation'
@@ -105,7 +106,14 @@ function parseMessages(text: string, sessionId: string): Message[] {
           typeof (m as Message).role === 'string' &&
           typeof (m as Message).content === 'string',
       )
-      .map((m) => ({ ...m, sessionId }))
+      .map((m: Message & { skills?: SkillReference[] }) => {
+        const { skills, ...message } = m
+        // 兼容引用卡片合并前，技能单独保存在 skills 字段的记录。
+        if (!message.references && Array.isArray(skills)) {
+          message.references = skills.map((skill) => ({ ...skill, kind: 'skill' }))
+        }
+        return { ...message, sessionId }
+      })
   } catch {
     return []
   }
