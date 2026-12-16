@@ -17,7 +17,7 @@ import { ZoomIn, ZoomOut } from 'lucide-vue-next'
 import type { JSONContent } from '@tiptap/core'
 import { buildDocxBlob, docxFilename, DEFAULT_PAGE_SETUP, twipsToPx } from '../../../services/officeDocx'
 import { saveBlob } from '../../../services/fileSave'
-import { openDocx, type ImportedDocx } from '../../../services/openDocx'
+import type { ImportedDocx } from '../../../services/openDocx'
 import { openImage } from '../../../services/openImage'
 import {
   onOfficeDocumentUpdated,
@@ -26,7 +26,7 @@ import {
   type OfficeDocumentSnapshot,
 } from '../../../services/officeService'
 import type { OfficeDocDraft, PageSetup } from '../../../types/office'
-import { touchRecent } from '../../../services/officeRecent'
+import { isListed, touchRecent } from '../../../services/officeRecent'
 import { officeDraftKey } from '../../../services/officeDrafts'
 import { Indent } from '../editor/Indent'
 import { BlockLineHeight } from '../editor/LineHeight'
@@ -44,9 +44,9 @@ import type { SelectionEditRequest } from './selectionEdit'
 type SaveState = 'idle' | 'saving' | 'saved'
 
 const title = defineModel<string>('title', { default: '未命名文档' })
-const emit = defineEmits<{ home: [] }>()
+const emit = defineEmits<{ home: []; import: [] }>()
 /** 首页「打开本地文件」导入的结果：挂载时消费一次，避免重复导入 */
-const props = defineProps<{ docId: string; initialImport?: ImportedDocx | null }>()
+const props = defineProps<{ docId: string; active: boolean; initialImport?: ImportedDocx | null }>()
 
 /** 每个文档一份草稿；id 由首页/最近列表分配 */
 const DRAFT_KEY = officeDraftKey('doc', props.docId)
@@ -80,7 +80,6 @@ const currentIndent = computed(() => {
 const saveState = ref<SaveState>('idle')
 const exporting = ref(false)
 /** 导入状态：避免重复弹对话框 */
-const importing = ref(false)
 /** 自动保存开关：关闭后只标记未保存，由快速访问区的保存按钮手动落盘 */
 const autosave = ref(true)
 const showMarks = ref(false)
@@ -96,11 +95,13 @@ const currentPage = ref(1)
 const canvasRef = ref<HTMLDivElement | null>(null)
 let saveTimer: ReturnType<typeof setTimeout> | null = null
 let dirty = false
+let disposed = false
 let unlistenDocument: (() => void) | null = null
 
 // 卸载钩子按注册顺序执行：先补写草稿，useEditor 内部钩子随后销毁编辑器实例，
 // 否则 flushDraft 拿到的已是销毁后的 editor。
 onBeforeUnmount(() => {
+  disposed = true
   window.removeEventListener('beforeunload', flushDraft)
   window.removeEventListener('keydown', onGlobalKeydown)
   unlistenDocument?.()
@@ -169,7 +170,7 @@ const wordCount = computed(() => {
 
 const saveLabel = computed(() => {
   if (saveState.value === 'saving') return '保存中…'
-  if (saveState.value === 'saved') return '已保存'
+  if (saveState.value === 'saved') return isListed(props.docId) ? '已保存' : '已暂存草稿'
   return dirty ? '未保存' : '本地草稿'
 })
 
@@ -229,9 +230,9 @@ function loadDraft(): OfficeDocDraft | null {
   }
 }
 
-function persistDraft(): void {
+function persistDraft(): boolean {
   const current = editor.value
-  if (!current) return
+  if (!current) return false
   const draft: OfficeDocDraft = {
     version: 1,
     title: title.value.trim() || '未命名文档',
@@ -255,6 +256,7 @@ function persistDraft(): void {
     clearTimeout(saveTimer)
     saveTimer = null
   }
+  return saveState.value === 'saved'
 }
 
 function scheduleSave(): void {
@@ -277,9 +279,13 @@ function onSetupChange(next: PageSetup): void {
   if (autosave.value) scheduleSave()
 }
 
-function saveNow(): void {
-  persistDraft()
+function saveNow(exported = false): boolean {
+  const saved = persistDraft() && touchRecent('doc', title.value, props.docId, true)
+  if (saved) message.success(exported ? '已导出 Word 文档' : '文档已保存')
+  else message.error('保存失败，请检查本地空间或导出文件')
+  return saved
 }
+defineExpose({ saveNow, hasChanges: () => dirty })
 
 watch(autosave, (enabled) => {
   // 重新打开自动保存时，把关闭期间积压的改动补存一次
@@ -306,7 +312,7 @@ async function exportWord(): Promise<void> {
       pageSetup.value,
     )
     const saved = await saveBlob(blob, docxFilename(title.value))
-    if (saved) message.success('已导出 Word 文档')
+    if (saved) saveNow(true)
   } catch (e) {
     message.error(`导出失败：${e instanceof Error ? e.message : String(e)}`)
   } finally {
@@ -392,7 +398,7 @@ function toggleFormatBrush(): void {
 
 async function insertImage(): Promise<void> {
   const current = editor.value
-  if (!current || importing.value) return
+  if (!current) return
   try {
     const image = await openImage()
     if (!image) return
@@ -417,35 +423,12 @@ async function insertImage(): Promise<void> {
   }
 }
 
-/** 导入 docx：整篇替换当前 Tiptap 文档 + 页面设置 + 标题 */
-async function importWord(): Promise<void> {
-  const current = editor.value
-  if (!current || importing.value) return
-  importing.value = true
-  try {
-    const loaded = await openDocx()
-    if (!loaded) return
-    current.commands.setContent(loaded.content, { emitUpdate: false })
-    title.value = loaded.title
-    pageSetup.value = loaded.pageSetup
-    // 导入后立刻落盘：关窗后草稿与导入内容一致
-    persistDraft()
-    await registerOfficeDocument(OFFICE_DOC_ID, title.value, current.getJSON()).catch(() => undefined)
-    if (loaded.skipped.length > 0) {
-      message.warning(`已导入，${loaded.skipped.join('、')}暂不支持，已跳过`)
-    } else {
-      message.success('已导入 Word 文档')
-    }
-    await nextTick()
-    measurePages()
-  } catch (error) {
-    message.error(`导入失败：${error instanceof Error ? error.message : String(error)}`)
-  } finally {
-    importing.value = false
-  }
-}
+watch(() => props.active, active => {
+  if (active) void nextTick(measurePages)
+})
 
 function onGlobalKeydown(event: KeyboardEvent): void {
+  if (!props.active) return
   if (event.key === 'Escape') {
     findOpen.value = false
     return
@@ -454,10 +437,6 @@ function onGlobalKeydown(event: KeyboardEvent): void {
     event.preventDefault()
     findOpen.value = !findOpen.value
     return
-  }
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
-    event.preventDefault()
-    saveNow()
   }
 }
 
@@ -481,6 +460,7 @@ onMounted(async () => {
   }
   measurePages()
   unlistenDocument = await onOfficeDocumentUpdated(applyRemoteSnapshot)
+  if (disposed) unlistenDocument?.()
 })
 </script>
 
@@ -505,7 +485,7 @@ onMounted(async () => {
       @home="emit('home')"
       @save="saveNow"
       @export="exportWord"
-      @import="importWord"
+      @import="emit('import')"
       @format-brush="toggleFormatBrush"
       @page-break="editor?.chain().focus().setPageBreak().run()"
       @image="insertImage"
@@ -515,7 +495,7 @@ onMounted(async () => {
     <div class="relative flex min-h-0 flex-1">
       <WordFindPanel v-if="findOpen" :editor="editor ?? null" @close="findOpen = false" />
       <!-- 左侧 AI 起草面板：仿 GenOffice 文档窗口的排版 -->
-      <OfficeAiPanel ref="aiPanelRef" mode="doc" side="left" />
+      <OfficeAiPanel ref="aiPanelRef" :resource-id="OFFICE_DOC_ID" mode="doc" side="left" />
 
       <!-- 画布区：标尺 + 纸张滚动区 -->
       <div class="flex min-w-0 flex-1 flex-col">

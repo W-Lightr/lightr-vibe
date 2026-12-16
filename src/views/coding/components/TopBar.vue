@@ -16,6 +16,7 @@ import {
 import { useRouter } from 'vue-router'
 import { ref } from 'vue'
 import SessionTabs from './SessionTabs.vue'
+import WorkbenchMenu from '../../../components/WorkbenchMenu.vue'
 import NewSessionDialog from './NewSessionDialog.vue'
 import { useWorkspaceStore } from '../../../stores/workspace'
 import { useSessionStore } from '../../../stores/session'
@@ -76,6 +77,7 @@ function notImplemented(label: string) {
   >
     <!-- 侧栏隐藏时：左缘显示展开侧栏与搜索入口 -->
     <div v-if="!workspace.sidebarVisible" class="flex shrink-0 items-center gap-0.5 pl-1.5" data-no-drag>
+      <WorkbenchMenu />
       <button
         class="tb"
         title="展开侧栏"

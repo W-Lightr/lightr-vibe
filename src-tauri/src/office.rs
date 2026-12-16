@@ -229,7 +229,9 @@ fn apply_slide_ops(state: &mut SlideDeckState, ops: &[Value]) -> Result<Vec<Stri
                     .get_mut(element_index)
                     .ok_or_else(|| format!("elementIndex 越界：{element_index}"))?;
                 element["text"] = Value::String(text.to_string());
-                summaries.push(format!("已修改第 {slide_index} 页第 {element_index} 个文本"));
+                summaries.push(format!(
+                    "已修改第 {slide_index} 页第 {element_index} 个文本"
+                ));
             }
             "set_slide_element" => {
                 let slide_index = op
@@ -258,7 +260,9 @@ fn apply_slide_ops(state: &mut SlideDeckState, ops: &[Value]) -> Result<Vec<Stri
                         element[key] = value.clone();
                     }
                 }
-                summaries.push(format!("已更新第 {slide_index} 页第 {element_index} 个元素"));
+                summaries.push(format!(
+                    "已更新第 {slide_index} 页第 {element_index} 个元素"
+                ));
             }
             "add_text" => {
                 let slide_index = op
@@ -307,7 +311,9 @@ fn apply_slide_ops(state: &mut SlideDeckState, ops: &[Value]) -> Result<Vec<Stri
                     return Err(format!("elementIndex 越界：{element_index}"));
                 }
                 elements.remove(element_index);
-                summaries.push(format!("已删除第 {slide_index} 页第 {element_index} 个文本"));
+                summaries.push(format!(
+                    "已删除第 {slide_index} 页第 {element_index} 个文本"
+                ));
             }
             "add_slide" => {
                 let title = op
@@ -673,7 +679,9 @@ fn active_sheet_state() -> Option<SheetState> {
 }
 
 fn rows_from_value(value: &Value) -> Result<Vec<Vec<Value>>, String> {
-    let rows = value.as_array().ok_or_else(|| "values 必须是二维数组".to_string())?;
+    let rows = value
+        .as_array()
+        .ok_or_else(|| "values 必须是二维数组".to_string())?;
     rows.iter()
         .map(|row| {
             row.as_array()
@@ -711,11 +719,13 @@ fn apply_sheet_ops(state: &mut SheetState, ops: &[Value]) -> Result<Vec<String>,
                 let row = op
                     .get("row")
                     .and_then(Value::as_u64)
-                    .ok_or_else(|| "set_cell 缺少 row".to_string())? as usize;
+                    .ok_or_else(|| "set_cell 缺少 row".to_string())?
+                    as usize;
                 let col = op
                     .get("col")
                     .and_then(Value::as_u64)
-                    .ok_or_else(|| "set_cell 缺少 col".to_string())? as usize;
+                    .ok_or_else(|| "set_cell 缺少 col".to_string())?
+                    as usize;
                 let value = op.get("value").cloned().unwrap_or(Value::Null);
                 ensure_size(&mut rows, row, col);
                 rows[row][col] = value;
@@ -725,11 +735,13 @@ fn apply_sheet_ops(state: &mut SheetState, ops: &[Value]) -> Result<Vec<String>,
                 let start_row = op
                     .get("startRow")
                     .and_then(Value::as_u64)
-                    .ok_or_else(|| "set_range 缺少 startRow".to_string())? as usize;
+                    .ok_or_else(|| "set_range 缺少 startRow".to_string())?
+                    as usize;
                 let start_col = op
                     .get("startCol")
                     .and_then(Value::as_u64)
-                    .ok_or_else(|| "set_range 缺少 startCol".to_string())? as usize;
+                    .ok_or_else(|| "set_range 缺少 startCol".to_string())?
+                    as usize;
                 let values = op
                     .get("values")
                     .ok_or_else(|| "set_range 缺少 values".to_string())
@@ -762,19 +774,23 @@ fn apply_sheet_ops(state: &mut SheetState, ops: &[Value]) -> Result<Vec<String>,
                 let start_row = op
                     .get("startRow")
                     .and_then(Value::as_u64)
-                    .ok_or_else(|| "clear_range 缺少 startRow".to_string())? as usize;
+                    .ok_or_else(|| "clear_range 缺少 startRow".to_string())?
+                    as usize;
                 let start_col = op
                     .get("startCol")
                     .and_then(Value::as_u64)
-                    .ok_or_else(|| "clear_range 缺少 startCol".to_string())? as usize;
+                    .ok_or_else(|| "clear_range 缺少 startCol".to_string())?
+                    as usize;
                 let end_row = op
                     .get("endRow")
                     .and_then(Value::as_u64)
-                    .ok_or_else(|| "clear_range 缺少 endRow".to_string())? as usize;
+                    .ok_or_else(|| "clear_range 缺少 endRow".to_string())?
+                    as usize;
                 let end_col = op
                     .get("endCol")
                     .and_then(Value::as_u64)
-                    .ok_or_else(|| "clear_range 缺少 endCol".to_string())? as usize;
+                    .ok_or_else(|| "clear_range 缺少 endCol".to_string())?
+                    as usize;
                 if end_row < start_row || end_col < start_col {
                     return Err("clear_range 范围非法".to_string());
                 }
@@ -806,7 +822,8 @@ fn apply_sheet_ops_and_emit(
         .as_array()
         .ok_or_else(|| "ops 必须是数组".to_string())?
         .clone();
-    let mut state = sheet_state_for(&sheet_id).ok_or_else(|| format!("sheet 不存在：{sheet_id}"))?;
+    let mut state =
+        sheet_state_for(&sheet_id).ok_or_else(|| format!("sheet 不存在：{sheet_id}"))?;
     let previous = state.clone();
     apply_sheet_ops(&mut state, &ops)?;
     if let Ok(value) = serde_json::to_value(previous) {
@@ -944,10 +961,7 @@ pub fn office_doc_undo(
 }
 
 #[tauri::command]
-pub fn slide_deck_undo(
-    app: AppHandle,
-    deck_id: Option<String>,
-) -> Result<SlideDeckState, String> {
+pub fn slide_deck_undo(app: AppHandle, deck_id: Option<String>) -> Result<SlideDeckState, String> {
     let deck_id = deck_id
         .or_else(active_slide_deck_id)
         .ok_or_else(|| "没有打开的演示文稿".to_string())?;
@@ -987,35 +1001,65 @@ pub fn sheet_undo(app: AppHandle, sheet_id: Option<String>) -> Result<SheetState
     Ok(state)
 }
 
-/// lightr-office 伴生 MCP 的工具实现。返回 MCP tool result 形状。
-pub fn call_tool(app: &AppHandle, tool: &str, arguments: &Value) -> Value {
-    let result: Result<Value, String> = match tool {
-        "office_get_document" => active_state()
-            .ok_or_else(|| "没有打开的 Office 文档".to_string())
-            .and_then(|state| serde_json::to_value(state).map_err(|error| error.to_string())),
-        "office_apply_ops" => {
-            let ops = arguments.get("ops").cloned().unwrap_or(Value::Null);
-            apply_ops_and_emit(app, None, &ops)
-                .and_then(|state| serde_json::to_value(state).map_err(|error| error.to_string()))
-        }
-        "slide_get" => active_slide_state()
-            .ok_or_else(|| "没有打开的演示文稿".to_string())
-            .and_then(|state| serde_json::to_value(state).map_err(|error| error.to_string())),
-        "slide_apply_ops" => {
-            let ops = arguments.get("ops").cloned().unwrap_or(Value::Null);
-            apply_slide_ops_and_emit(app, None, &ops)
-                .and_then(|state| serde_json::to_value(state).map_err(|error| error.to_string()))
-        }
-        "sheet_get_values" => active_sheet_state()
-            .ok_or_else(|| "没有打开的工作表".to_string())
-            .and_then(|state| serde_json::to_value(state).map_err(|error| error.to_string())),
-        "sheet_apply_cells" => {
-            let ops = arguments.get("ops").cloned().unwrap_or(Value::Null);
-            apply_sheet_ops_and_emit(app, None, &ops)
-                .and_then(|state| serde_json::to_value(state).map_err(|error| error.to_string()))
-        }
-        other => Err(format!("unknown office tool: {other}")),
+/// Office 标签通过连接标识绑定资源，不从模型提供的工具参数选择目标。
+fn tab_target<'a>(conn_id: &'a str, tool: &str) -> Result<Option<&'a str>, String> {
+    let Some(connection) = conn_id.strip_prefix("office-agent:") else {
+        return Ok(None);
     };
+    let resource = connection.split(':').next().unwrap_or_default();
+    let prefix = match tool.split('_').next() {
+        Some("slide") => "office-slide-",
+        Some("sheet") => "office-sheet-",
+        _ => "office-doc-",
+    };
+    if !resource.starts_with(prefix) {
+        return Err("此工具不适用于当前文档标签".into());
+    }
+    Ok(Some(resource))
+}
+
+pub fn call_tool(app: &AppHandle, conn_id: &str, tool: &str, arguments: &Value) -> Value {
+    // Pin a tab's connection to its resource. Never fall back to a different tab on lookup failure.
+    let result = tab_target(conn_id, tool).and_then(|target| {
+        let target = target.map(str::to_owned);
+        let result: Result<Value, String> = match tool {
+            "office_get_document" => target
+                .as_deref()
+                .map_or_else(active_state, state_for)
+                .ok_or_else(|| "没有打开的 Office 文档".to_string())
+                .and_then(|state| serde_json::to_value(state).map_err(|error| error.to_string())),
+            "office_apply_ops" => {
+                let ops = arguments.get("ops").cloned().unwrap_or(Value::Null);
+                apply_ops_and_emit(app, target, &ops).and_then(|state| {
+                    serde_json::to_value(state).map_err(|error| error.to_string())
+                })
+            }
+            "slide_get" => target
+                .as_deref()
+                .map_or_else(active_slide_state, slide_state_for)
+                .ok_or_else(|| "没有打开的演示文稿".to_string())
+                .and_then(|state| serde_json::to_value(state).map_err(|error| error.to_string())),
+            "slide_apply_ops" => {
+                let ops = arguments.get("ops").cloned().unwrap_or(Value::Null);
+                apply_slide_ops_and_emit(app, target, &ops).and_then(|state| {
+                    serde_json::to_value(state).map_err(|error| error.to_string())
+                })
+            }
+            "sheet_get_values" => target
+                .as_deref()
+                .map_or_else(active_sheet_state, sheet_state_for)
+                .ok_or_else(|| "没有打开的工作表".to_string())
+                .and_then(|state| serde_json::to_value(state).map_err(|error| error.to_string())),
+            "sheet_apply_cells" => {
+                let ops = arguments.get("ops").cloned().unwrap_or(Value::Null);
+                apply_sheet_ops_and_emit(app, target, &ops).and_then(|state| {
+                    serde_json::to_value(state).map_err(|error| error.to_string())
+                })
+            }
+            other => Err(format!("unknown office tool: {other}")),
+        };
+        result
+    });
     match result {
         Ok(value) => json!({
             "content": [{ "type": "text", "text": value.to_string() }],
@@ -1033,6 +1077,17 @@ pub fn call_tool(app: &AppHandle, tool: &str, arguments: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn office_tab_does_not_fall_back_to_another_resource() {
+        let conn = "office-agent:office-doc-abc:conn-1";
+        assert_eq!(
+            tab_target(conn, "office_apply_ops").unwrap(),
+            Some("office-doc-abc")
+        );
+        assert!(tab_target(conn, "sheet_apply_cells").is_err());
+        assert_eq!(tab_target("coding", "office_get_document").unwrap(), None);
+    }
 
     fn sample_state() -> OfficeDocumentState {
         OfficeDocumentState {
@@ -1056,14 +1111,18 @@ mod tests {
         let summaries = apply_ops(&mut state, &ops).expect("apply");
         assert_eq!(summaries.len(), 1);
         assert_eq!(state.content["content"][0]["content"][0]["text"], "第一段");
-        assert_eq!(state.content["content"][1]["content"][0]["text"], "新第二段");
+        assert_eq!(
+            state.content["content"][1]["content"][0]["text"],
+            "新第二段"
+        );
     }
 
     #[test]
     fn replace_text_can_replace_all_occurrences() {
         let mut state = sample_state();
         state.content["content"][0]["content"][0]["text"] = json!("重复 重复");
-        let ops = vec![json!({ "op": "replace_text", "find": "重复", "replace": "改", "all": true })];
+        let ops =
+            vec![json!({ "op": "replace_text", "find": "重复", "replace": "改", "all": true })];
         apply_ops(&mut state, &ops).expect("apply");
         assert_eq!(state.content["content"][0]["content"][0]["text"], "改 改");
     }
@@ -1095,7 +1154,9 @@ mod tests {
     #[test]
     fn slide_set_text_updates_only_target_element() {
         let mut state = sample_slide_state();
-        let ops = vec![json!({ "op": "set_slide_text", "slideIndex": 0, "elementIndex": 0, "text": "新标题" })];
+        let ops = vec![
+            json!({ "op": "set_slide_text", "slideIndex": 0, "elementIndex": 0, "text": "新标题" }),
+        ];
         apply_slide_ops(&mut state, &ops).expect("apply");
         assert_eq!(state.slides[0]["elements"][0]["text"], "新标题");
     }
@@ -1103,14 +1164,24 @@ mod tests {
     #[test]
     fn slide_add_and_delete_keep_at_least_one_slide() {
         let mut state = sample_slide_state();
-        apply_slide_ops(&mut state, &[json!({ "op": "add_slide", "title": "第二页" })])
-            .expect("add");
+        apply_slide_ops(
+            &mut state,
+            &[json!({ "op": "add_slide", "title": "第二页" })],
+        )
+        .expect("add");
         assert_eq!(state.slides.as_array().map(Vec::len), Some(2));
         assert_eq!(state.active_slide_id, state.slides[1]["id"]);
-        apply_slide_ops(&mut state, &[json!({ "op": "delete_slide", "slideIndex": 1 })])
-            .expect("delete");
+        apply_slide_ops(
+            &mut state,
+            &[json!({ "op": "delete_slide", "slideIndex": 1 })],
+        )
+        .expect("delete");
         assert_eq!(state.slides.as_array().map(Vec::len), Some(1));
-        assert!(apply_slide_ops(&mut state, &[json!({ "op": "delete_slide", "slideIndex": 0 })]).is_err());
+        assert!(apply_slide_ops(
+            &mut state,
+            &[json!({ "op": "delete_slide", "slideIndex": 0 })]
+        )
+        .is_err());
     }
 
     fn sample_sheet_state() -> SheetState {
@@ -1144,7 +1215,7 @@ mod tests {
             ],
         )
         .expect("apply");
-        assert_eq!(state.values[1][0], "B");
-        assert_eq!(state.values[3][1], 400);
+        // set_range replaces row 1; append_row creates row 2, not row 3.
+        assert_eq!(state.values, json!([["项目", "金额"], ["B", 300], ["C", 400]]));
     }
 }

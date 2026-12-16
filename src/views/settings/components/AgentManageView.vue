@@ -187,7 +187,7 @@ onMounted(async () => {
 
       <!-- 默认引擎：新建会话弹窗的预选项（固定可见，不随列表滚动被压缩） -->
       <div class="shrink-0 border-t border-line p-3">
-        <div class="mb-1.5 text-caption font-medium text-neutral-500">默认引擎</div>
+        <div class="mb-1.5 text-caption font-medium text-neutral-500">全局默认 Agent</div>
         <NSelect
           class="w-full"
           size="medium"
@@ -196,7 +196,7 @@ onMounted(async () => {
           @update:value="(value: string) => onDefaultEngineChange(value)"
         />
         <p class="mt-1.5 text-caption text-neutral-500">
-          新建会话时优先预选内置 Lightr Agent；它不可用时使用此引擎
+          选择「跟随全局」的工作区会在新建会话时使用此 Agent。
         </p>
       </div>
 

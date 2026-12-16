@@ -341,7 +341,7 @@ pub fn handle_connection(stream: TcpStream, app: &AppHandle) {
             write_line(&stream, &json!({ "ok": true, "result": result }));
         }
         Ok(Dispatch::Office) => {
-            let result = crate::office::call_tool(app, wire_kind, &arguments);
+            let result = crate::office::call_tool(app, conn_id, wire_kind, &arguments);
             write_line(&stream, &json!({ "ok": true, "result": result }));
         }
         Err(rejection) => write_line(&stream, &rejection_payload(rejection)),

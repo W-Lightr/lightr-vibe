@@ -1,11 +1,15 @@
 <script setup lang="ts">
 // Lightr Agent 面板：Office 窗口内的真实对话入口。
 // POC 阶段直接建立独立 ACP 会话，通过 lightr-office MCP 读写当前文档 JSON。
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useMessage } from 'naive-ui'
 import { Brain, ChevronRight, Layers, LoaderCircle, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Send, Sparkles, Undo2, Wrench } from 'lucide-vue-next'
 import { useOfficeAgent, type OfficeAgentMessage } from '../../../composables/useOfficeAgent'
+import type { OfficeReference } from '../../../services/officeReferences'
+import KnowledgeReferences from '../../../components/KnowledgeReferences.vue'
 import MarkdownContent from '../../coding/components/MarkdownContent.vue'
+import PermissionCard from '../../coding/components/PermissionCard.vue'
+import AskQuestionCard from '../../coding/components/AskQuestionCard.vue'
 import ToolCallPart from '../../coding/components/ToolCallPart.vue'
 import {
   hasActiveOfficeDocument,
@@ -29,6 +33,8 @@ import {
 } from './slideClarify'
 
 const props = defineProps<{
+  resourceId: string
+  prepareSheet?: () => Promise<void>
   mode?: 'doc' | 'slide' | 'sheet'
   side?: 'left' | 'right'
   slideDeckHandler?: (result: SlideWizardResult, spec?: DeckSpec | null) => Promise<void> | void
@@ -56,7 +62,22 @@ const clarifyQuestions = ref<SlideClarifyQuestion[]>([...DEFAULT_CLARIFY_QUESTIO
 const clarifyLoading = ref(false)
 let clarifyToken = 0
 const scrollEl = ref<HTMLDivElement | null>(null)
-const { status, messages, send, stop } = useOfficeAgent(mode)
+const {
+  status, messages, send, stop, preparing, waiting, busy, permission, question,
+  engine, engines, override, available, agentName, loadEngines, engineError,
+} = useOfficeAgent(props.resourceId, mode)
+const sources = ref<OfficeReference[]>([])
+let disposed = false
+onBeforeUnmount(() => {
+  disposed = true
+  clarifyToken++
+})
+watch(engine, () => {
+  if (sources.value.length) toast.info('已清除知识引用，请为新 Agent 重新选择')
+  sources.value = []
+  slideIntakeDone.value = mode !== 'slide'
+}, { flush: 'sync' })
+const canEdit = computed(() => engine.value === 'lightr_agent')
 
 /**
  * 过程区（思考 + 工具）折叠态：显式点过就用用户选择；
@@ -197,8 +218,7 @@ const statusLabel = computed(() => {
 const canSend = computed(
   () =>
     isDesktop.value &&
-    status.value !== 'generating' &&
-    planningLabel.value === null &&
+    available.value && !busy.value &&
     prompt.value.trim().length > 0,
 )
 
@@ -212,9 +232,9 @@ async function undoLast(): Promise<void> {
     return
   }
   try {
-    if (mode === 'slide') await undoSlideDeck()
-    else if (mode === 'sheet') await undoSheet()
-    else await undoOfficeDocument()
+    if (mode === 'slide') await undoSlideDeck(props.resourceId)
+    else if (mode === 'sheet') await undoSheet(props.resourceId)
+    else await undoOfficeDocument(props.resourceId)
     toast.success('已撤销上一次 AI 修改')
   } catch (error) {
     toast.warning(`撤销失败：${error instanceof Error ? error.message : String(error)}`)
@@ -222,40 +242,55 @@ async function undoLast(): Promise<void> {
 }
 
 async function submit(): Promise<void> {
-  if (wizardOpen.value) return
-  if (status.value === 'generating' || planningLabel.value) return
+  if (busy.value) return
   const text = prompt.value.trim()
   if (!text) return
 
   // 第一次对话：演示模式不管发什么，都先用问答确认主题/对象/重点/风格
-  if (mode === 'slide' && !slideIntakeDone.value) {
+  if (isDesktop.value && !available.value) {
+    toast.warning('当前 Agent 不可用，请切换或重新检测')
+    return
+  }
+  override.value = engine.value
+  if (mode === 'slide' && !slideIntakeDone.value && (canEdit.value || !isDesktop.value)) {
     prompt.value = ''
     openIntake(text, true)
     return
   }
 
   if (!isDesktop.value) {
-    toast.info('Lightr Agent 需要在桌面端运行')
+    toast.info('Agent 需要在桌面端运行')
     return
   }
-  const active =
-    mode === 'slide'
-      ? await hasActiveSlideDeck()
-      : mode === 'sheet'
-        ? await hasActiveSheet()
-        : await hasActiveOfficeDocument()
-  if (!active) {
-    toast.warning(
+  preparing.value = true
+  try {
+    if (canEdit.value) await props.prepareSheet?.()
+    const active = !canEdit.value || (
       mode === 'slide'
-        ? '请先打开演示文稿，注册当前幻灯片'
+        ? await hasActiveSlideDeck()
         : mode === 'sheet'
-          ? '请先打开表格，注册当前工作表'
-          : '请先在文档中写入内容，注册当前文档',
+          ? await hasActiveSheet()
+          : await hasActiveOfficeDocument()
     )
-    return
+    if (disposed) return
+    if (!active) {
+      toast.warning(
+        mode === 'slide'
+          ? '请先打开演示文稿，注册当前幻灯片'
+          : mode === 'sheet'
+            ? '请先打开表格，注册当前工作表'
+            : '请先在文档中写入内容，注册当前文档',
+      )
+      return
+    }
+    prompt.value = ''
+    if (await send(text, undefined, sources.value)) sources.value = []
+    else if (!prompt.value) prompt.value = text
+  } catch (error) {
+    toast.error(`无法读取当前文件：${String(error)}`)
+  } finally {
+    preparing.value = false
   }
-  prompt.value = ''
-  await send(text)
 }
 
 /**
@@ -267,7 +302,11 @@ async function sendSelectionEdit(request: SelectionEditRequest): Promise<void> {
     toast.info('AI 修改需要在桌面端使用')
     return
   }
-  if (status.value === 'generating') {
+  if (!canEdit.value) {
+    toast.warning('修改选区请先切换至 Lightr Agent')
+    return
+  }
+  if (busy.value) {
     toast.info('Agent 正在生成，请稍后再试')
     return
   }
@@ -293,7 +332,7 @@ async function sendSelectionEdit(request: SelectionEditRequest): Promise<void> {
     '只修改选中的范围，其他内容保持不变。',
   ].join('\n')
 
-  await send(promptText, `修改选中内容：${instruction}`)
+  if (await send(promptText, `修改选中内容：${instruction}`, sources.value)) sources.value = []
 }
 
 /** 表格 / 演示功能区 AI 按钮：直接向 Agent 发送一条任务 */
@@ -302,14 +341,26 @@ async function runPanelAction(instruction: string, display?: string | null): Pro
     toast.info('AI 功能需要在桌面端使用')
     return
   }
-  if (status.value === 'generating') {
+  if (!canEdit.value) {
+    toast.warning('直接编辑请先切换至 Lightr Agent')
+    return
+  }
+  if (busy.value) {
     toast.info('Agent 正在生成，请稍后再试')
     return
   }
   const text = instruction.trim()
   if (!text) return
   if (collapsed.value) collapsed.value = false
-  await send(text, display)
+  preparing.value = true
+  try {
+    await props.prepareSheet?.()
+    if (await send(text, display, sources.value)) sources.value = []
+  } catch (error) {
+    toast.error(`无法同步工作表：${String(error)}`)
+  } finally {
+    preparing.value = false
+  }
 }
 
 const runSheetAction = runPanelAction
@@ -328,6 +379,7 @@ function openIntake(topic: string, fromComposer: boolean): void {
   wizardFromComposer.value = fromComposer
   pendingPrompt.value = fromComposer ? topic : ''
   wizardOpen.value = true
+  waiting.value = true
   clarifyQuestions.value = [...DEFAULT_CLARIFY_QUESTIONS]
   const token = ++clarifyToken
   clarifyLoading.value = isDesktop.value
@@ -355,6 +407,7 @@ function chooseDraftPill(pill: string): void {
 
 /** 关闭需求确认：从输入框进来的把原文还回去，并视为用户主动跳过 */
 function cancelWizard(): void {
+  waiting.value = false
   clarifyToken += 1
   clarifyLoading.value = false
   wizardOpen.value = false
@@ -371,6 +424,8 @@ async function submitWizard(result: SlideWizardResult): Promise<void> {
     toast.info('Agent 正在生成，请稍后再试')
     return
   }
+  preparing.value = true
+  waiting.value = false
   wizardOpen.value = false
   clarifyToken += 1
   clarifyLoading.value = false
@@ -407,7 +462,16 @@ async function submitWizard(result: SlideWizardResult): Promise<void> {
       planningLabel.value = null
     }
   }
-  await props.slideDeckHandler?.(result, spec)
+  if (disposed) return
+  try {
+    await props.slideDeckHandler?.(result, spec)
+  } catch (error) {
+    status.value = 'error'
+    toast.error(`创建演示失败：${String(error)}`)
+    preparing.value = false
+    return
+  }
+  if (disposed) return
   const theme = spec?.theme ?? result.theme
   const promptText = [
     spec
@@ -440,7 +504,14 @@ async function submitWizard(result: SlideWizardResult): Promise<void> {
     .filter((line) => line !== '')
     .join('\n')
   // 问卷生成的编排 prompt 属于内部指令：不插入用户气泡
-  await runPanelAction(promptText, null)
+  try {
+    if (isDesktop.value) {
+      if (await send(promptText, null, sources.value)) sources.value = []
+      else if (!prompt.value) prompt.value = `请根据参考资料完善现有演示：${result.topic}`
+    }
+  } finally {
+    preparing.value = false
+  }
 }
 
 defineExpose({ sendSelectionEdit, runSheetAction, runSlideAction, focusPrompt })
@@ -493,7 +564,7 @@ watch(
       >
         <Layers class="h-3.5 w-3.5" />
       </span>
-      <span class="text-[14px] font-semibold text-neutral-900">Lightr Agent</span>
+      <span class="text-[14px] font-semibold text-neutral-900">{{ panelTitle }}</span>
       <span class="ml-auto flex items-center gap-1 text-micro text-neutral-500">
         <span
           class="h-1.5 w-1.5 rounded-full"
@@ -510,6 +581,7 @@ watch(
       <button
         class="flex h-[26px] w-[26px] shrink-0 cursor-pointer items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-[#f5f5f5] hover:text-neutral-900"
         title="撤销 AI 修改"
+        :disabled="busy"
         @click="undoLast"
       >
         <Undo2 class="h-4 w-4" />
@@ -577,6 +649,10 @@ watch(
           class="min-w-0 text-body leading-relaxed"
           :class="item.status === 'error' ? 'text-red-600' : 'text-neutral-900'"
         >
+          <p class="mb-1 text-micro text-neutral-500">{{ item.agentName }}</p>
+          <p v-for="(source, index) in item.sources" :key="index" class="break-all text-caption text-neutral-600">
+            [{{ index + 1 }}] {{ source }}
+          </p>
           <!-- 过程区：思考 + 工具，标题行「正在… / 工作了 X 秒」 -->
           <div v-if="hasProcess(item)" class="mb-2">
             <button
@@ -659,7 +735,8 @@ watch(
           </div>
 
           <!-- 最终输出：恒可见，不参与过程折叠 -->
-          <MarkdownContent v-if="item.content" :content="item.content" />
+          <p v-if="item.status === 'error'" class="whitespace-pre-wrap break-all">{{ item.content }}</p>
+          <MarkdownContent v-else-if="item.content" :content="item.content" />
           <p v-else-if="item.status === 'streaming' && !hasProcess(item)" class="text-neutral-500">
             …
           </p>
@@ -695,6 +772,13 @@ watch(
     </div>
 
     <div class="shrink-0 px-3 pt-2 pb-3">
+      <p v-if="engineError || (engine && !available)" role="alert" class="mb-1 text-caption text-red-600">
+        {{ engineError || `${agentName} 不可用` }} <button :disabled="busy" class="underline" @click="loadEngines">重新检测</button>
+      </p>
+      <p v-if="engine && !canEdit" class="mb-1 px-1 text-caption text-neutral-500">仅文字建议，不能直接读写文件。编辑请选 Lightr Agent。</p>
+      <PermissionCard v-if="permission" :key="permission.requestId" :event="permission" />
+      <AskQuestionCard v-if="question" :key="question.requestId" :event="question" />
+      <KnowledgeReferences v-model="sources" :agent-name="agentName" :disabled="busy" />
       <div class="rounded-2xl border border-[#e3e6ea] bg-white shadow-[0_6px_30px_rgb(0_0_0/8%)]">
         <textarea
           ref="promptRef"
@@ -711,13 +795,18 @@ watch(
           @keydown.enter.exact.prevent="submit"
         />
         <div class="flex items-center gap-2 px-2.5 pt-1 pb-2">
-          <span
-            class="flex items-center gap-1 rounded-md bg-[#f5f5f5] px-1.5 py-1 text-micro text-neutral-600"
+          <label
+            class="flex min-w-0 items-center gap-1 rounded-md bg-[#f5f5f5] px-1.5 py-1 text-caption text-neutral-600"
           >
             <Sparkles class="h-3 w-3" />
-            Lightr Agent
-          </span>
-          <span class="truncate text-micro text-neutral-400">Enter 发送 · Shift+Enter 换行</span>
+            <select v-model="override" class="min-w-0 max-w-44 cursor-pointer bg-transparent" :disabled="busy" aria-label="当前文件 Agent" title="切换 Agent 将开启独立会话，不影响其他文件">
+              <option :value="null">Office 默认{{ !override ? ` · ${agentName}` : '' }}</option>
+              <option v-for="item in engines" :key="item.agentType" :value="item.agentType" :disabled="!item.enabled || !item.available">
+                {{ item.name }}{{ !item.enabled || !item.available ? '（不可用）' : '' }}
+              </option>
+            </select>
+          </label>
+          <span class="truncate text-micro text-neutral-400">Enter 发送</span>
           <button
             v-if="status === 'generating'"
             class="stop-button ml-auto flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-[35%] text-white"

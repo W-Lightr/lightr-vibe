@@ -85,6 +85,15 @@ fn window_apply_rounded(app: tauri::AppHandle, label: String) {
     }
 }
 
+/// 仅在 Office 仍存在时隐藏主页，避免启动过程中关闭 Office 留下不可见的主窗口。
+#[tauri::command]
+fn hide_home_for_office(window: tauri::Window) {
+    use tauri::Manager;
+    if window.label() == "main" && window.get_webview_window("office-window").is_some() {
+        let _ = window.hide();
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -98,6 +107,7 @@ pub fn run() {
             open_folder,
             fonts::system_list_fonts,
             window_apply_rounded,
+            hide_home_for_office,
             agent::agent_detect,
             agent::agent_read_config,
             agent::agent_write_config,
@@ -273,6 +283,40 @@ pub fn run() {
             #[cfg(target_os = "windows")]
             browser::commands::browser_settings_set
         ])
+        .on_window_event(|window, event| {
+            use tauri::{Manager, WindowEvent};
+            match (window.label(), event) {
+                ("main", WindowEvent::CloseRequested { api, .. }) => {
+                    // 独立窗口依赖主窗口接收导航请求，不能销毁其编码会话。
+                    if ["office-window", "knowledge-window", "settings-window"]
+                        .iter()
+                        .any(|label| window.get_webview_window(label).is_some())
+                    {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
+                }
+                ("office-window" | "knowledge-window" | "settings-window", WindowEvent::Destroyed) => {
+                    if window.label() == "office-window" {
+                        acp::close_office_connections(window.app_handle());
+                    }
+                    // 关掉设置或知识库不要打断仍在 Office 编辑的用户。
+                    if window.label() != "office-window"
+                        && window.get_webview_window("office-window").is_some()
+                    {
+                        return;
+                    }
+                    if let Some(main) = window.get_webview_window("main") {
+                        if matches!(main.is_visible(), Ok(false)) {
+                            let _ = main.show();
+                            let _ = main.unminimize();
+                            let _ = main.set_focus();
+                        }
+                    }
+                }
+                _ => {}
+            }
+        })
         .setup(|app| {
             // 内置浏览器：记录主线程 id（wry WebView 只能在主线程创建/操作），
             // 并把标签注册表托管到 Tauri state。命令在 Phase 1 注册。

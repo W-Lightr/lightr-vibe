@@ -19,6 +19,8 @@ import { getAppWindowLabel } from './utils/window'
 import { SETTINGS_WINDOW_LABEL } from './utils/settingsWindow'
 import { OFFICE_WINDOW_LABEL } from './utils/officeWindow'
 import { wireTaskSessionBridge } from './views/tasks/taskSessionBridge'
+import { initActivity } from './services/workbenchActivity'
+import { KNOWLEDGE_WINDOW_LABEL } from './utils/workbenchWindow'
 
 // 全局唯一入口：任何 <a href> 点击都以外部方式打开（默认浏览器 / 新标签页），
 // 阻止 Tauri WebView 就地导航把应用界面替换掉。仅此一处处理链接，
@@ -51,7 +53,8 @@ const isOfficeWindow = windowLabel === OFFICE_WINDOW_LABEL
 // 启动流程：解析数据目录 → 加载项目索引 → 加载会话索引（懒加载消息）→
 // 完成 ACP/委派事件订阅 → 恢复委派投影 → mount。列表需在任何视图渲染前就绪。
 async function bootstrap() {
-  if (isSettingsWindow || isOfficeWindow) {
+  if (isSettingsWindow || isOfficeWindow || windowLabel === KNOWLEDGE_WINDOW_LABEL) {
+    if (isOfficeWindow) initActivity('office')
     // 懒加载的 /settings-window、/office-window 路由解析完成后再 mount，避免首帧空白
     await router.isReady()
     app.mount('#app')
@@ -69,6 +72,7 @@ async function bootstrap() {
     // 会话索引损坏/缺失不阻塞启动：以空会话列表进入
   }
   const delegation = useDelegationStore(pinia)
+  initActivity('coding')
   const sessionStore = useSessionStore(pinia)
 
   async function projectDelegation(record: Parameters<typeof delegation.upsert>[0], openChild: boolean): Promise<void> {

@@ -13,6 +13,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { RouterView } from 'vue-router'
 import SidebarPanel from '../views/coding/components/SidebarPanel.vue'
+import WorkbenchMenu from '../components/WorkbenchMenu.vue'
 import { useWorkspaceStore } from '../stores/workspace'
 
 const workspace = useWorkspaceStore()
@@ -93,6 +94,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="flex h-full bg-white" :class="dragging && 'resizing'">
+    <div v-if="!sidebarOpen" class="border-r border-line-subtle bg-surface-panel p-1"><WorkbenchMenu /></div>
     <!-- 左侧菜单：与编码工作区共用同一个 SidebarPanel -->
     <div class="col" :style="{ width: (sidebarOpen ? workspace.leftWidth : 0) + 'px' }">
       <div class="h-full" :style="{ width: workspace.leftWidth + 'px' }">

@@ -11,6 +11,7 @@ import { acpService } from '../services/acpService'
 import { onPermission, onStatus } from '../services/acpEvents'
 import { useSessionStore } from '../stores/session'
 import { useWorkspaceStore } from '../stores/workspace'
+import { getAppWindowLabel } from '../utils/window'
 
 /** plan 模式只读白名单：工具名/kind 命中即放行（PRD R2） */
 const READONLY_TOOL_HINTS = ['read', 'glob', 'grep', 'list', 'search', 'webfetch', 'fetch']
@@ -116,6 +117,12 @@ function ensureSubscribed(): void {
     }
   })
   onPermission((event) => {
+    // ACP events are broadcast. Only the owning window may answer this request.
+    if (event.connId.startsWith('office-agent:')) {
+      if (getAppWindowLabel() === 'office-window') queue.value.push(event)
+      return
+    }
+    if (getAppWindowLabel() === 'office-window') return
     void (async () => {
       // 诊断（临时）：确认权限事件是否到达前端
       console.debug('[acp-permission] received', event.connId, event.toolCall?.kind, event.toolCall?.title)

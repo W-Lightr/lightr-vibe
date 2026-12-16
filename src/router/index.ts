@@ -1,5 +1,4 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import HomeView from '../views/HomeView.vue'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -7,7 +6,7 @@ const router = createRouter({
     {
       path: '/',
       name: 'home',
-      component: HomeView,
+      redirect: '/coding',
     },
     // 独立文档创作窗口：不挂 WorkspaceShell，直接渲染 Office 工作区。
     // 与 /office 共用同一个 SFC；桌面端由 openOfficeWindow() 创建独立窗口，
@@ -29,18 +28,19 @@ const router = createRouter({
       name: 'settings-window',
       component: () => import('../views/settings/SettingsView.vue').then((m) => m.default),
     },
-    // 设置页同样挂在 WorkspaceShell 下：侧栏常驻，设置入口在所有页面都可见
-    // （浏览器 dev 的回退形态；桌面端入口改为 openSettingsWindow()）
+    // 应用级页面不挂载编码侧栏和会话监听。
     {
       path: '/settings',
-      component: () => import('../layouts/WorkspaceShell.vue'),
-      children: [
-        {
-          path: '',
-          name: 'settings',
-          component: () => import('../views/settings/SettingsView.vue'),
-        },
-      ],
+      name: 'settings',
+      component: () => import('../views/settings/SettingsView.vue'),
+    },
+    {
+      path: '/agents', name: 'agent',
+      redirect: { name: 'settings', query: { section: 'agent' } },
+    },
+    {
+      path: '/tools', name: 'tools',
+      component: () => import('../views/ToolsView.vue'),
     },
     // /tasks = 项目选择页；具体项目的看板走 /tasks/:projectId（'all' = 全部项目）。
     // 二者都挂在 WorkspaceShell 下，保留左侧菜单（与 /automations 一致）。
@@ -73,31 +73,22 @@ const router = createRouter({
         },
       ],
     },
-    // 知识库页：与自动化/任务一致，保留左侧菜单
+    // 独立窗口复用知识库自己的拖拽区和窗口三键，不挂编码侧栏。
+    {
+      path: '/knowledge-window',
+      name: 'knowledge-window',
+      component: () => import('../views/knowledge/KnowledgeView.vue').then((m) => m.default),
+    },
     {
       path: '/knowledge',
       component: () => import('../layouts/WorkspaceShell.vue'),
-      children: [
-        {
-          path: '',
-          name: 'knowledge',
-          component: () => import('../views/knowledge/KnowledgeView.vue'),
-        },
-      ],
+      children: [{ path: '', name: 'knowledge', component: () => import('../views/knowledge/KnowledgeView.vue') }],
     },
     {
       path: '/coding',
-      component: () => import('../layouts/WorkspaceLayout.vue'),
-      children: [
-        {
-          path: '',
-          name: 'coding',
-          // 必须显式取 default：直接返回整段模块命名空间会让打包器生成命名空间包装，
-          // 该包装的 helper 目前被分到 Monaco chunk，会把 editor.api 拉回入口静态依赖。
-          // 同理，HomeView 的入口预热也必须 .then((m) => m.default)。
-          component: () => import('../views/coding/CodingWorkspace.vue').then((m) => m.default),
-        },
-      ],
+      name: 'coding',
+      // 直接缓存工作区，避免嵌套 RouterView 在路由变化时卸载编辑器。
+      component: () => import('../views/coding/CodingWorkspace.vue').then((m) => m.default),
     },
   ],
 })

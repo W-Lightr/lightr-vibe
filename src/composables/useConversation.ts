@@ -4,7 +4,7 @@
 // 每会话独立进程（design §8.3）：connId = 本地会话 id，事件按 connId 路由；
 // 关标签 = 杀该会话进程（closeConnection → acp_disconnect）。
 
-import { useRouter } from 'vue-router'
+import { useWorkbenchNavigation } from '../utils/workbenchWindow'
 import { useMessage } from 'naive-ui'
 import { ref } from 'vue'
 import type {
@@ -32,7 +32,6 @@ import { useAcpQuestion } from './useAcpQuestion'
 import { dequeue, dropQueue, getQueueLength, onQueueFlushNeeded, requeueFront } from './useMessageQueue'
 import { flushRetryDelayMs } from '../utils/queueFlush'
 import { isTauri } from '../utils/isTauri'
-import { openSettingsWindow } from '../utils/settingsWindow'
 import { tmpSessionDirSync } from '../utils/appData'
 import { hasRetryMeta, parseRetryState } from '../utils/sessionUpdateMeta'
 import { toPromptImages } from '../utils/imageAttachments'
@@ -382,7 +381,7 @@ function authHintFor(engineId: string): string {
     case 'codex':
       return '当前模型需要凭据：请在终端运行 `codex` 完成登录后重试（凭据共享 ~/.codex）'
     case 'lightr_agent':
-      return 'Lightr Agent 尚未配置模型：请在 设置 → Agent → Lightr Agent 填写 provider、模型与 API Key'
+      return 'Lightr Agent 尚未配置模型：请在 Agent 管理 → Lightr Agent 填写 provider、模型与 API Key'
     default:
       return '当前模型需要凭据：请先完成引擎认证后重试'
   }
@@ -956,22 +955,15 @@ export function useConversation() {
   const sessionStore = useSessionStore()
   const workspace = useWorkspaceStore()
   const agentStore = useAgentStore()
-  const router = useRouter()
+  const { go } = useWorkbenchNavigation()
   const message = useMessage()
   const { cancelQueued } = useAcpPermission()
   const { cancelQueued: cancelQueuedQuestions } = useAcpQuestion()
 
   ensureSubscribed()
 
-  /** 桌面端弹独立设置窗口；非 Tauri（或失败）回退页内 /settings */
   function openAgentSettings(): void {
-    void openSettingsWindow()
-      .then((handled) => {
-        if (!handled) void router.push('/settings')
-      })
-      .catch(() => {
-        void router.push('/settings')
-      })
+    void go('agent')
   }
 
   /** 发送门禁（Q1）：Tauri 环境要求 installed && acpOk，否则引导跳设置页且不产生消息。

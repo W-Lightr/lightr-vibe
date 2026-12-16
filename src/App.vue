@@ -3,6 +3,9 @@ import { onBeforeUnmount, onMounted } from 'vue'
 import { NConfigProvider, NDialogProvider, NMessageProvider } from 'naive-ui'
 import type { GlobalThemeOverrides } from 'naive-ui'
 import { getAppWindow } from './utils/window'
+import { useWorkbenchWindowEvents } from './utils/workbenchWindow'
+
+useWorkbenchWindowEvents()
 
 /**
  * Codex 风格：黑白灰。
@@ -210,7 +213,11 @@ onBeforeUnmount(() => {
     <NMessageProvider>
       <NDialogProvider>
         <div class="h-screen overflow-hidden bg-surface-app text-neutral-700">
-          <RouterView />
+          <RouterView v-slot="{ Component }">
+            <KeepAlive include="CodingWorkspace,OfficeWorkspaceView">
+              <component :is="Component" />
+            </KeepAlive>
+          </RouterView>
         </div>
       </NDialogProvider>
     </NMessageProvider>

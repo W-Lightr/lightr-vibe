@@ -46,10 +46,10 @@ import { slideFontFace, slideFontStack } from './slideTheme'
 
 const CANVAS_WIDTH = 960
 const CANVAS_HEIGHT = 540
-const props = defineProps<{ docId: string }>()
+const props = defineProps<{ docId: string; active: boolean; title: string }>()
 const DECK_ID = `office-slide-${props.docId}`
 const DECK_DRAFT_KEY = officeDraftKey('slide', props.docId)
-const DECK_TITLE = '演示文稿'
+const DECK_TITLE = props.title
 
 interface SlideDeckDraft {
   version: 1
@@ -89,7 +89,7 @@ function loadDeckDraft(): SlideDeckDraft | null {
   }
 }
 
-function persistDeckDraft(nextSlides: SlidePage[], nextActiveId: string): void {
+function persistDeckDraft(nextSlides: SlidePage[], nextActiveId: string): boolean {
   try {
     localStorage.setItem(
       DECK_DRAFT_KEY,
@@ -101,8 +101,9 @@ function persistDeckDraft(nextSlides: SlidePage[], nextActiveId: string): void {
         theme: deckTheme.value,
       } satisfies SlideDeckDraft),
     )
+    return true
   } catch {
-    // 配额 / 隐私模式：不阻塞编辑
+    return false
   }
 }
 
@@ -671,6 +672,16 @@ function textConfig(element: SlideTextElement): Record<string, unknown> {
 
 let syncTimer: ReturnType<typeof setTimeout> | null = null
 let unlistenSlides: (() => void) | null = null
+let disposed = false
+
+function saveNow(exported = false): boolean {
+  const saved = persistDeckDraft(slides.value, activeSlideId.value)
+    && touchRecent('slide', DECK_TITLE, props.docId, true)
+  if (saved) toast.success(exported ? '已导出 PPT' : '演示文稿已保存')
+  else toast.error('保存失败，请检查本地空间或导出文件')
+  return saved
+}
+defineExpose({ saveNow, hasChanges: () => !!syncTimer })
 
 function syncDeck(): void {
   void updateSlideDeck(DECK_ID, slides.value, activeSlideId.value).catch(() => undefined)
@@ -712,20 +723,28 @@ watch([activeSlideId, () => slides.value.length], async () => {
 
 onMounted(async () => {
   await registerSlideDeck(DECK_ID, slides.value, activeSlideId.value).catch(() => undefined)
+  if (disposed) return
   touchRecent('slide', DECK_TITLE, props.docId)
-  persistDeckDraft(slides.value, activeSlideId.value)
   unlistenSlides = await onSlideDeckUpdated(applyRemoteDeck)
+  if (disposed) return unlistenSlides?.()
+  window.addEventListener('beforeunload', flushDeck)
   window.addEventListener('keydown', onKeydown)
   canvasEl.value?.addEventListener('wheel', onCanvasWheel, { passive: false })
 })
 
-onBeforeUnmount(() => {
+function flushDeck() {
   // 防抖窗口里的最后一次改动先落盘再卸载
   if (syncTimer) {
     clearTimeout(syncTimer)
     syncTimer = null
     syncDeck()
   }
+}
+
+onBeforeUnmount(() => {
+  disposed = true
+  window.removeEventListener('beforeunload', flushDeck)
+  flushDeck()
   unlistenSlides?.()
   unlistenSlides = null
   window.removeEventListener('keydown', onKeydown)
@@ -763,6 +782,7 @@ function onCanvasWheel(event: WheelEvent): void {
 }
 
 function onKeydown(event: KeyboardEvent): void {
+  if (!props.active) return
   if (showOpen.value) return
   if (event.key !== 'Delete' && event.key !== 'Backspace') return
   const target = event.target as HTMLElement | null
@@ -1648,8 +1668,8 @@ async function exportPptx(): Promise<void> {
         : new Blob([output as ArrayBuffer], {
             type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
           })
-    const saved = await saveBlob(blob, '演示文稿.pptx')
-    if (saved) toast.success('已导出 PPT')
+    const saved = await saveBlob(blob, `${DECK_TITLE}.pptx`)
+    if (saved) saveNow(true)
   } catch (error) {
     toast.error(`导出失败：${error instanceof Error ? error.message : String(error)}`)
   } finally {
@@ -1689,7 +1709,7 @@ async function exportPptx(): Promise<void> {
     />
 
     <div class="flex min-h-0 flex-1">
-      <OfficeAiPanel ref="aiPanelRef" mode="slide" side="left" :slide-deck-handler="generateDeckFromWizard" />
+      <OfficeAiPanel ref="aiPanelRef" :resource-id="DECK_ID" mode="slide" side="left" :slide-deck-handler="generateDeckFromWizard" />
 
       <div class="flex min-h-0 min-w-0 flex-1 flex-col">
         <div class="flex min-h-0 flex-1">

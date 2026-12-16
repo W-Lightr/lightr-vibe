@@ -1,7 +1,14 @@
 // Office 窗口专用的 Lightr Agent 会话：独立 connId，不依赖主窗口的 session store。
 // why: Office 是独立 WebView；这里直接使用 acpService 的底层能力，
 // 通过 lightr-office MCP 读写主进程注册的文档 JSON。
-import { onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useAcpPermission } from './useAcpPermission'
+import { useAcpQuestion } from './useAcpQuestion'
+import { engineService } from '../services/engineService'
+import { globalDefault, officeDefault } from '../services/workspacePreferences'
+import { activities, setOfficeActivity } from '../services/workbenchActivity'
+import { officeReferencePrompt, type OfficeReference } from '../services/officeReferences'
+import { ENGINE_LABELS, type AcpAgentInfo, type EngineWire } from '../types/engine'
 import { acpService } from '../services/acpService'
 import { onUpdate } from '../services/acpEvents'
 import { initAppData, tmpSessionDirSync } from '../utils/appData'
@@ -17,6 +24,8 @@ export interface OfficeAgentMessage {
   role: 'user' | 'assistant' | 'system'
   content: string
   status: 'streaming' | 'done' | 'error'
+  agentName?: string
+  sources?: string[]
   /** 助手消息附带的工具调用（按到达顺序） */
   tools: ToolCallPartData[]
   /** 思考过程；折叠展示，不混进正文 */
@@ -131,15 +140,55 @@ function upsertToolCall(host: OfficeAgentMessage, update: AcpToolCallUpdate): To
   return existing
 }
 
-export function useOfficeAgent(mode: OfficeAgentMode = 'doc') {
-  const connId = createId('office-agent')
+export function isOfficeAgentBusy(resourceId: string): boolean {
+  return activities.value.some(
+    (item) => item.source === 'office' && item.id === resourceId && item.status !== 'failed',
+  )
+}
+
+export function useOfficeAgent(resourceId: string, mode: OfficeAgentMode) {
+  let connId = ''
+  let disposed = false
+  let cancelled = false
+  const engines = ref<AcpAgentInfo[]>([])
+  const engineError = ref('')
+  const fallback = ref<EngineWire | null>(null)
+  const override = ref<EngineWire | null>(null)
+  const engine = computed(() => override.value ?? officeDefault.value ?? globalDefault.value ?? fallback.value)
+  const agent = computed(() => engines.value.find((item) => item.agentType === engine.value))
+  const agentName = computed(() => agent.value?.name ?? (engine.value ? ENGINE_LABELS[engine.value] : '加载中…'))
+  const available = computed(() => !!agent.value?.enabled && agent.value.available)
+  async function loadEngines(): Promise<void> {
+    engineError.value = ''
+    try {
+      engines.value = await engineService.list()
+      fallback.value = await engineService.defaultGet()
+    } catch (error) {
+      engineError.value = `读取 Agent 失败：${String(error)}`
+    }
+  }
+  onMounted(loadEngines)
   const status = ref<OfficeAgentStatus>('idle')
+  const preparing = ref(false)
+  const waiting = ref(false)
+  const permissions = useAcpPermission()
+  const questions = useAcpQuestion()
+  const permission = computed(() => permissions.pending.value.find(event => event.connId === connId))
+  const question = computed(() => questions.pending.value.find(event => event.connId === connId))
+  const needsInput = computed(() => waiting.value || !!permission.value || !!question.value)
+  const busy = computed(() => preparing.value || needsInput.value || status.value === 'generating')
+  const title = { doc: '文档创作', sheet: '表格处理', slide: '演示创作' }[mode]
+  watch([busy, needsInput, status], () => {
+    if (disposed) return
+    const state = needsInput.value ? 'waiting' : busy.value ? 'running' : status.value === 'error' ? 'failed' : 'idle'
+    setOfficeActivity(state, `${title} · ${agentName.value}`, resourceId)
+  }, { flush: 'sync' })
   const messages = ref<OfficeAgentMessage[]>([])
   let acpSessionId: string | null = null
   let unsubscribe: (() => void) | null = null
 
   unsubscribe = onUpdate((event: AcpUpdateEvent) => {
-    if (event.connId !== connId) return
+    if (!connId || event.connId !== connId || status.value !== 'generating' || cancelled) return
     const update = event.update
 
     // 正文与思考分开累积；思考只在折叠块里展示
@@ -191,23 +240,47 @@ export function useOfficeAgent(mode: OfficeAgentMode = 'doc') {
     }
   })
 
-  async function ensureSession(): Promise<string> {
+  function disconnect(): void {
+    const old = connId
+    if (old) {
+      permissions.cancelQueued(old)
+      questions.cancelQueued(old)
+    }
+    connId = ''
+    acpSessionId = null
+    if (old) void acpService.disconnect(old).catch(() => undefined)
+  }
+
+  watch(engine, () => {
+    disconnect()
+    status.value = 'idle'
+  }, { flush: 'sync' })
+
+  function checkActive(): void {
+    if (disposed || cancelled) throw new Error('已停止')
+  }
+
+  async function ensureSession(wire: EngineWire): Promise<string> {
     if (acpSessionId) return acpSessionId
-    // 首次发送时正在生成：连接/建会话不能把 generating 覆盖成 connecting/ready，
-    // 否则第一轮消息全程没有工作动画（第二次因为会话已存在才正常）。
-    const generating = status.value === 'generating'
-    if (!generating) status.value = 'connecting'
     await initAppData()
-    await acpService.connect(connId, 'lightr_agent')
+    checkActive()
+    connId = `office-agent:${resourceId}:${createId('conn')}`
+    const connecting = connId
+    await acpService.connect(connecting, wire)
+    if (disposed) void acpService.disconnect(connecting).catch(() => undefined)
+    checkActive()
     const created = await acpService.sessionNew(connId, tmpSessionDirSync())
+    checkActive()
     acpSessionId = created.sessionId
-    if (!generating) status.value = 'ready'
     return acpSessionId
   }
 
-  async function send(text: string, display?: string | null): Promise<void> {
+  async function send(text: string, display?: string | null, sources: OfficeReference[] = []): Promise<boolean> {
     const content = text.trim()
-    if (!content || status.value === 'generating') return
+    if (disposed || !content || status.value === 'generating') return false
+    const wire = engine.value
+    override.value = wire
+    cancelled = false
     // display = null 表示不插入用户气泡（例如问卷生成的内部编排 prompt）
     if (display !== null) {
       messages.value.push({
@@ -221,6 +294,8 @@ export function useOfficeAgent(mode: OfficeAgentMode = 'doc') {
     messages.value.push({
       id: createId('office-msg'),
       role: 'assistant',
+      agentName: agentName.value,
+      sources: sources.map(({ label }) => label),
       content: '',
       status: 'streaming',
       tools: [],
@@ -229,10 +304,17 @@ export function useOfficeAgent(mode: OfficeAgentMode = 'doc') {
     })
     status.value = 'generating'
     try {
-      const sessionId = await ensureSession()
-      // 建会话期间可能被状态覆盖，请求前显式回到 generating，保证首轮动画
-      status.value = 'generating'
-      await acpService.prompt(connId, sessionId, `${SYSTEM_PROMPTS[mode]}${content}`)
+      if (!wire || !available.value) throw new Error('当前 Agent 不可用，请切换或重新检测')
+      const references = await officeReferencePrompt(sources)
+      checkActive()
+      // 带引用的请求不复用普通会话，后续请求也不能借会话历史读到已移除的引用。
+      if (references) disconnect()
+      const sessionId = await ensureSession(wire)
+      checkActive()
+      const instruction = wire === 'lightr_agent' ? SYSTEM_PROMPTS[mode]
+        : '你只能提供文字建议，无法直接读写当前 Office 文件。不要使用文件系统或其他工具。用户要求：'
+      await acpService.prompt(connId, sessionId, `${instruction}${content}${references}`)
+      checkActive()
       const last = messages.value[messages.value.length - 1]
       if (last?.role === 'assistant') {
         last.status = 'done'
@@ -240,27 +322,41 @@ export function useOfficeAgent(mode: OfficeAgentMode = 'doc') {
         if (!last.content) last.content = '（Agent 未返回文本）'
       }
       status.value = 'ready'
+      return true
     } catch (error) {
+      disconnect()
       const last = messages.value[messages.value.length - 1]
       if (last?.role === 'assistant') {
-        last.status = 'error'
+        last.status = cancelled ? 'done' : 'error'
         last.durationMs = Date.now() - (last.startedAt ?? Date.now())
-        last.content = `发送失败：${error instanceof Error ? error.message : String(error)}`
+        last.content = cancelled ? `${last.content}\n已停止` : `发送失败：${error instanceof Error ? error.message : String(error)}`
       }
-      status.value = 'error'
+      status.value = cancelled ? 'idle' : 'error'
+      return false
+    } finally {
+      if (sources.length) disconnect()
     }
   }
 
   async function stop(): Promise<void> {
-    if (!acpSessionId || status.value !== 'generating') return
+    if (status.value !== 'generating') return
+    cancelled = true
+    permissions.cancelQueued(connId)
+    questions.cancelQueued(connId)
+    if (!acpSessionId) return
     await acpService.cancel(connId, acpSessionId).catch(() => undefined)
   }
 
   onBeforeUnmount(() => {
+    disposed = true
+    setOfficeActivity('idle', title, resourceId)
     unsubscribe?.()
     unsubscribe = null
-    void acpService.disconnect(connId).catch(() => undefined)
+    disconnect()
   })
 
-  return { status, messages, send, stop }
+  return {
+    status, messages, send, stop, preparing, waiting, busy, permission, question,
+    engine, engines, override, available, agentName, loadEngines, engineError,
+  }
 }

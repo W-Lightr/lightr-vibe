@@ -493,6 +493,19 @@ pub fn lightr_agent_conn_ids() -> Vec<String> {
         .collect()
 }
 
+/// A native window can be destroyed without Vue unmounting its editor tabs.
+pub(crate) fn close_office_connections(app: &AppHandle) {
+    let ids: Vec<_> = conns().lock().unwrap().keys()
+        .filter(|id| id.starts_with("office-agent:"))
+        .cloned().collect();
+    for id in ids {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = acp_disconnect(app, id).await;
+        });
+    }
+}
+
 /// 取指定会话的连接（不存在或已死亡返回 None）
 fn get_conn(conn_id: &str) -> Option<Arc<AcpConn>> {
     conns()
@@ -1806,7 +1819,8 @@ fn mcp_servers_for(app: &AppHandle, conn_id: &str, engine: AgentType) -> Value {
         }
     }
     // 知识库启用且已有 wiki 页时，给普通会话注入只读检索工具（不含 kb_write_page）。
-    if crate::knowledge::read_tools_enabled() {
+    // 文档会话只注入用户明选的摘录，不隐式开放整个知识库。
+    if !conn_id.starts_with("office-agent:") && crate::knowledge::read_tools_enabled() {
         if let Some(kb) = builtin_kb_server(app, conn_id, false) {
             builtins.push(kb);
         }

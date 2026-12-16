@@ -5,13 +5,14 @@ import { NDropdown, NPopconfirm, useDialog, useMessage } from 'naive-ui'
 import type { DropdownDividerOption, DropdownOption } from 'naive-ui'
 import {
   PanelLeftClose,
+  FileText,
+  ArrowUpRight,
+  BookOpen,
   Search,
   Settings,
   SquarePen,
-  Ellipsis,
   Zap,
   ListTodo,
-  BookOpen,
   FolderOpen,
   FolderInput,
   ChevronRight,
@@ -27,10 +28,13 @@ import { formatRelativeTime } from '../../../utils/time'
 import { openSettingsWindow } from '../../../utils/settingsWindow'
 import SessionItem from './SessionItem.vue'
 import NewSessionDialog from './NewSessionDialog.vue'
+import WorkbenchMenu from '../../../components/WorkbenchMenu.vue'
+import { useWorkbenchNavigation } from '../../../utils/workbenchWindow'
 import type { Session, NewSessionTarget } from '../../../types/session'
 import type { EngineWire } from '../../../types/engine'
 
 const workspace = useWorkspaceStore()
+const { go } = useWorkbenchNavigation()
 const sessionStore = useSessionStore()
 const projectStore = useProjectStore()
 const { closeConnection } = useConversation()
@@ -185,9 +189,9 @@ async function openSettings(): Promise<void> {
 }
 
 function navKeyForPath(path: string): NavKey {
+  if (path.startsWith('/knowledge')) return 'knowledge'
   if (path.startsWith('/automations')) return 'automation'
   if (path.startsWith('/tasks')) return 'todos'
-  if (path.startsWith('/knowledge')) return 'knowledge'
   return 'chat'
 }
 watch(
@@ -472,13 +476,7 @@ function activateProject(projectId: string) {
         <SquarePen class="h-4 w-4" />
       </button>
       <div class="flex-1" />
-      <button
-        class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-surface-hover hover:text-neutral-700"
-        title="更多全局功能"
-        data-no-drag
-      >
-        <Ellipsis class="h-4 w-4" />
-      </button>
+      <WorkbenchMenu />
     </div>
 
     <!-- 搜索框 -->
@@ -498,6 +496,9 @@ function activateProject(projectId: string) {
       >
         <SquarePen class="h-4 w-4 text-neutral-500" />
         新建会话
+      </button>
+      <button class="flex h-[34px] w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 text-body-lg text-neutral-700 hover:bg-surface-hover" @click="go('office')">
+        <FileText class="size-4 text-neutral-500" />文档创作<ArrowUpRight v-if="pickAvailable" class="ml-auto size-3.5 text-neutral-400" />
       </button>
       <button
         v-for="item in navItems"

@@ -9,6 +9,7 @@ import type { AcpQuestion, AcpQuestionEvent } from '../types/acp'
 import { acpService } from '../services/acpService'
 import { onQuestion, onStatus } from '../services/acpEvents'
 import { useSessionStore } from '../stores/session'
+import { getAppWindowLabel } from '../utils/window'
 
 /** 待答提问队列（AskQuestionCard 消费）；一次一张（按 connId 过滤当前会话） */
 const queue = ref<AcpQuestionEvent[]>([])
@@ -71,6 +72,11 @@ function ensureSubscribed(): void {
     }
   })
   onQuestion((event) => {
+    if (event.connId.startsWith('office-agent:')) {
+      if (getAppWindowLabel() === 'office-window') queue.value.push(event)
+      return
+    }
+    if (getAppWindowLabel() === 'office-window') return
     console.debug('[acp-question] received', event.connId, event.questions?.length)
     // 事件携带 connId = 本地会话 id：会话已删/不存在 → 直接回 decline，避免请求悬挂
     const local = useSessionStore().get(event.connId)

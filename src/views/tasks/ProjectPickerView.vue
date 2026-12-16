@@ -20,6 +20,10 @@ import TaskEditorDialog from './components/TaskEditorDialog.vue'
 import { BOARD_COLUMN_IDS, columnForStatus, columnLabel } from './boardColumns'
 import { useProjectStore } from '../../stores/project'
 import { useTaskStore } from '../../stores/task'
+import { activities, statusText } from '../../services/workbenchActivity'
+import { useWorkbenchNavigation } from '../../utils/workbenchWindow'
+import { useWorkspaceStore } from '../../stores/workspace'
+import { useSessionStore } from '../../stores/session'
 import { canPickFolder, fsService, projectNameFromPath } from '../../services/fsService'
 import { taskErrorMessage } from '../../types/task'
 import type { BoardColumnId } from './boardColumns'
@@ -32,6 +36,17 @@ const router = useRouter()
 const message = useMessage()
 const projectStore = useProjectStore()
 const taskStore = useTaskStore()
+const workspace = useWorkspaceStore()
+const sessions = useSessionStore()
+const { go } = useWorkbenchNavigation()
+
+function openActivity(item: typeof activities.value[number]) {
+  if (item.source === 'office') return go('office', item.id.replace(/^office-(doc|sheet|slide)-/, ''))
+  const parent = sessions.get(item.id)?.parentSessionId
+  workspace.openSession(parent ?? item.id)
+  if (parent) workspace.openDelegatedChild(item.id)
+  return go('coding')
+}
 
 const query = ref('')
 
@@ -208,7 +223,7 @@ onMounted(async () => {
         <ArrowLeft class="h-4 w-4" />
       </button>
       <ListTodo class="h-4 w-4 shrink-0 text-neutral-500" />
-      <h1 class="shrink-0 text-title font-semibold text-neutral-900">待办任务</h1>
+      <h1 class="shrink-0 text-title font-semibold text-neutral-900">任务中心</h1>
       <div class="relative w-[240px]" data-no-drag>
         <Search
           class="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-neutral-500"
@@ -242,6 +257,14 @@ onMounted(async () => {
     </header>
 
     <main class="min-h-0 flex-1 overflow-y-auto bg-surface-app p-5">
+      <section v-if="activities.length" class="mb-5">
+        <h2 class="mb-2 text-body font-medium">Agent 动态</h2>
+        <button v-for="item in activities" :key="item.id" class="flex w-full cursor-pointer items-center gap-3 border-b border-line-subtle p-3 hover:bg-surface-hover" @click="openActivity(item)">
+          <span class="shrink-0 text-neutral-500">{{ item.source === 'office' ? '文档' : '编码' }}</span>
+          <span class="truncate">{{ item.title }}</span>
+          <span class="ml-auto shrink-0 text-body-sm">{{ statusText[item.status] }} →</span>
+        </button>
+      </section>
       <!-- 没有任何项目：引导打开文件夹 -->
       <div v-if="noProjects" class="flex h-full flex-col items-center justify-center gap-2 text-center">
         <p class="text-body-sm text-neutral-500">

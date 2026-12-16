@@ -1,0 +1,1 @@
+Home uses existing workspace and Office indexes. Shared navigation routes locally in main and targets main from satellites. Keep window-specific sessions; share metadata only. Rust guards close and restoration. Keep coding and Office independent. Avoid changing editor formats or replacing the task board.

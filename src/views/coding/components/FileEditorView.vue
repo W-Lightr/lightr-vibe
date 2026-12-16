@@ -5,7 +5,7 @@
 // 绝不静默覆盖（R5）。too-large/binary 等错误显示提示面板，Monaco 不挂载。
 // monacoSetup 必须是首行 import：Monaco 求值前先装好 worker 工厂。
 import '../monacoSetup'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import MonacoEditor from 'monaco-editor-vue'
 import { useDialog, useMessage } from 'naive-ui'
 import { LoaderCircle, Save, TriangleAlert } from 'lucide-vue-next'
@@ -139,6 +139,8 @@ function onChange(value: string): void {
   content.value = value
 }
 
+onDeactivated(() => window.removeEventListener('keydown', onKeydown))
+onActivated(() => window.addEventListener('keydown', onKeydown))
 onMounted(() => {
   window.addEventListener('keydown', onKeydown)
   void load()

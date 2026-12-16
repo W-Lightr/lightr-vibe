@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 知识库页（/knowledge）：文件管理器式布局。
 // 参考设计：标题下拉切换知识库 + 说明/Token 提示 + 刷新/视图切换/添加资料/搜索。
-// 设置项统一放在「设置 → 知识库」，本页只做资料管理与整理触发。
+// 资料管理留在工作区，加工配置由设置窗口承载。
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useMessage } from 'naive-ui'
 import {
@@ -20,12 +20,14 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Settings,
   Trash2,
   Upload,
   WandSparkles,
   X,
 } from 'lucide-vue-next'
-import WindowControls from '../coding/components/WindowControls.vue'
+import GlobalHeader from '../../components/GlobalHeader.vue'
+import { useWorkbenchNavigation } from '../../utils/workbenchWindow'
 import FileTypeIcon from './components/FileTypeIcon.vue'
 import { useKnowledgeStore } from '../../stores/knowledge'
 import { canPickFolder } from '../../services/fsService'
@@ -33,6 +35,7 @@ import { isTauri } from '../../utils/isTauri'
 import type { KnowledgeNode, KnowledgeProcessStatus } from '../../types/knowledge'
 
 const store = useKnowledgeStore()
+const { go } = useWorkbenchNavigation()
 const message = useMessage()
 
 const canPick = canPickFolder()
@@ -159,7 +162,7 @@ async function confirmAdd(): Promise<void> {
       message.success(`已导入 ${pendingPaths.value.length} 个项目，正在后台整理…`)
     } else {
       message.warning(
-        `已导入 ${pendingPaths.value.length} 个项目；请到「设置 → 知识库」选择加工模型后自动整理`,
+        `已导入 ${pendingPaths.value.length} 个项目；请到「知识库设置」选择加工模型后自动整理`,
       )
     }
     addOpen.value = false
@@ -217,7 +220,7 @@ async function scanNow(): Promise<void> {
     if (result.skipped) {
       message.info(
         result.reason === 'no-model'
-          ? '未配置加工模型，请到「设置 → 知识库」选择模型'
+          ? '未配置加工模型，请到「知识库设置」选择模型'
           : result.reason === 'no-changes'
             ? '没有需要整理的文件'
             : '本轮已跳过',
@@ -302,6 +305,12 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="relative flex h-full flex-col bg-white">
+    <GlobalHeader title="知识库">
+      <button class="flex cursor-pointer items-center gap-2 rounded-lg border border-line px-3 py-1.5 text-body-sm hover:bg-surface-hover" @click="go('knowledge-settings')">
+        <Settings class="size-4" />知识库设置
+      </button>
+    </GlobalHeader>
+    <div class="relative flex min-h-0 flex-1 flex-col">
     <!-- 顶部：标题下拉 + 说明 —— 刷新 / 视图 / 添加资料 / 搜索 / 窗口三键 -->
     <header data-drag-region class="relative shrink-0 border-b border-line px-4 pt-3 pb-2">
       <div class="flex items-start gap-3">
@@ -327,7 +336,7 @@ onBeforeUnmount(() => {
             以熟悉的文件与目录结构管理资料，新增内容会自动完成整理
           </p>
           <p class="mt-0.5 text-caption text-neutral-400">
-            使用知识库会消耗大量的 Token，可在「设置 → 知识库」调整加工模型
+            知识加工会消耗 Token，可在「知识库设置」调整加工模型
           </p>
         </div>
 
@@ -413,7 +422,6 @@ onBeforeUnmount(() => {
             </button>
           </div>
 
-          <WindowControls />
         </div>
       </div>
 
@@ -740,5 +748,6 @@ onBeforeUnmount(() => {
 
     <!-- 点击空白关闭菜单 -->
     <div v-if="kbMenuOpen || addMenuOpen || emptyAddOpen" class="fixed inset-0 z-20" @click="closeMenus" />
+    </div>
   </div>
 </template>

@@ -2,7 +2,7 @@
 // 浏览器原生表面的宿主：占位元素只负责测量，页面由 Rust 持有的子 webview 绘制。
 // 位置/尺寸变化经 rAF 合并后推给 browser_set_bounds；不可见时隐藏表面，
 // 避免原生视图遮挡应用 UI 或抢走键盘焦点（design §9.3 / §9.4）。
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import { Globe } from 'lucide-vue-next'
 import type { Bounds } from '../../../../types/browser'
 import { useBrowserStore } from '../../../../stores/browser'
@@ -24,6 +24,16 @@ let colEl: HTMLElement | null = null
 /** 当前已被设为可见的标签，用于切换/卸载时精确隐藏。 */
 let shownTabId: string | null = null
 let disposed = false
+let inactive = false
+onDeactivated(() => {
+  inactive = true
+  hideShown()
+  last = null
+})
+onActivated(() => {
+  inactive = false
+  schedule()
+})
 
 const displayUrl = computed(() => store.activeTab?.url ?? 'about:blank')
 const displayTitle = computed(() => {
@@ -53,7 +63,7 @@ function hideShown(): void {
 /** 一次 show 是否仍然有效（未切标签、未折叠、未挂起、未卸载）。 */
 function stillValid(target: string): boolean {
   return (
-    !disposed &&
+    !disposed && !inactive &&
     !store.surfaceSuspended &&
     store.activeTabId === target &&
     workspace.inspectorVisible &&
@@ -71,7 +81,7 @@ function sync(): void {
   frame = 0
   const el = slot.value
   const tabId = store.activeTabId
-  if (!el || !tabId || !workspace.inspectorVisible || store.surfaceSuspended) {
+  if (inactive || !el || !tabId || !workspace.inspectorVisible || store.surfaceSuspended) {
     hideShown()
     return
   }

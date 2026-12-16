@@ -121,19 +121,19 @@ export async function onSheetUpdated(
 }
 
 /** 撤销上一次 AI 文档修改 */
-export async function undoOfficeDocument(): Promise<void> {
+export async function undoOfficeDocument(docId?: string): Promise<void> {
   if (!isTauri()) throw new Error('仅桌面端支持撤销')
-  await invoke('office_doc_undo')
+  await invoke('office_doc_undo', { docId })
 }
 
 /** 撤销上一次 AI 幻灯片修改 */
-export async function undoSlideDeck(): Promise<void> {
+export async function undoSlideDeck(deckId?: string): Promise<void> {
   if (!isTauri()) throw new Error('仅桌面端支持撤销')
-  await invoke('slide_deck_undo')
+  await invoke('slide_deck_undo', { deckId })
 }
 
 /** 撤销上一次 AI 表格修改 */
-export async function undoSheet(): Promise<void> {
+export async function undoSheet(sheetId?: string): Promise<void> {
   if (!isTauri()) throw new Error('仅桌面端支持撤销')
-  await invoke('sheet_undo')
+  await invoke('sheet_undo', { sheetId })
 }

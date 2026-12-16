@@ -8,6 +8,8 @@ import { computed, ref } from 'vue'
 import type { AcpAgentInfo, EngineWire } from '../types/engine'
 import { BUILTIN_ENGINE_WIRES, DEFAULT_ENGINE_WIRE } from '../types/engine'
 import { engineService } from '../services/engineService'
+import { codingDefault, globalDefault } from '../services/workspacePreferences'
+import { isTauri } from '../utils/isTauri'
 
 /** 静态兜底列表：Tauri 缺席 / 拉取失败且无缓存时使用（照 codeg 静态回退）。 */
 const FALLBACK_AGENTS: AcpAgentInfo[] = [
@@ -61,7 +63,7 @@ export const useEngineStore = defineStore('engine', () => {
   const fresh = ref(false)
   const loading = ref(false)
   /** 默认引擎 wire（设置页「默认引擎」） */
-  const defaultEngineId = ref<EngineWire>(DEFAULT_ENGINE_WIRE)
+  const defaultEngineId = computed(() => globalDefault.value ?? DEFAULT_ENGINE_WIRE)
   /** 用户本次会话在弹窗中的选择（不写回默认；fallback 不算用户确认） */
   const lastPickedEngineId = ref<EngineWire | null>(null)
 
@@ -75,19 +77,21 @@ export const useEngineStore = defineStore('engine', () => {
 
   /**
    * 新建会话弹窗的预选引擎（含 fallback 语义，照 codeg AgentSelector）：
-   * 内置 Lightr Agent 可用 → 优先选它（产品默认「开箱即用」）；否则用默认引擎；
    * 默认不可用回退首个 available；都没有 → 首个引擎。**不写回默认**
    * （预选不是用户确认，改默认引擎要走 `setDefaultEngine`）。
    */
   const preselectedEngineId = computed<EngineWire>(() => {
-    const lightr = agents.value.find((a) => a.agentType === 'lightr_agent')
-    if (lightr?.available) return 'lightr_agent'
     const def = defaultAgent.value
     if (def?.available) return def.agentType
     const firstAvail = availableAgents.value[0]
     if (firstAvail) return firstAvail.agentType
     return agents.value[0]?.agentType ?? DEFAULT_ENGINE_WIRE
   })
+
+  const codingEngineId = computed(() =>
+    availableAgents.value.find((a) => a.agentType === codingDefault.value)?.agentType
+      ?? preselectedEngineId.value,
+  )
 
   /** 拉取引擎列表（失败保留上一次列表，不因瞬时失败清空；照 codeg）。 */
   async function load(): Promise<void> {
@@ -99,8 +103,9 @@ export const useEngineStore = defineStore('engine', () => {
         agents.value = sortAgents(list)
         fresh.value = true
       }
-      const def = await engineService.defaultGet()
-      defaultEngineId.value = def
+      if (isTauri() || !globalDefault.value) {
+        globalDefault.value = await engineService.defaultGet()
+      }
     } catch {
       // 失败保留既有（兜底/上次）列表；fresh 维持原值
     } finally {
@@ -116,7 +121,7 @@ export const useEngineStore = defineStore('engine', () => {
   /** 设置默认引擎（写 settings.json；成功后更新内存态） */
   async function setDefaultEngine(engineId: EngineWire): Promise<void> {
     await engineService.defaultSet(engineId)
-    defaultEngineId.value = engineId
+    globalDefault.value = engineId
   }
 
   /** 记录弹窗中的本次选择（不写回默认） */
@@ -141,6 +146,7 @@ export const useEngineStore = defineStore('engine', () => {
     availableAgents,
     defaultAgent,
     preselectedEngineId,
+    codingEngineId,
     load,
     refresh,
     setDefaultEngine,

@@ -7,7 +7,6 @@ import {
   Clock3,
   FileText,
   FolderOpen,
-  Layers,
   Presentation,
   Star,
   Table2,
@@ -16,6 +15,7 @@ import type { Component } from 'vue'
 import { officeRecentEntries } from '../../../services/officeRecent'
 import type { OfficeMode, OfficeView } from '../../../types/office'
 import { isTauri } from '../../../utils/isTauri'
+import appLogo from '../../../../src-tauri/icons/icon.png'
 
 const view = defineModel<OfficeView>('view', { required: true })
 const filter = defineModel<'recent' | 'starred'>('filter', { required: true })
@@ -49,9 +49,7 @@ function openHome(next: 'recent' | 'starred'): void {
 <template>
   <aside class="flex w-60 shrink-0 flex-col border-r border-line-subtle bg-surface-panel">
     <div class="flex items-center gap-2 px-4 pt-4 pb-1">
-      <span class="flex h-7 w-7 items-center justify-center rounded-lg bg-neutral-900 text-white">
-        <Layers class="h-4 w-4" />
-      </span>
+      <img :src="appLogo" class="size-7 rounded-lg" alt="" />
       <span class="text-title font-semibold tracking-tight text-neutral-900">Lightr Office</span>
     </div>
 

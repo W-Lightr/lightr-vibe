@@ -3,15 +3,17 @@
 // 同一 SFC 服务两种形态（PRD R1/R2）：
 // - /settings-window：独立设置窗口（关闭按钮 = 关窗口）
 // - /settings：浏览器 dev / 页内回退（返回上一页）
-import { computed, ref } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Settings } from 'lucide-vue-next'
 import SettingsMenu from './components/SettingsMenu.vue'
+import WorkspacePreferencesView from './components/WorkspacePreferencesView.vue'
+import { SECTION_EVENT } from '../../utils/settingsWindow'
 import AgentManageView from './components/AgentManageView.vue'
+import KnowledgeSettingsView from './components/KnowledgeSettingsView.vue'
 import SkillsManageView from './components/SkillsManageView.vue'
 import McpManageView from './components/McpManageView.vue'
 import BrowserSettingsView from './components/BrowserSettingsView.vue'
-import KnowledgeSettingsView from './components/KnowledgeSettingsView.vue'
 import WindowControls from '../coding/components/WindowControls.vue'
 import { getAppWindow } from '../../utils/window'
 import type { SettingsSectionId } from '../../types/settings'
@@ -24,8 +26,14 @@ const appWindow = getAppWindow()
 /** 独立设置窗口形态（返回按钮语义变为「关闭窗口」） */
 const isStandalone = computed(() => route.name === 'settings-window')
 
-/** 当前分区：Agent 管理 / Skills / MCP 已实现，其余菜单项为禁用占位（design D4） */
-const activeSection = ref<SettingsSectionId>('agent')
+const activeSection = ref<SettingsSectionId>('workspace')
+function selectSection(section: unknown) {
+  if (section === 'agent' || section === 'knowledge') activeSection.value = section
+}
+watch(() => route.query.section, selectSection, { immediate: true })
+function onSection(event: Event) { if (event instanceof CustomEvent) selectSection(event.detail) }
+window.addEventListener(SECTION_EVENT, onSection)
+onUnmounted(() => window.removeEventListener(SECTION_EVENT, onSection))
 
 /** 独立窗口：关闭当前窗口；页内形态：返回上一页，无历史（直接打开 /settings）时兜底回首页 */
 function goBack() {
@@ -53,7 +61,7 @@ function goBack() {
     >
       <button
         class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-surface-hover hover:text-neutral-700"
-        :title="isStandalone ? '关闭设置窗口' : '返回编码工作区'"
+        :title="isStandalone ? '关闭设置窗口' : '返回上一页'"
         data-no-drag
         @click="goBack"
       >
@@ -71,7 +79,8 @@ function goBack() {
       <SettingsMenu v-model:active-section="activeSection" />
       <!-- overflow-hidden + flex-col：滚动只发生在左右两列内部，外层不产生整页滚动条 -->
       <main class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface-app">
-        <AgentManageView v-if="activeSection === 'agent'" />
+        <WorkspacePreferencesView v-if="activeSection === 'workspace'" @manage="activeSection = 'agent'" />
+        <AgentManageView v-else-if="activeSection === 'agent'" />
         <SkillsManageView v-else-if="activeSection === 'skills'" />
         <McpManageView v-else-if="activeSection === 'mcp'" />
         <BrowserSettingsView v-else-if="activeSection === 'browser'" />

@@ -1,5 +1,11 @@
 # Tauri Bridge Guidelines
 
+## Workbench window ownership
+
+- Main owns coding sessions and navigation. Office, settings and knowledge windows must bypass coding bootstrap. Use `useWorkbenchNavigation().go()` for cross-window requests; a document target is its recent-entry id, not a path or editor kind.
+- Office tabs use stable resource ids (`office-{kind}-{id}`) and unique ACP connections (`office-agent:{resourceId}:{connection}`). Route tool calls and undo to that resource, never to whichever tab was last active. Only the window owning the connection answers permission and question events.
+- Keep raw document contents and chat history out of window navigation and task summaries. Revalidate explicitly selected knowledge sources before sending excerpts.
+
 > Cross-layer contracts between the Vue frontend and the Rust shell
 > (`src-tauri/src/`). Established by task `10-08-settings-agent-mgmt`
 > (`src-tauri/src/agent.rs`). Any new `#[tauri::command]` or frontend

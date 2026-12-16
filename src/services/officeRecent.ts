@@ -3,7 +3,6 @@
 // 旧版（每种类型只有一份固定草稿）在加载时迁移成 legacy-<kind> 文档。
 
 import { ref } from 'vue'
-import { createId } from '../utils/id'
 import type { OfficeMode, OfficeRecentEntry } from '../types/office'
 import { legacyDraftKey, migrateLegacyDraft } from './officeDrafts'
 
@@ -94,32 +93,33 @@ function load(): OfficeRecentEntry[] {
 export const officeRecentEntries = ref<OfficeRecentEntry[]>(load())
 persist()
 
-function persist(): void {
+// 跨窗口只同步索引，不在收到变更后回写，避免覆盖另一窗口刚保存的记录。
+function onRecentStorage(event: StorageEvent): void {
+  if (event.key === RECENT_KEY || event.key === null) officeRecentEntries.value = load()
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', onRecentStorage)
+  import.meta.hot?.dispose(() => window.removeEventListener('storage', onRecentStorage))
+}
+
+function persist(): boolean {
   try {
     localStorage.setItem(RECENT_KEY, JSON.stringify(officeRecentEntries.value))
+    return true
   } catch {
-    // 隐私模式 / 配额：本次会话内存生效即可
+    return false
   }
 }
 
-/** 新建文档：立即在最近列表占位，避免回到首页后找不到刚建的文件。 */
-export function createRecentEntry(kind: OfficeMode, title?: string): string {
-  const id = createId(kind)
-  const entry: OfficeRecentEntry = {
-    id,
-    kind,
-    title: (title?.trim() || OFFICE_KIND_TITLES[kind]).trim(),
-    updatedAt: Date.now(),
-    starred: false,
-  }
-  officeRecentEntries.value = [entry, ...officeRecentEntries.value].slice(0, MAX_ENTRIES)
-  persist()
-  return id
+export function isListed(id: string): boolean {
+  return officeRecentEntries.value.some(entry => entry.id === id)
 }
 
-/** 记录一次编辑：按文档 id 更新标题/时间，保留收藏标记并置顶。 */
-export function touchRecent(kind: OfficeMode, title: string, id: string): void {
-  if (!id) return
+/** 自动草稿只更新已收录的文件；首次收录需要显式保存成功。 */
+export function touchRecent(kind: OfficeMode, title: string, id: string, explicit = false): boolean {
+  if (!id || (!explicit && !isListed(id))) return false
+  const before = officeRecentEntries.value
   const trimmedTitle = title.trim() || OFFICE_KIND_TITLES[kind]
   const previous = officeRecentEntries.value.find((entry) => entry.id === id)
   const next: OfficeRecentEntry = {
@@ -133,7 +133,9 @@ export function touchRecent(kind: OfficeMode, title: string, id: string): void {
     next,
     ...officeRecentEntries.value.filter((entry) => entry.id !== id),
   ].slice(0, MAX_ENTRIES)
-  persist()
+  if (persist()) return true
+  officeRecentEntries.value = before
+  return false
 }
 
 /** 切换收藏。 */

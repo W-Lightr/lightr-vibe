@@ -30,8 +30,9 @@ const emit = defineEmits<{
 const engineStore = useEngineStore()
 const projectStore = useProjectStore()
 
-/** 本次引擎选择（默认预选；打开时同步为 preselectedEngineId） */
-const selected = ref<EngineWire>(engineStore.preselectedEngineId)
+/** 等待引擎列表加载时跟随偏好；手动选择后固定本次选择。 */
+const picked = ref<EngineWire | null>(null)
+const selected = computed(() => picked.value ?? engineStore.codingEngineId)
 
 /** 本次目标项目 id（null = 临时会话，不选文件夹） */
 const selectedProjectId = ref<string | null>(null)
@@ -44,7 +45,7 @@ onMounted(() => {
 /** 打开时同步预选：引擎 + 文件夹（默认 = 父级预置 > 最近项目 > 临时会话）。
  * engineOnly 模式下文件夹锁定为 defaultProjectId（不可选）。 */
 function syncOnOpen() {
-  selected.value = engineStore.preselectedEngineId
+  picked.value = null
   selectedProjectId.value = props.engineOnly
     ? (props.defaultProjectId ?? null)
     : (props.defaultProjectId ?? projectStore.recentProjects[0]?.id ?? null)
@@ -73,7 +74,7 @@ const dropOpen = ref(false)
 const projectDropOpen = ref(false)
 
 function choose(agentType: EngineWire) {
-  selected.value = agentType
+  picked.value = agentType
   dropOpen.value = false
 }
 

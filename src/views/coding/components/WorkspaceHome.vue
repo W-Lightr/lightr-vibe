@@ -8,9 +8,10 @@
 //
 // 提交时走与「新建会话」弹窗相同的链路：createDraft（延迟入列）→ openSession →
 // send。发送 = 首条消息，会话在此刻正式入列表（PRD R4）。
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   ArrowUp,
+  LayoutGrid,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -22,6 +23,9 @@ import {
   Search,
 } from 'lucide-vue-next'
 import { MODELS, useWorkspaceStore } from '../../../stores/workspace'
+import appLogo from '../../../../src-tauri/icons/icon.png'
+import ToolGrid from '../../tools/ToolGrid.vue'
+import { homeApps } from '../../tools/catalog'
 import { useSessionStore } from '../../../stores/session'
 import { useEngineStore } from '../../../stores/engine'
 import { useProjectStore } from '../../../stores/project'
@@ -43,7 +47,7 @@ const { send } = useConversation()
 /** 目标：null = 临时会话（不选文件夹），默认跟随最近打开的项目 */
 const projectId = ref<string | null>(projectStore.recentProjects[0]?.id ?? null)
 /** 引擎：默认跟随上次选择（与新建会话弹窗同一预选源） */
-const engineId = ref<EngineWire>(engineStore.preselectedEngineId)
+const engineId = ref<EngineWire>(engineStore.codingEngineId)
 /** 用户是否手动选过引擎：没选过时列表拉回来后跟随预选值 */
 let enginePicked = false
 
@@ -261,17 +265,6 @@ const draft = ref('')
 const textareaEl = ref<HTMLTextAreaElement | null>(null)
 const sending = ref(false)
 
-/** 空白页的起手式：点一下填进输入框，仍可改，不直接发送 */
-const quickPrompts = ['你能做什么？', '帮我梳理这个项目的结构', '看看最近的改动']
-
-function usePrompt(text: string) {
-  draft.value = text
-  void nextTick(() => {
-    textareaEl.value?.focus()
-    autoResize()
-  })
-}
-
 const canSend = computed(() => draft.value.trim().length > 0 && !sending.value)
 
 /** 项目 / 引擎 / 模型下拉互斥展开 */
@@ -328,7 +321,7 @@ function onGlobalKeydown(e: KeyboardEvent) {
 }
 
 watch(
-  () => engineStore.preselectedEngineId,
+  () => engineStore.codingEngineId,
   (id) => {
     if (!enginePicked) engineId.value = id
   },
@@ -405,20 +398,27 @@ async function submit() {
 </script>
 
 <template>
-  <div class="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-6 py-10">
-    <div class="w-full max-w-[720px]">
-      <h1 class="text-hero font-semibold text-neutral-900">今天怎么样？</h1>
-      <p class="mt-2.5 text-body text-neutral-500">
-        我可以帮助你处理工作，有什么我可以帮你的吗？
-      </p>
+  <div class="start flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-6 py-10">
+    <div class="my-auto w-full max-w-[800px]">
+      <div class="mb-7 text-center">
+        <h1 class="flex items-center justify-center gap-3 text-hero font-semibold tracking-tight text-neutral-900"><img :src="appLogo" alt="" class="size-10" />Lightr Vibe</h1>
+        <p class="mt-3 text-body-lg text-neutral-600">今天想一起完成什么？</p>
+      </div>
 
-      <!-- 目标行：项目 + 引擎。白底描边的 chip，点开才展开列表 -->
-      <div class="relative mt-7 flex flex-wrap items-center gap-2">
+      <div class="composer rounded-2xl border border-line-strong bg-white shadow-elev-2">
+        <textarea
+          :readonly="sending" ref="textareaEl" v-model="draft" rows="3"
+          aria-label="新会话消息" placeholder="描述任务、粘贴报错，或提出你的问题…"
+          title="Enter 发送，Shift + Enter 换行"
+          class="block max-h-[200px] min-h-[94px] w-full resize-none bg-transparent px-5 pt-4 text-body-lg leading-relaxed text-neutral-800 outline-none placeholder:text-neutral-400"
+          @input="onInput" @keydown="onKeydown"
+        />
+        <div class="toolbar flex flex-wrap items-center gap-2 px-3 pb-3">
         <div class="relative">
           <button
             type="button"
-            class="flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-surface-raised px-2.5 text-body-sm text-neutral-600 transition-colors hover:border-line-strong hover:bg-surface-panel"
-            :class="openMenu === 'project' && 'border-blue-400 bg-surface-panel text-neutral-800'"
+            class="flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-body-sm text-neutral-600 hover:bg-surface-panel"
+            :class="openMenu === 'project' && 'bg-surface-panel text-neutral-800'"
             :title="projectHint"
             @click="toggleMenu('project')"
           >
@@ -465,8 +465,8 @@ async function submit() {
         <div class="relative">
           <button
             type="button"
-            class="flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-surface-raised px-2.5 text-body-sm text-neutral-600 transition-colors hover:border-line-strong hover:bg-surface-panel"
-            :class="openMenu === 'engine' && 'border-blue-400 bg-surface-panel text-neutral-800'"
+            class="flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-surface-panel px-2 text-body-sm text-neutral-800 hover:bg-surface-active"
+            :class="openMenu === 'engine' && 'bg-surface-active'"
             :title="engine?.description || engineName"
             @click="toggleMenu('engine')"
           >
@@ -517,30 +517,7 @@ async function submit() {
             </div>
           </div>
         </div>
-      </div>
-
-      <!-- 输入卡：与对话页输入框同一套语言（白底 + 发丝线 + elev-2 + 蓝色焦点环） -->
-      <div
-        class="mt-3 rounded-xl border border-line bg-surface-raised shadow-elev-2 transition-[border-color,box-shadow] duration-150 focus-within:border-blue-400 focus-within:shadow-[0_0_0_3px_var(--color-focus-ring),var(--shadow-elev-2)]"
-      >
-        <textarea
-          ref="textareaEl"
-          v-model="draft"
-          rows="3"
-          placeholder="描述你要完成的任务"
-          class="block max-h-[200px] min-h-[92px] w-full resize-none bg-transparent px-4 pt-3.5 text-body-lg leading-relaxed text-neutral-800 outline-none placeholder:text-neutral-500"
-          @input="onInput"
-          @keydown="onKeydown"
-        />
-
-        <!-- 底栏：快捷键提示 / 模型 / 发送 -->
-        <div class="flex items-center gap-2 px-3 pt-1 pb-2.5">
-          <span class="hidden text-micro text-neutral-500 sm:inline">
-            Enter 发送
-            <span class="mx-1 text-neutral-300">·</span>
-            Shift + Enter 换行
-          </span>
-          <span class="flex-1" />
+          <div class="ml-auto flex min-w-0 items-center gap-2">
           <!-- 模型 / 思考强度：与对话输入框同一套 chip + 下钻浮层 -->
           <div class="relative shrink-0">
             <button
@@ -649,7 +626,7 @@ async function submit() {
                     v-if="engineId === 'lightr_agent'"
                     class="px-2 py-1 text-center text-caption text-neutral-500"
                   >
-                    模型在「设置 → Lightr Agent」中管理
+                    模型在「Agent 管理 → Lightr Agent」中管理
                   </p>
                   <button
                     v-else
@@ -709,25 +686,35 @@ async function submit() {
           >
             <ArrowUp class="h-4 w-4" />
           </button>
+          </div>
         </div>
       </div>
 
-      <!-- 起手式：空白页给几个能点的方向，点了填进输入框（仍可改，不直接发送） -->
-      <div class="mt-4 flex flex-wrap items-center gap-1.5">
-        <span class="mr-0.5 text-micro text-neutral-400">试试</span>
-        <button
-          v-for="p in quickPrompts"
-          :key="p"
-          type="button"
-          class="cursor-pointer rounded-md px-2 py-1 text-body-sm text-neutral-500 transition-colors hover:bg-surface-panel hover:text-neutral-800"
-          @click="usePrompt(p)"
-        >
-          {{ p }}
-        </button>
-      </div>
+      <h2 class="mt-8 mb-3 flex items-center gap-2 text-body font-medium text-neutral-700"><LayoutGrid class="size-4" />快捷应用</h2>
+      <ToolGrid :items="homeApps" />
     </div>
 
     <!-- 点空白处收起下拉：透明遮罩，不拦截滚动/布局 -->
     <div v-if="openMenu" class="fixed inset-0 z-10" @mousedown="openMenu = null" />
   </div>
 </template>
+
+<style scoped>
+.start { container-type:inline-size }
+.composer {
+  border-color:#d2e3fa;
+  box-shadow:0 0 24px rgb(94 166 255 / 10%), 0 4px 12px rgb(37 93 155 / 4%);
+}
+.composer:focus-within {
+  border-color:#a9c9f3;
+  box-shadow:0 0 0 3px rgb(124 183 255 / 8%), 0 0 30px rgb(82 158 255 / 15%);
+}
+@media (prefers-reduced-motion:no-preference) {
+  .composer { transition:border-color 180ms,box-shadow 180ms }
+}
+@container (max-width:680px) {
+  .toolbar>div.relative { position:static }
+  .toolbar { position:relative }
+  .toolbar>div.relative>div { top:100%; left:4px; max-width:95% }
+}
+</style>

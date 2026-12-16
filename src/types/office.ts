@@ -8,7 +8,7 @@ export type OfficeMode = 'doc' | 'sheet' | 'slide'
 /** 文档窗口视图：首页（最近 / 收藏）或某个具体编辑器 */
 export type OfficeView = 'home' | OfficeMode
 
-/** 最近文件条目：每类文档目前只有一个实例，kind 即稳定键 */
+/** 最近文件和已打开标签均按 id 定位，kind 仅决定编辑器类型。 */
 export interface OfficeRecentEntry {
   /** 文档 id：草稿按 id 存，最近列表与编辑器用它定位同一份文件 */
   id: string

@@ -20,12 +20,13 @@ import { officeDraftKey } from '../../../services/officeDrafts'
 import OfficeAiPanel from './OfficeAiPanel.vue'
 import SheetFormulaBar from './SheetFormulaBar.vue'
 import SheetRibbon from './SheetRibbon.vue'
+import { isOfficeAgentBusy } from '../../../composables/useOfficeAgent'
 
-const CONTAINER_ID = 'univer-sheet-container'
-const props = defineProps<{ docId: string }>()
+const props = defineProps<{ docId: string; title: string }>()
+const CONTAINER_ID = `univer-sheet-${props.docId}`
 const SHEET_ID = `office-sheet-${props.docId}`
 const SHEET_DRAFT_KEY = officeDraftKey('sheet', props.docId)
-const SHEET_TITLE = '工作簿'
+const SHEET_TITLE = props.title
 
 interface SheetDraft {
   version: 1
@@ -50,14 +51,15 @@ function loadSheetDraft(): SheetDraft | null {
   }
 }
 
-function persistSheetDraft(values: unknown[][]): void {
+function persistSheetDraft(values: unknown[][]): boolean {
   try {
     localStorage.setItem(
       SHEET_DRAFT_KEY,
       JSON.stringify({ version: 1, values, updatedAt: Date.now() } satisfies SheetDraft),
     )
+    return true
   } catch {
-    // 配额 / 隐私模式：不阻塞编辑
+    return false
   }
 }
 
@@ -75,17 +77,38 @@ let syncTimer: ReturnType<typeof setTimeout> | null = null
 let unlistenSheet: (() => void) | null = null
 let commandDisposables: { dispose: () => void }[] = []
 let applyingRemote = false
+let targetSheetId: string | undefined
+let disposed = false
+
+async function prepareSheet() {
+  const sheet = currentSheet()
+  if (!sheet) throw new Error('请等待工作表加载完成')
+  targetSheetId = sheet.getSheetId()
+  await updateSheetSnapshot(SHEET_ID, sheet.getSheetName(), sheet.getDataRange().getValues() as unknown[][])
+}
 
 function currentSheet() {
   return univerAPI?.getActiveWorkbook()?.getActiveSheet() ?? null
 }
+
+function saveNow(exported = false): boolean {
+  const sheet = currentSheet()
+  const saved = !!sheet && persistSheetDraft(sheet.getDataRange().getValues() as unknown[][])
+    && touchRecent('sheet', SHEET_TITLE, props.docId, true)
+  if (saved) toast.success(exported ? '已导出 Excel 工作簿' : '工作簿已保存')
+  else toast.error('保存失败，请检查本地空间或导出文件')
+  return saved
+}
+defineExpose({ saveNow, hasChanges: () => !!syncTimer })
 
 function syncSheet(): void {
   if (applyingRemote) return
   const sheet = currentSheet()
   if (!sheet) return
   const values = sheet.getDataRange().getValues() as unknown[][]
-  void updateSheetSnapshot(SHEET_ID, sheet.getSheetName(), values).catch(() => undefined)
+  if (!isOfficeAgentBusy(SHEET_ID) || sheet.getSheetId() === targetSheetId) {
+    void updateSheetSnapshot(SHEET_ID, sheet.getSheetName(), values).catch(() => undefined)
+  }
   persistSheetDraft(values)
   touchRecent('sheet', SHEET_TITLE, props.docId)
 }
@@ -98,8 +121,11 @@ function scheduleSync(): void {
 
 function applyRemoteSheet(snapshot: SheetSnapshot): void {
   if (snapshot.sheetId !== SHEET_ID) return
-  const sheet = currentSheet()
-  if (!sheet) return
+  const sheet = targetSheetId ? univerAPI?.getActiveWorkbook()?.getSheetBySheetId(targetSheetId) : currentSheet()
+  if (!sheet || sheet.getSheetName() !== snapshot.sheetName) {
+    toast.warning('目标工作表已变更，未写入 AI 结果。请检查工作表后重试。')
+    return
+  }
   const current = sheet.getDataRange().getValues() as unknown[][]
   const rows = snapshot.values.length
   const cols = Math.max(1, ...snapshot.values.map((row) => row.length))
@@ -170,9 +196,8 @@ onMounted(async () => {
       sheet.getSheetName(),
       sheet.getDataRange().getValues() as unknown[][],
     ).catch(() => undefined)
+    if (disposed) return
     touchRecent('sheet', SHEET_TITLE, props.docId)
-    // 首次打开也落一份草稿：之后 AI 修改 / 撤销都有基线可恢复
-    persistSheetDraft(sheet.getDataRange().getValues() as unknown[][])
   }
 
   const active = univerAPI.getActiveWorkbook()
@@ -188,15 +213,23 @@ onMounted(async () => {
     ]
   }
   unlistenSheet = await onSheetUpdated(applyRemoteSheet)
+  if (disposed) unlistenSheet?.()
+  else window.addEventListener('beforeunload', flushSheet)
 })
 
-onBeforeUnmount(() => {
+function flushSheet() {
   // 卸载前的最后一次编辑可能还在防抖窗口里，先补一次同步再销毁实例
   if (syncTimer) {
     clearTimeout(syncTimer)
     syncTimer = null
     syncSheet()
   }
+}
+
+onBeforeUnmount(() => {
+  disposed = true
+  window.removeEventListener('beforeunload', flushSheet)
+  flushSheet()
   commandDisposables.forEach((item) => item.dispose())
   commandDisposables = []
   unlistenSheet?.()
@@ -224,8 +257,8 @@ async function exportXlsx(): Promise<void> {
     const blob = new Blob([data], {
       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     })
-    const saved = await saveBlob(blob, '工作簿.xlsx')
-    if (saved) toast.success('已导出 Excel 工作簿')
+    const saved = await saveBlob(blob, `${SHEET_TITLE}.xlsx`)
+    if (saved) saveNow(true)
   } catch (error) {
     toast.error(`导出失败：${error instanceof Error ? error.message : String(error)}`)
   } finally {
@@ -246,7 +279,7 @@ async function exportXlsx(): Promise<void> {
     />
 
     <div class="flex min-h-0 flex-1">
-      <OfficeAiPanel ref="aiPanelRef" mode="sheet" side="left" />
+      <OfficeAiPanel ref="aiPanelRef" :resource-id="SHEET_ID" :prepare-sheet="prepareSheet" mode="sheet" side="left" />
       <div class="flex min-h-0 min-w-0 flex-1 flex-col bg-white">
         <SheetFormulaBar :api="univerAPI" :tick="sheetTick" />
         <div :id="CONTAINER_ID" class="min-h-0 flex-1 overflow-hidden" />

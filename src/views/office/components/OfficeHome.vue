@@ -3,12 +3,21 @@
 // why: 进入独立窗口先看到「最近 / 收藏」而不是直接落到空白编辑器，
 // 三类文档与最近记录都在这一页完成选择。
 import { computed, ref } from 'vue'
-import { Clock3, FileText, FolderOpen, Presentation, Search, Star, Table2 } from 'lucide-vue-next'
+import { Clock3, FileText, FolderOpen, Presentation, Search, Star, Table2, X } from 'lucide-vue-next'
+import { useDialog } from 'naive-ui'
 import type { Component } from 'vue'
-import { officeRecentEntries, toggleRecentStar } from '../../../services/officeRecent'
+import { officeRecentEntries, removeRecent, toggleRecentStar } from '../../../services/officeRecent'
 import type { OfficeMode } from '../../../types/office'
 
 const filter = defineModel<'recent' | 'starred'>('filter', { required: true })
+const dialog = useDialog()
+function forget(id: string, title: string) {
+  dialog.warning({
+    title: '从最近使用移除？',
+    content: `「${title}」将从工作台、最近使用和收藏中移除。本地导出的文件不会删除。`,
+    positiveText: '移除', negativeText: '取消', onPositiveClick: () => removeRecent(id),
+  })
+}
 const emit = defineEmits<{ create: [kind: OfficeMode]; open: [kind: OfficeMode, id: string]; import: [] }>()
 
 interface KindMeta {
@@ -122,7 +131,7 @@ function formatUpdatedAt(timestamp: number): string {
       </header>
 
       <!-- 新建卡片：三类文档各自独立入口 -->
-      <div class="mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      <div class="mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <button
           v-for="kind in cards"
           :key="kind"
@@ -228,6 +237,7 @@ function formatUpdatedAt(timestamp: number): string {
           >
             <Star class="h-4 w-4" :fill="entry.starred ? 'currentColor' : 'none'" />
           </button>
+          <button v-if="filter === 'recent'" class="cursor-pointer rounded-md p-1.5 text-neutral-500 opacity-0 group-hover:opacity-100 hover:bg-surface-active focus:opacity-100" title="从最近使用移除" @click="forget(entry.id, entry.title)"><X class="size-4" /></button>
         </div>
       </div>
 
@@ -236,7 +246,7 @@ function formatUpdatedAt(timestamp: number): string {
         <FileText class="h-10 w-10 text-neutral-300" />
         <p class="text-caption text-neutral-400">{{ emptyText }}</p>
         <p v-if="filter === 'recent' && !query" class="text-micro text-neutral-400">
-          点上方卡片新建文档；最近文件在下面继续编辑。
+          新建文件后，点击保存或按 Ctrl+S，即可在这里继续编辑。
         </p>
       </div>
     </div>

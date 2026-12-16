@@ -1,9 +1,10 @@
 <script setup lang="ts">
-// 设置左菜单：只保留已实现的分区（Agent 管理 / MCP / Skills / 浏览器操作 / 知识库）。
+// 设置左菜单：只保留已实现的分区。
 import {
-  Bot,
   BookOpen,
+  Bot,
   Globe,
+  PanelsTopLeft,
   Plug,
   Sparkles,
 } from 'lucide-vue-next'
@@ -20,6 +21,7 @@ const props = defineProps<{ activeSection: SettingsSectionId }>()
 const emit = defineEmits<{ 'update:activeSection': [value: SettingsSectionId] }>()
 
 const entries: MenuEntry[] = [
+  { id: 'workspace', label: '工作区偏好', icon: PanelsTopLeft },
   { id: 'agent', label: 'Agent 管理', icon: Bot },
   { id: 'mcp', label: 'MCP', icon: Plug },
   { id: 'skills', label: 'Skills', icon: Sparkles },

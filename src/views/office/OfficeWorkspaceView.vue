@@ -1,162 +1,215 @@
 <script setup lang="ts">
-// 独立文档创作窗口：顶部窗口栏 + 左侧导航 + 主工作区（首页 / 编辑器）+ Lightr Agent 面板。
-// 同一 SFC 服务 /office-window（桌面独立窗口）与 /office（浏览器回退）。
-import { computed, defineAsyncComponent, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
-import { ArrowLeft, FileText } from 'lucide-vue-next'
+import { defineAsyncComponent, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref } from 'vue'
+import { FileText, House, Plus, Presentation, Save, Table2, X } from 'lucide-vue-next'
+import { NDropdown, useDialog, useMessage } from 'naive-ui'
+import WorkbenchMenu from '../../components/WorkbenchMenu.vue'
 import WindowControls from '../coding/components/WindowControls.vue'
 import OfficeSidebar from './components/OfficeSidebar.vue'
 import OfficeHome from './components/OfficeHome.vue'
 import WordEditor from './components/WordEditor.vue'
+import { useOfficeNavigation } from '../../composables/useOfficeNavigation'
+import { openDocx, type ImportedDocx } from '../../services/openDocx'
+import { isListed, officeRecentEntries, OFFICE_KIND_TITLES } from '../../services/officeRecent'
+import { createId } from '../../utils/id'
+import { getAppWindow } from '../../utils/window'
+import { officeDraftKey, readOfficeDraft } from '../../services/officeDrafts'
+import { isOfficeAgentBusy } from '../../composables/useOfficeAgent'
+import type { OfficeMode } from '../../types/office'
 
-// Univer / Konva 体积大，只有切到对应模式时才加载。
 const SheetEditor = defineAsyncComponent(() => import('./components/SheetEditor.vue'))
 const SlideEditor = defineAsyncComponent(() => import('./components/SlideEditor.vue'))
-import { getAppWindow } from '../../utils/window'
-import { openDocx, type ImportedDocx } from '../../services/openDocx'
-import { useMessage } from 'naive-ui'
-import { createRecentEntry, officeRecentEntries, OFFICE_KIND_TITLES } from '../../services/officeRecent'
-import type { OfficeMode, OfficeView } from '../../types/office'
-
-const router = useRouter()
 const message = useMessage()
-const appWindow = getAppWindow()
-const view = ref<OfficeView>('home')
+const dialog = useDialog()
+interface EditorActions { saveNow: () => boolean; hasChanges?: () => boolean }
+const editors = new Map<string, EditorActions>()
+function register(id: string, editor: unknown) {
+  if (editor && typeof editor === 'object' && 'saveNow' in editor && typeof editor.saveNow === 'function') {
+    editors.set(id, editor as EditorActions)
+  } else editors.delete(id)
+}
+function save(id: string) {
+  const editor = editors.get(id)
+  if (!editor) message.info('编辑器正在加载，请稍后保存')
+  return editor?.saveNow() ?? false
+}
 const filter = ref<'recent' | 'starred'>('recent')
-/** 文档标题由编辑器回传，显示在窗口栏（仿 Office 标题栏） */
-const docTitle = ref('')
-/** 当前打开的文档：首页卡片每次新建一个 id，最近列表打开自己的 id */
-const activeDoc = ref<{ kind: OfficeMode; id: string } | null>(null)
+interface Tab { id: string; kind: OfficeMode; title: string; imported?: ImportedDocx }
+const created = new Set<string>()
+const tabs = ref<Tab[]>([])
+const active = ref('')
+const strip = ref<HTMLElement>()
+const icons = { doc: FileText, sheet: Table2, slide: Presentation }
+const options = [
+  { key: 'doc', label: '新建文档' }, { key: 'sheet', label: '新建表格' },
+  { key: 'slide', label: '新建演示' }, { key: 'import', label: '打开 Word 文档…' },
+]
 
-const activeTitle = computed(() => {
-  if (!activeDoc.value) return ''
-  const entry = officeRecentEntries.value.find((item) => item.id === activeDoc.value?.id)
-  return entry?.title ?? OFFICE_KIND_TITLES[activeDoc.value.kind]
+function select(id: string) {
+  active.value = id
+  void nextTick(() => strip.value?.querySelector('.selected')?.scrollIntoView({ inline: 'nearest', block: 'nearest' }))
+}
+
+function openDocument(kind: OfficeMode, id: string, imported?: ImportedDocx, title?: string) {
+  if (!tabs.value.some(tab => tab.id === id)) {
+    const entry = officeRecentEntries.value.find(item => item.id === id)
+    if (!entry) created.add(id)
+    tabs.value.push({ kind, id, imported, title: entry?.title || imported?.title || title || OFFICE_KIND_TITLES[kind] })
+  }
+  select(id)
+}
+
+useOfficeNavigation(id => {
+  const entry = tabs.value.find(tab => tab.id === id) ?? officeRecentEntries.value.find(item => item.id === id)
+  if (entry) openDocument(entry.kind, id)
+  else message.warning('最近记录已失效，请从文档首页重新打开')
 })
 
-function goHome(): void {
-  void router.push('/')
+function createDocument(kind: OfficeMode) {
+  const base = OFFICE_KIND_TITLES[kind]
+  const names = new Set([...tabs.value, ...officeRecentEntries.value].map(item => item.title))
+  let title = base
+  for (let n = 2; names.has(title); n++) title = `${base} ${n}`
+  openDocument(kind, createId(kind), undefined, title)
 }
 
-/** 首页卡片：每次都新建一份空文档（不被上一次编辑的草稿顶掉） */
-function createDocument(kind: OfficeMode): void {
-  const id = createRecentEntry(kind, OFFICE_KIND_TITLES[kind])
-  if (kind === 'doc') {
-    pendingImport.value = null
-    // 清掉上一份文档的标题，避免新建文档继承旧标题
-    docTitle.value = ''
-  }
-  activeDoc.value = { kind, id }
-  view.value = kind
-}
-
-/** 最近文件：打开记录里的那份文档 */
-function openDocument(kind: OfficeMode, id: string): void {
-  if (!id) return
-  if (kind === 'doc') {
-    pendingImport.value = null
-    // 先清空标题；WordEditor 会按该文档的草稿重新设置
-    docTitle.value = ''
-  }
-  activeDoc.value = { kind, id }
-  view.value = kind
-}
-
-function activeId(kind: OfficeMode): string {
-  return activeDoc.value?.kind === kind ? activeDoc.value.id : ''
-}
-
-// 侧栏直接切 view（没有经过卡片）时，补一个新建文档，保证编辑器拿到 docId
-watch(
-  view,
-  (next) => {
-    if (next === 'home') return
-    if (activeDoc.value?.kind !== next) createDocument(next)
-  },
-  { flush: 'sync' },
-)
-
-/** 首页「打开本地文件」：先选文件解析，再切进文档编辑器 */
-const pendingImport = ref<ImportedDocx | null>(null)
-async function importFromHome(): Promise<void> {
+async function importWord() {
   try {
     const loaded = await openDocx()
-    if (!loaded) return
-    const id = createRecentEntry('doc', loaded.title)
-    activeDoc.value = { kind: 'doc', id }
-    pendingImport.value = loaded
-    docTitle.value = loaded.title
-    view.value = 'doc'
+    if (loaded) openDocument('doc', createId('doc'), loaded)
   } catch (error) {
-    message.error(`导入失败：${error instanceof Error ? error.message : String(error)}`)
+    message.error(`导入失败：${String(error)}`)
   }
 }
+
+function busy(tab: Tab) {
+  return isOfficeAgentBusy(`office-${tab.kind}-${tab.id}`)
+}
+
+function needsSave(tab: Tab) {
+  return created.has(tab.id) && !isListed(tab.id) && !!(tab.imported || editors.get(tab.id)?.hasChanges?.() || readOfficeDraft(tab.kind, tab.id))
+}
+
+let unlistenClose: (() => void) | undefined
+let prompting = false
+onMounted(async () => {
+  const win = getAppWindow()
+  if (win?.label !== 'office-window') return
+  unlistenClose = await win.onCloseRequested(event => {
+    const drafts = tabs.value.filter(needsSave)
+    if (!drafts.length) return
+    event.preventDefault()
+    if (prompting) return
+    prompting = true
+    dialog.warning({
+      title: `有 ${drafts.length} 个文件尚未保存`, content: '关闭窗口前要保存到最近使用吗？',
+      positiveText: '全部保存并关闭', negativeText: '不保存',
+      onPositiveClick: async () => {
+        if (!drafts.every(tab => save(tab.id))) return false
+        await win.close()
+      },
+      onNegativeClick: async () => {
+        for (const tab of drafts) {
+          const index = tabs.value.indexOf(tab)
+          if (index !== -1) tabs.value.splice(index, 1)
+        }
+        await nextTick()
+        for (const tab of drafts) localStorage.removeItem(officeDraftKey(tab.kind, tab.id))
+        await win.close()
+      },
+      onAfterLeave: () => { prompting = false },
+    })
+  })
+})
+onUnmounted(() => unlistenClose?.())
+
+function closeTab(tab: Tab, index: number) {
+  if (busy(tab)) return message.info('请先停止此标签的 AI 任务，或等待任务完成')
+  function close(discard = false) {
+    created.delete(tab.id)
+    tabs.value.splice(index, 1)
+    if (active.value === tab.id) select((tabs.value[index] ?? tabs.value[index - 1])?.id ?? '')
+    if (discard) void nextTick(() => localStorage.removeItem(officeDraftKey(tab.kind, tab.id)))
+  }
+  if (needsSave(tab)) {
+    dialog.warning({
+      title: `保存「${tab.title}」？`, content: '保存后可从最近使用中重新打开。',
+      positiveText: '保存并关闭', negativeText: '不保存',
+      onPositiveClick: () => { if (!save(tab.id)) return false; close() },
+      onNegativeClick: () => close(true),
+    })
+  } else close()
+}
+
+function shortcut(event: KeyboardEvent) {
+  if (!(event.ctrlKey || event.metaKey) || event.altKey || event.defaultPrevented) return
+  const index = tabs.value.findIndex(tab => tab.id === active.value)
+  if (event.key.toLowerCase() === 'n') createDocument('doc')
+  else if (event.key.toLowerCase() === 's' && index >= 0) save(active.value)
+  else if (event.key.toLowerCase() === 'w' && index >= 0) closeTab(tabs.value[index]!, index)
+  else if (event.key === 'Tab' && tabs.value.length) {
+    const offset = event.shiftKey ? -1 : 1
+    select(tabs.value[(Math.max(index, 0) + offset + tabs.value.length) % tabs.value.length]!.id)
+  } else return
+  event.preventDefault()
+}
+const visible = ref(true)
+onActivated(() => {
+  visible.value = true
+  window.addEventListener('keydown', shortcut)
+})
+onDeactivated(() => {
+  visible.value = false
+  window.removeEventListener('keydown', shortcut)
+})
+onUnmounted(() => window.removeEventListener('keydown', shortcut))
 </script>
 
 <template>
   <div class="flex h-full flex-col bg-surface-app">
-    <header
-      data-drag-region
-      class="flex h-12 shrink-0 items-center gap-2 border-b border-line bg-surface-raised pr-2 pl-3"
-    >
-      <button
-        v-if="view !== 'home'"
-        class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-surface-hover hover:text-neutral-700"
-        title="返回最近文件"
-        data-no-drag
-        @click="view = 'home'"
-      >
-        <ArrowLeft class="h-4 w-4" />
+    <header data-drag-region class="flex h-11 shrink-0 items-center gap-1 border-b border-line bg-surface-panel px-2">
+      <WorkbenchMenu />
+      <button data-no-drag class="tab" :class="{ selected: !active }" title="文档首页" @click="select('')">
+        <House class="size-4" />文档首页
       </button>
-      <button
-        v-else-if="!appWindow"
-        class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-surface-hover hover:text-neutral-700"
-        title="返回首页"
-        data-no-drag
-        @click="goHome"
-      >
-        <ArrowLeft class="h-4 w-4" />
-      </button>
-      <FileText class="h-4 w-4 shrink-0 text-neutral-500" />
-      <h1 class="shrink-0 text-title font-semibold text-neutral-900">文档创作</h1>
-      <span
-        v-if="view === 'doc' && docTitle"
-        class="min-w-0 truncate text-caption text-neutral-500"
-      >
-        · {{ docTitle }}
-      </span>
-      <span v-else-if="view === 'sheet'" class="text-caption text-neutral-500">
-        · {{ activeTitle || '未命名表格' }}
-      </span>
-      <span v-else-if="view === 'slide'" class="text-caption text-neutral-500">
-        · {{ activeTitle || '未命名演示' }}
-      </span>
-      <span v-else class="text-caption text-neutral-500">AI Office</span>
-      <span class="flex-1" />
+      <div ref="strip" data-no-drag class="flex min-w-0 gap-1 overflow-x-auto [scrollbar-width:thin]">
+        <div v-for="(tab, i) in tabs" :key="tab.id" class="tab" :class="{ selected: active === tab.id }"
+          @auxclick.middle.prevent="closeTab(tab, i)">
+          <button class="flex min-w-0 flex-1 cursor-pointer items-center gap-2" :aria-pressed="active === tab.id"
+            :title="tab.title" @click="select(tab.id)">
+            <component :is="icons[tab.kind]" class="size-4 shrink-0" />
+            <span class="truncate">{{ tab.title || OFFICE_KIND_TITLES[tab.kind] }}</span>
+            <span v-if="!isListed(tab.id)" class="size-1.5 shrink-0 rounded-full bg-neutral-400" title="尚未保存到最近使用" />
+            <span v-if="busy(tab)" class="size-2 shrink-0 rounded-full bg-emerald-600" title="AI 工作中" />
+          </button>
+          <button class="cursor-pointer rounded p-1 hover:bg-neutral-200" :aria-label="`关闭 ${tab.title}`" @click="closeTab(tab, i)"><X class="size-3.5" /></button>
+        </div>
+      </div>
+      <NDropdown trigger="click" :options="options" @select="key => key === 'import' ? importWord() : createDocument(key)">
+        <button data-no-drag title="新建标签" class="shrink-0 cursor-pointer rounded-lg p-2 hover:bg-surface-hover"><Plus class="size-4" /></button>
+      </NDropdown>
+      <span class="min-w-10 flex-1" />
+      <button v-if="active" data-no-drag class="flex shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2 py-1.5 text-body-sm hover:bg-surface-hover" title="保存到最近使用 (Ctrl+S)" @click="save(active)"><Save class="size-4" />保存</button>
       <WindowControls />
     </header>
-
-    <div class="flex min-h-0 flex-1">
-      <!-- 文档 / 表格 / 演示编辑页仿 Office：不显示文件侧栏，AI 面板在编辑器内部 -->
-      <OfficeSidebar v-if="view === 'home'" v-model:view="view" v-model:filter="filter" />
+    <div v-if="!active" class="flex min-h-0 flex-1">
+      <OfficeSidebar view="home" v-model:filter="filter" @update:view="kind => kind !== 'home' && createDocument(kind)" />
       <main class="flex min-h-0 min-w-0 flex-1 flex-col">
-        <OfficeHome
-          v-if="view === 'home'"
-          v-model:filter="filter"
-          @create="createDocument"
-          @open="openDocument"
-          @import="importFromHome"
-        />
-        <WordEditor
-          v-else-if="view === 'doc'"
-          :doc-id="activeId('doc')"
-          v-model:title="docTitle"
-          :initial-import="pendingImport"
-          @home="view = 'home'; pendingImport = null"
-        />
-        <SheetEditor v-else-if="view === 'sheet'" :doc-id="activeId('sheet')" />
-        <SlideEditor v-else-if="view === 'slide'" :doc-id="activeId('slide')" />
+        <OfficeHome v-model:filter="filter" @create="createDocument" @open="openDocument" @import="importWord" />
       </main>
     </div>
+    <!-- Preserve undo history, selection and the per-tab Agent while another tab is in front. -->
+    <main v-for="tab in tabs" v-show="tab.id === active" :key="tab.id" :inert="tab.id !== active" class="flex min-h-0 flex-1 flex-col">
+      <WordEditor v-if="tab.kind === 'doc'" :ref="el => register(tab.id, el)" v-model:title="tab.title" :active="visible && tab.id === active" :doc-id="tab.id"
+        :initial-import="tab.imported" @home="select('')" @import="importWord" />
+      <SheetEditor v-else-if="tab.kind === 'sheet'" :ref="el => register(tab.id, el)" :doc-id="tab.id" :title="tab.title" />
+      <SlideEditor v-else :ref="el => register(tab.id, el)" :active="visible && tab.id === active" :doc-id="tab.id" :title="tab.title" />
+    </main>
   </div>
 </template>
+
+<style scoped>
+.tab { display:flex; align-items:center; flex:none; gap:8px; height:32px; padding:0 10px; border-radius:7px; color:#626262; font-size:13px; cursor:pointer }
+div.tab { width:clamp(136px,15vw,204px); padding-right:5px }
+.tab:hover { background:#eaeaea }
+.tab.selected { background:white; color:#171717; box-shadow:0 1px 3px #17171712,inset 0 0 0 1px #1717170c }
+</style>
