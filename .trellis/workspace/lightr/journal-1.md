@@ -342,3 +342,25 @@
 ### Status
 
 [OK] **Completed**
+
+
+## Session 15: Git 变更列表与独立对比窗口
+<!-- trellis-session: v=2 fp=2252a50cbf9f6f23 -->
+
+**Date**: 2026-12-16
+**Task**: Git 变更列表与独立对比窗口
+**Branch**: `feature/lightr-agent-confirm-mode`
+
+### Summary
+
+实现默认平铺和目录树切换、独立浅色对比窗口、从 HEAD 按块恢复及冲突保护。前端构建、Rust 检查和针对性测试通过，桌面交互未手动验证。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `8cf5421` | feat(git): 支持变更列表、独立差异对比窗口和按块恢复 |
+
+### Status
+
+[OK] **Completed**

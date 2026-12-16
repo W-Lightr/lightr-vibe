@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 14
+- **Total Sessions**: 15
 - **Last Active**: 2026-12-16
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~344 | Active |
+| `journal-1.md` | ~366 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 15 | 2026-12-16 | Git 变更列表与独立对比窗口 | `8cf5421` | `feature/lightr-agent-confirm-mode` |
 | 14 | 2026-12-16 | 编码工作区首页与混合工作台收尾 | `0be94d5` | `feature/lightr-agent-confirm-mode` |
 | 13 | 2026-12-03 | browser act/eval 收尾 | `f6f9580` | `feat/skills-mcp-management` |
 | 12 | 2026-11-26 | 内置浏览器表面：原生子 webview 与右栏页签 | `4468ce1` | `feat/skills-mcp-management` |
