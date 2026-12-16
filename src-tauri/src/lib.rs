@@ -100,6 +100,8 @@ pub fn run() {
             fonts::system_list_fonts,
             window_apply_rounded,
             agent::agent_detect,
+            agent::npm::agent_npm_status,
+            agent::npm::agent_npm_install,
             agent::agent_read_config,
             agent::agent_write_config,
             agent::agent_read_env_file,

@@ -14,6 +14,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crate::agent_type::AgentType;
 use crate::engine::{self, AcpAgentMeta};
 use tauri::Manager;
+pub mod npm;
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -138,7 +139,7 @@ impl RunError {
 }
 
 /// 带超时执行命令：独立线程读管道避免输出撑满管道死锁；超时 kill 子进程。
-fn run_with_timeout(mut cmd: Command) -> Result<CmdOutput, RunError> {
+fn run_with_timeout(mut cmd: Command, timeout: Duration) -> Result<CmdOutput, RunError> {
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(Stdio::null());
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
@@ -150,7 +151,7 @@ fn run_with_timeout(mut cmd: Command) -> Result<CmdOutput, RunError> {
     let stdout_reader = std::thread::spawn(move || read_all(stdout_handle));
     let stderr_reader = std::thread::spawn(move || read_all(stderr_handle));
 
-    let deadline = Instant::now() + CMD_TIMEOUT;
+    let deadline = Instant::now() + timeout;
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
@@ -201,14 +202,14 @@ fn run_engine(
     let bin = resolved_bin.unwrap_or(meta.launch.bin_candidates[0]);
     let mut direct = Command::new(bin);
     direct.args(args);
-    match run_with_timeout(direct) {
+    match run_with_timeout(direct, CMD_TIMEOUT) {
         Ok(out) => Ok(out),
         Err(RunError::Spawn(msg)) => {
             #[cfg(windows)]
             {
                 let mut wrapped = Command::new("cmd");
                 wrapped.arg("/C").arg(bin).args(args);
-                run_with_timeout(wrapped).map_err(|fallback| {
+                run_with_timeout(wrapped, CMD_TIMEOUT).map_err(|fallback| {
                     RunError::Other(format!(
                         "{}；cmd /C 回退亦失败: {}",
                         msg,

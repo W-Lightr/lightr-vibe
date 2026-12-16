@@ -3,10 +3,11 @@
 // 配置卡片编排；未安装/检测失败显示安装引导分支，浏览器 mock 显示提示条（PRD R3）。
 import { computed } from 'vue'
 import { useMessage } from 'naive-ui'
-import { Info, Terminal } from 'lucide-vue-next'
+import { Info } from 'lucide-vue-next'
 // lobehub opencode 图标（currentColor 内联 SVG）
 import opencodeIcon from '@lobehub/icons-static-svg/icons/opencode.svg?raw'
 import { useAgentStore } from '../../../stores/agent'
+import AgentInstaller from './AgentInstaller.vue'
 import PrecheckPanel from './PrecheckPanel.vue'
 import ModelConfigCard from './ModelConfigCard.vue'
 import PermissionCard from './PermissionCard.vue'
@@ -16,7 +17,6 @@ const agentStore = useAgentStore()
 const message = useMessage()
 
 const detect = computed(() => agentStore.detectResult)
-const notInstalled = computed(() => !!detect.value && !detect.value.installed)
 
 /** 配置编辑区可见：已安装且配置文件可读（未安装/无文件走引导分支，PRD R3） */
 const configReady = computed(
@@ -72,29 +72,10 @@ function onToggleEnabled() {
       </button>
     </div>
 
-    <!-- 未检测：占位空态 -->
-    <div
-      v-if="!detect && !agentStore.detecting"
-      class="rounded-md border border-dashed border-line bg-white px-3 py-6 text-center text-body-sm text-neutral-500"
-    >
-      尚未检测，点击预检面板的「诊断」开始。
-    </div>
+    <AgentInstaller engine-id="open_code" />
+    <PrecheckPanel />
 
-    <!-- 未安装引导（PRD R3：不显示配置编辑区） -->
-    <div v-else-if="notInstalled" class="card-surface p-4">
-      <div class="flex items-center gap-2 text-body font-medium text-neutral-800">
-        <Terminal class="h-4 w-4 text-neutral-500" />
-        未检测到 OpenCode
-      </div>
-      <p class="mt-2 text-body-sm text-neutral-700">请先安装 OpenCode 并确保其在 PATH 中，再回到本页重新检测：</p>
-      <pre class="mt-2 rounded-md bg-neutral-100 p-2 font-mono text-caption text-neutral-700">npm install -g opencode-ai</pre>
-      <p v-if="detect?.detail" class="mt-2 text-caption text-neutral-500">检测明细：{{ detect.detail }}</p>
-    </div>
-
-    <template v-else>
-      <!-- 预检面板 -->
-      <PrecheckPanel />
-
+    <template v-if="detect?.installed">
       <!-- 配置文件缺失/解析失败：引导分支（检测进行中不渲染，避免空盒闪现） -->
       <div
         v-if="!configReady && !agentStore.detecting"

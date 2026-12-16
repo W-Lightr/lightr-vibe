@@ -34,7 +34,7 @@ const FALLBACK_AGENTS: AcpAgentInfo[] = [
   {
     agentType: 'claude_code',
     name: 'Claude Code',
-    description: 'Anthropic Claude 的 ACP 适配器（用户自装 claude-agent-acp）',
+    description: 'Anthropic Claude 的 ACP 适配器（claude-agent-acp）',
     enabled: true,
     sortOrder: 1,
     available: false,
@@ -43,7 +43,7 @@ const FALLBACK_AGENTS: AcpAgentInfo[] = [
   {
     agentType: 'codex',
     name: 'Codex CLI',
-    description: 'OpenAI Codex 的 ACP 适配器（用户自装 codex-acp）',
+    description: 'OpenAI Codex 的 ACP 适配器（codex-acp）',
     enabled: true,
     sortOrder: 2,
     available: false,
@@ -117,6 +117,9 @@ export const useEngineStore = defineStore('engine', () => {
   async function refresh(): Promise<void> {
     await load()
   }
+
+  // 设置窗口完成安装后，主窗口的引擎选择器也要更新。
+  if (isTauri()) void engineService.onInstalled(refresh).catch(() => undefined)
 
   /** 设置默认引擎（写 settings.json；成功后更新内存态） */
   async function setDefaultEngine(engineId: EngineWire): Promise<void> {

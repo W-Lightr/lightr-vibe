@@ -1,5 +1,5 @@
 // Agent 管理 store：检测状态、预检项、OpenCode 配置缓存、环境变量与写锁。
-// 唯一数据入口是 opencodeService（Tauri/mock 双通道），组件不直接调 service。
+// 检测、配置与安装分别通过 opencodeService 和 engineService 访问桌面端。
 // 写锁 writing：防止并发保存互相覆盖（PRD R7 并发保护）。
 
 import { defineStore } from 'pinia'
@@ -13,7 +13,8 @@ import type {
   PrecheckItem,
 } from '../types/agent'
 import { PERMISSION_KEYS } from '../types/agent'
-import type { EngineWire } from '../types/engine'
+import type { AgentNpmStatus, EngineWire } from '../types/engine'
+import { engineService } from '../services/engineService'
 import { DEFAULT_ENGINE_WIRE } from '../types/engine'
 import { normalizeConfig, opencodeService } from '../services/opencodeService'
 import { patchConfig, type ConfigEdit } from '../utils/jsonc'
@@ -25,6 +26,52 @@ export type SaveError = { kind: 'conflict' } | { kind: 'error'; message: string 
 export const useAgentStore = defineStore('agent', () => {
   // ---- 检测状态（按引擎 wire 键；设计 D3：调用点按 engineId 取）----
   const detecting = ref(false)
+  const installing = ref<EngineWire | null>(null)
+  const npmStates = ref<Partial<Record<EngineWire, AgentNpmStatus>>>({})
+  const npmChecking = ref<Partial<Record<EngineWire, boolean>>>({})
+  const installFeedback = ref<Partial<Record<EngineWire, { ok: boolean; text: string }>>>({})
+
+  async function checkNpm(target: EngineWire, recheck = false) {
+    if (npmChecking.value[target] || installing.value === target) return
+    npmChecking.value[target] = true
+    if (recheck) delete installFeedback.value[target]
+    try {
+      npmStates.value[target] = await engineService.npmStatus(target)
+      if (recheck) await runDetect(target)
+    } catch (error) {
+      npmStates.value[target] = { node: null, npm: null, packages: [], problem: String(error) }
+    } finally {
+      npmChecking.value[target] = false
+    }
+  }
+
+  async function installAgent(target: EngineWire) {
+    if (installing.value || npmChecking.value[target] || detecting.value) return
+    installing.value = target
+    const action = npmStates.value[target]?.packages.every((pkg) => pkg.version) ? '更新' : '安装'
+    delete installFeedback.value[target]
+    try {
+      const installed = await engineService.install(target)
+      npmStates.value[target] = installed
+      await runDetect(target)
+      if (activeEngineId.value === target && target === 'open_code') await loadSupporting(target)
+      const result = detectResults.value[target]
+      const expected = installed.packages[installed.packages.length - 1]?.version
+      const ok = result.installed && result.acpOk && !!result.version
+      const mismatch = ok && expected && expected !== result.version
+      installFeedback.value[target] = {
+        ok: ok && !mismatch,
+        text: mismatch
+          ? `npm 已${action}至 v${expected}，当前命令仍为 v${result.version}。请检查 PATH 中的同名命令。`
+          : ok ? `${action}完成，ACP 检测通过。新建或重连会话后生效。`
+            : `npm 已${action}，但引擎预检未通过。请检查下方诊断结果。`,
+      }
+    } catch (error) {
+      installFeedback.value[target] = { ok: false, text: String(error) }
+    } finally {
+      installing.value = null
+    }
+  }
   /** 每个引擎独立的检测结果（键 = wire） */
   const detectResults = ref<Record<string, DetectResult>>({})
   /** 正在检测的引擎 wire；null = 未在检测（列表徽章据此只点亮自己那一行） */
@@ -108,7 +155,8 @@ export const useAgentStore = defineStore('agent', () => {
         detail: d.acpOk ? 'ACP 能力探测通过（仅探测，未启动服务）' : 'ACP 能力探测失败',
       },
     ]
-    return isLightrAgent ? rows.filter((row) => row.id !== 'platform') : rows
+    if (isLightrAgent) return rows.filter((row) => row.id !== 'platform')
+    return activeEngineId.value === 'open_code' ? rows : rows.filter((row) => row.id !== 'config')
   })
 
   /**
@@ -332,6 +380,12 @@ export const useAgentStore = defineStore('agent', () => {
 
   return {
     detecting,
+    installing,
+    npmStates,
+    npmChecking,
+    installFeedback,
+    checkNpm,
+    installAgent,
     detectingEngineId,
     checkedThisSession,
     detectResult,

@@ -3,7 +3,7 @@
 // 组件/store 不直接 invoke；默认引擎持久化到 ~/.lightr-vibe/lightr-vibe/settings.json。
 
 import { invoke } from '@tauri-apps/api/core'
-import type { AcpAgentInfo, EngineWire } from '../types/engine'
+import type { AcpAgentInfo, AgentNpmStatus, EngineWire } from '../types/engine'
 import { BUILTIN_ENGINE_WIRES, DEFAULT_ENGINE_WIRE } from '../types/engine'
 import { isTauri } from '../utils/isTauri'
 
@@ -35,7 +35,7 @@ function mockList(): AcpAgentInfo[] {
     {
       agentType: 'claude_code',
       name: 'Claude Code',
-      description: 'Anthropic Claude 的 ACP 适配器（用户自装 claude-agent-acp）',
+      description: 'Anthropic Claude 的 ACP 适配器（claude-agent-acp）',
       enabled: true,
       sortOrder: 1,
       available: false,
@@ -44,7 +44,7 @@ function mockList(): AcpAgentInfo[] {
     {
       agentType: 'codex',
       name: 'Codex CLI',
-      description: 'OpenAI Codex 的 ACP 适配器（用户自装 codex-acp）',
+      description: 'OpenAI Codex 的 ACP 适配器（codex-acp）',
       enabled: true,
       sortOrder: 2,
       available: false,
@@ -57,6 +57,21 @@ function mockList(): AcpAgentInfo[] {
 let mockDefaultEngineId: EngineWire = 'lightr_agent'
 
 export const engineService = {
+  async npmStatus(engineId: EngineWire): Promise<AgentNpmStatus> {
+    if (!isTauri()) return { node: null, npm: null, packages: [], problem: '请在桌面端检测 Node.js 并安装或更新。' }
+    return invoke('agent_npm_status', { engineId })
+  },
+
+  async install(engineId: EngineWire): Promise<AgentNpmStatus> {
+    if (!isTauri()) throw new Error('仅桌面端支持安装')
+    return invoke('agent_npm_install', { engineId })
+  },
+
+  async onInstalled(refresh: () => void) {
+    const { listen } = await import('@tauri-apps/api/event')
+    return listen('agent://installed', refresh)
+  },
+
   /** 列出所有内置引擎（含可用性） */
   async list(): Promise<AcpAgentInfo[]> {
     if (!isTauri()) return mockList()

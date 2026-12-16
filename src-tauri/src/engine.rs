@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::Mutex;
 use tauri::Manager;
 
 use crate::agent_type::{AgentType, BUILTIN_AGENT_TYPES};
@@ -123,7 +123,7 @@ const OPENCODE_META: AcpAgentMeta = AcpAgentMeta {
 const CLAUDE_CODE_META: AcpAgentMeta = AcpAgentMeta {
     agent_type: AgentType::ClaudeCode,
     name: "Claude Code",
-    description: "Anthropic Claude 的 ACP 适配器（用户自装 claude-agent-acp）",
+    description: "Anthropic Claude 的 ACP 适配器（claude-agent-acp）",
     sort_order: 0,
     launch: LaunchSpec {
         // npm 全局装的适配器命令在 Windows 上是 .cmd/.ps1 shim（无裸名/无 .exe）
@@ -154,7 +154,7 @@ const CLAUDE_CODE_META: AcpAgentMeta = AcpAgentMeta {
 const CODEX_META: AcpAgentMeta = AcpAgentMeta {
     agent_type: AgentType::Codex,
     name: "Codex CLI",
-    description: "OpenAI Codex 的 ACP 适配器（用户自装 codex-acp）",
+    description: "OpenAI Codex 的 ACP 适配器（codex-acp）",
     sort_order: 0,
     launch: LaunchSpec {
         bin_candidates: if cfg!(windows) {
@@ -360,42 +360,23 @@ fn npm_bin_dir_from_prefix(prefix: &str, windows: bool) -> PathBuf {
     }
 }
 
-/// 解析 npm 全局 bin 目录：跑 `npm prefix -g` 取前缀 → `<prefix>`（Windows）
-/// 或 `<prefix>/bin`（类 Unix）。**进程内只查一次**（acp_list_agents / agent_detect /
-/// resolve_spawn 三处都可能触发）；失败同样缓存 None，避免每次调用都起一次 npm。
-/// 失败返回 None（不报错，交由上层报未安装）。**纯解析，不做任何下载/安装**（AC11）。
-fn resolve_npm_global_bin_dir() -> Option<PathBuf> {
-    static NPM_BIN_DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
-    NPM_BIN_DIR
-        .get_or_init(resolve_npm_global_bin_dir_uncached)
-        .clone()
+// 启动探测只查询一次，设置页重新检测 Node 或完成安装后主动刷新。
+static NPM_BIN_DIR: Mutex<Option<Option<PathBuf>>> = Mutex::new(None);
+
+pub(crate) fn refresh_npm_bin(prefix: &str) {
+    let mut cached = NPM_BIN_DIR.lock().unwrap_or_else(|e| e.into_inner());
+    *cached = Some(Some(npm_bin_dir_from_prefix(prefix, cfg!(windows))));
 }
 
-/// 真正跑 `npm prefix -g`（仅在 OnceLock 首次初始化时执行一次）。
-fn resolve_npm_global_bin_dir_uncached() -> Option<PathBuf> {
-    let mut cmd = std::process::Command::new("npm");
-    cmd.arg("prefix").arg("-g");
-    cmd.stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .stdin(std::process::Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    let child = cmd.spawn().ok()?;
-    // npm 可能因网络/配置卡住：用 wait_with_output 前先设短超时需自旋；此处走简单 wait
-    // （`npm prefix -g` 为本地查询，正常毫秒级返回）。
-    let output = child.wait_with_output().ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let prefix = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if prefix.is_empty() {
-        return None;
-    }
-    Some(npm_bin_dir_from_prefix(&prefix, cfg!(windows)))
+fn resolve_npm_global_bin_dir() -> Option<PathBuf> {
+    let mut cached = NPM_BIN_DIR.lock().unwrap_or_else(|e| e.into_inner());
+    cached
+        .get_or_insert_with(|| {
+            crate::agent::npm::global_prefix()
+                .ok()
+                .map(|prefix| npm_bin_dir_from_prefix(&prefix, cfg!(windows)))
+        })
+        .clone()
 }
 
 /// 在给定目录按 bin_candidates 顺序找命令真身（is_file 判据）。
@@ -416,21 +397,14 @@ fn resolve_bin_in_npm_dir(meta: &AcpAgentMeta) -> Option<String> {
 }
 
 /// 检测用 resolve：Bundled 只查 bundle/exe 同级；其余 PATH 命中优先，
-/// ExternalAdapter 再退 npm 全局 bin；DirectCommand 只走 PATH（保持现状语义）。
+/// 未命中时再查询 npm 全局 bin。
 pub fn resolve_bin_for_detect(meta: &AcpAgentMeta, bundle_dir: Option<&Path>) -> Option<String> {
     match meta.launch.kind {
         LaunchKind::Bundled { .. } => {
             resolve_bundled(meta, bundle_dir).map(|p| p.to_string_lossy().into_owned())
         }
         LaunchKind::DirectCommand | LaunchKind::ExternalAdapter => {
-            if let Some(bin) = resolve_bin(meta) {
-                return Some(bin);
-            }
-            match meta.launch.kind {
-                LaunchKind::ExternalAdapter => resolve_bin_in_npm_dir(meta),
-                LaunchKind::DirectCommand => None,
-                LaunchKind::Bundled { .. } => None,
-            }
+            resolve_bin(meta).or_else(|| resolve_bin_in_npm_dir(meta))
         }
     }
 }
@@ -559,7 +533,7 @@ fn spawn_spec_from_path(bin: &str) -> SpawnSpec {
 pub fn resolve_spawn(meta: &AcpAgentMeta, bundle_dir: Option<&Path>) -> SpawnSpec {
     match meta.launch.kind {
         LaunchKind::DirectCommand => {
-            if let Some(bin) = resolve_bin(meta) {
+            if let Some(bin) = resolve_bin_for_detect(meta, bundle_dir) {
                 return spawn_spec_from_path(&bin);
             }
             SpawnSpec::CmdFallback

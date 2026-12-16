@@ -4,6 +4,13 @@
 /** 引擎 wire 标识：写入 Session.engineId / SessionIndexEntry.engineId。 */
 export type EngineWire = 'open_code' | 'claude_code' | 'codex' | 'lightr_agent'
 
+export interface AgentNpmStatus {
+  node: string | null
+  npm: string | null
+  packages: { name: string; version: string | null }[]
+  problem: string | null
+}
+
 /** 已知引擎 wire 列表（前端静态回退用；权威列表来自 acp_list_agents）。 */
 export const BUILTIN_ENGINE_WIRES: EngineWire[] = [
   'open_code',

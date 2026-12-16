@@ -1,12 +1,11 @@
 <script setup lang="ts">
 // 通用引擎详情（非 OpenCode 引擎）：头部（图标/名称/适配器徽章/描述）+ 预检面板。
-// Claude Code / Codex 经官方 ACP 适配器启动，用户自装、本体不打包不下载（design D1）；
-// 本页不做配置编辑（D-cfg），仅在未安装时给出 `npm i -g <package>` 安装指引。
 import { computed } from 'vue'
-import { Info, Terminal } from 'lucide-vue-next'
+import { Info } from 'lucide-vue-next'
 import { useAgentStore } from '../../../stores/agent'
 import { useEngineStore } from '../../../stores/engine'
 import type { EngineWire } from '../../../types/engine'
+import AgentInstaller from './AgentInstaller.vue'
 import PrecheckPanel from './PrecheckPanel.vue'
 
 const props = defineProps<{
@@ -20,15 +19,7 @@ const agentStore = useAgentStore()
 const engineStore = useEngineStore()
 
 const detect = computed(() => agentStore.detectResult)
-const notInstalled = computed(() => !!detect.value && !detect.value.installed)
 const displayName = computed(() => engineStore.agentName(props.engineId))
-
-/** 适配器安装包规格（仅用于安装指引展示，不触发任何下载） */
-const installPackage = computed(() =>
-  props.engineId === 'codex'
-    ? '@agentclientprotocol/codex-acp'
-    : '@agentclientprotocol/claude-agent-acp',
-)
 </script>
 
 <template>
@@ -60,38 +51,15 @@ const installPackage = computed(() =>
           </span>
         </div>
         <p class="mt-0.5 truncate text-body-sm text-neutral-500">
-          经官方 ACP 适配器启动（共享厂商 CLI 凭据）；适配器需用户自行安装，本体不打包、不自动下载。
+          通过 ACP 适配器启动，使用厂商 CLI 的登录凭据。
         </p>
       </div>
     </div>
 
-    <!-- 未检测：占位空态 -->
-    <div
-      v-if="!detect && !agentStore.detecting"
-      class="rounded-md border border-dashed border-line bg-white px-3 py-6 text-center text-body-sm text-neutral-500"
-    >
-      尚未检测，点击预检面板的「诊断」开始。
+    <AgentInstaller :engine-id="engineId" />
+    <PrecheckPanel />
+    <div class="card-surface p-3 text-caption text-neutral-500">
+      首次使用请在终端运行 <code>{{ engineId === 'codex' ? 'codex login' : 'claude auth login' }}</code> 完成登录。
     </div>
-
-    <!-- 未安装引导（AC9：明确文案 + npm i -g 指引，非崩溃） -->
-    <div v-else-if="notInstalled" class="card-surface p-4">
-      <div class="flex items-center gap-2 text-body font-medium text-neutral-800">
-        <Terminal class="h-4 w-4 text-neutral-500" />
-        未检测到 {{ displayName }} 的适配器
-      </div>
-      <p class="mt-2 text-body-sm text-neutral-700">
-        请在终端安装官方 ACP 适配器（需要 Node.js），再回到本页重新检测：
-      </p>
-      <pre class="mt-2 rounded-md bg-neutral-100 p-2 font-mono text-caption text-neutral-700">npm i -g {{ installPackage }}</pre>
-      <p v-if="detect?.detail" class="mt-2 text-caption text-neutral-500">检测明细：{{ detect.detail }}</p>
-    </div>
-
-    <!-- 已安装：预检面板（不做配置编辑，D-cfg） -->
-    <template v-else>
-      <PrecheckPanel />
-      <div class="card-surface p-3 text-caption text-neutral-500">
-        该引擎无独立可编辑配置文件；凭据由厂商 CLI（~/.claude / ~/.codex）托管。
-      </div>
-    </template>
   </div>
 </template>
