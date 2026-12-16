@@ -308,3 +308,37 @@
 ### Status
 
 [OK] **Completed**
+
+
+## Session 14: 编码工作区首页与混合工作台收尾
+<!-- trellis-session: v=2 fp=b595fcc10079143f -->
+
+**Date**: 2026-12-16
+**Task**: 编码工作区首页与混合工作台收尾
+**Branch**: `feature/lightr-agent-confirm-mode`
+
+### Summary
+
+根路径进入编码工作区，空白页改为对话入口与带本地插画的快捷应用；Office 文档标签页与保存后入最近、知识库/Agent 设置归位；清理下线首页与旧布局死代码。
+
+### Main Changes
+
+- 首页对话输入框淡蓝光晕、7 张本地插画快捷应用、AI 工具箱卡片统一
+- Office/设置单例窗口、知识库独立窗口、跨窗口导航与 Office ACP 事件隔离
+- 删除 HomeView、AgentCenter、LaunchArtwork、WorkspaceLayout 与 hide_home_for_office
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `0be94d5` | chore: 清理已下线首页与旧布局的死代码 |
+
+### Testing
+
+- [OK] pnpm build（vue-tsc + vite）
+- [OK] cargo check
+- [OK] 浏览器 1440/1024/768/390 响应式与快捷应用跳转
+
+### Status
+
+[OK] **Completed**
