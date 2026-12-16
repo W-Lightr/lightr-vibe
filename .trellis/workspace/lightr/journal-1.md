@@ -364,3 +364,26 @@
 ### Status
 
 [OK] **Completed**
+
+
+## Session 16: 浅色与深色模式及 Windows 窗框修复
+<!-- trellis-session: v=2 fp=d16c9748ed71419d -->
+
+**Date**: 2026-12-16
+**Task**: 浅色与深色模式及 Windows 窗框修复
+**Branch**: `feature/lightr-agent-confirm-mode`
+
+### Summary
+
+设置与侧栏共享外观偏好，适配 AI 对话、Office 编辑器和纸张切换。Windows 无边框窗口关闭阴影并单独设置 DWM 圆角，消除顶部白线。已验证构建、浏览器主题切换和桌面窗口边缘。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `49cfa5a` | feat(appearance): 支持浅色与深色模式切换并适配对话和 Office 编辑器 |
+| `7900748` | fix(window): 移除 Windows 窗体描边和顶部白线并保留系统圆角 |
+
+### Status
+
+[OK] **Completed**
