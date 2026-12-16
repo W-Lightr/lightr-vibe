@@ -1,2 +1,4 @@
 allowBuilds:
   esbuild: true
+  # protobufjs 7.6.6 仅检查依赖版本写法，不生成运行时文件。
+  protobufjs@7.6.6: false
