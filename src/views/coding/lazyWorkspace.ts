@@ -6,8 +6,8 @@ export function loadFileEditor(): Promise<typeof import('./components/FileEditor
   return import('./components/FileEditorView.vue')
 }
 
-export function loadTerminal(): Promise<typeof import('./components/TerminalPanel.vue')> {
-  return import('./components/TerminalPanel.vue')
+export function loadTerminal(): Promise<typeof import('./components/TerminalView.vue')> {
+  return import('./components/TerminalView.vue')
 }
 
 // 变更页签的 diff 视图同样依赖 Monaco：只在切到「变更」时加载。
@@ -31,7 +31,7 @@ export function prefetchFileEditor(): void {
   ignoreFailure(fileEditorPrefetch)
 }
 
-/** 预取终端（含 xterm）：仅在用户悬停/聚焦终端入口时调用，避免无谓加载 */
+/** 预取终端（含 xterm）：悬停「开始」页的终端入口时调用 */
 export function prefetchTerminal(): void {
   if (!terminalPrefetch) terminalPrefetch = loadTerminal()
   ignoreFailure(terminalPrefetch)

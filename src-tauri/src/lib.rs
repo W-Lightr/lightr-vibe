@@ -19,6 +19,7 @@ mod office;
 mod skills;
 mod storage;
 mod task;
+mod terminal;
 mod worktree;
 
 #[tauri::command]
@@ -196,6 +197,11 @@ pub fn run() {
             worktree::worktree_create,
             worktree::worktree_commit_all,
             worktree::worktree_remove,
+            // 侧栏终端（PTY）：打开/输入/调尺寸/关闭
+            terminal::terminal_open,
+            terminal::terminal_write,
+            terminal::terminal_resize,
+            terminal::terminal_close,
             acp::acp_connect,
             acp::acp_disconnect,
             acp::acp_status,
@@ -308,6 +314,7 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            use tauri::Manager;
             // 内置浏览器：记录主线程 id（wry WebView 只能在主线程创建/操作），
             // 并把标签注册表托管到 Tauri state。命令在 Phase 1 注册。
             #[cfg(target_os = "windows")]
@@ -326,14 +333,21 @@ pub fn run() {
             automation::engine::boot_engine(app.handle().clone());
             // 知识库后台轮询器：启动时自愈缓存，之后按设置间隔惰性加工。
             knowledge::poller::start(app.handle().clone());
+            // 侧栏终端的 PTY 会话表（进程生命周期由前端标签驱动）。
+            app.manage(terminal::TerminalState::default());
             Ok(())
         })
         // ACP 长驻子进程清理：App.vue onBeforeUnmount 不可靠 → Rust 侧退出钩子
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
+            use tauri::Manager;
             if let tauri::RunEvent::Exit = event {
                 acp::shutdown();
+                // 结束侧栏终端仍存活的 shell 进程。
+                if let Some(state) = app.try_state::<terminal::TerminalState>() {
+                    terminal::shutdown(&state);
+                }
                 // 必须在主线程释放子 webview；Exit 已在主线程。
                 #[cfg(target_os = "windows")]
                 browser::shutdown(app);

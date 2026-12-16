@@ -107,8 +107,9 @@ lazily when it spawns a worker, so the factory is in place before any editor is
 created. Do not duplicate the worker configuration elsewhere.
 
 The xterm stylesheet (`@xterm/xterm/css/xterm.css`) is imported by
-`TerminalPanel.vue`, so it loads together with the terminal chunk. Do not move
-it back to `main.ts`.
+`TerminalView.vue`, so it loads together with the terminal chunk. Do not move
+it back to `main.ts`; the terminal is mounted through `loadTerminal()` +
+`KeepAlive`, never as a static import.
 
 ---
 

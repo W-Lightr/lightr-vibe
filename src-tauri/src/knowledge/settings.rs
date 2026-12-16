@@ -27,7 +27,7 @@ pub(crate) struct KnowledgeSettings {
     /// 0 = 永不自动加工（仍可手动）。
     #[serde(default = "default_interval")]
     pub poll_interval_minutes: u32,
-    /// 加工模型 id（默认引擎的模型列表中的 value）。
+    /// 加工模型 id（内置引擎的模型列表中的 value）。
     #[serde(default)]
     pub processing_model_key: Option<String>,
     #[serde(default = "default_concurrency")]

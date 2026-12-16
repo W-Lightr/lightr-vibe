@@ -32,8 +32,6 @@ import { enqueue, getQueueLength, requestFlush } from '../../../composables/useM
 import { lightrAgentService } from '../../../services/lightrAgentService'
 import { shouldQueueDirectSend } from '../../../utils/queueFlush'
 import PermissionCard from './PermissionCard.vue'
-import KnowledgeReferences from '../../../components/KnowledgeReferences.vue'
-import { officeReferencePrompt, type OfficeReference } from '../../../services/officeReferences'
 import AskQuestionCard from './AskQuestionCard.vue'
 import MessageQueueList from './MessageQueueList.vue'
 import {
@@ -82,8 +80,6 @@ const message = useMessage()
 
 // 草稿输入从模块级暂存恢复（跨会话切换保留未发送文字，延迟入列 PRD R5）
 const draft = ref(getDraftInput(props.sessionId))
-const sources = ref<OfficeReference[]>([])
-const readingSources = ref(false)
 /** 待发送图片（粘贴/选择后在这里预览；发送时随消息一起走） */
 const images = ref<MessageImage[]>([])
 /** 点预览图看大图（发送前也能放大确认） */
@@ -431,7 +427,6 @@ watch(
       }
     }
     draft.value = getDraftInput(newId)
-    sources.value = []
     images.value = []
     previewImage.value = null
     popoverOpen.value = false
@@ -470,24 +465,10 @@ onMounted(() => {
 })
 
 async function submit() {
-  if (props.passive || readingSources.value) return
-  let text = draft.value.trim()
+  if (props.passive) return
+  const text = draft.value.trim()
   const pendingImages = images.value
   if (!text && !pendingImages.length) return
-  if (sources.value.length) {
-    const chosen = sources.value
-    readingSources.value = true
-    try {
-      text += await officeReferencePrompt(chosen)
-    } catch (error) {
-      message.error(String(error))
-      return
-    } finally {
-      readingSources.value = false
-    }
-    if (sources.value !== chosen || props.passive) return
-    sources.value = []
-  }
   draft.value = ''
   images.value = []
   nextTick(autoResize)
@@ -632,9 +613,7 @@ function pickFiles(e: Event) {
         </div>
 
         <!-- 多行输入 -->
-        <div class="px-3 pt-2"><KnowledgeReferences v-model="sources" coding :agent-name="agentName" :disabled="readingSources" /></div>
         <textarea
-          :readonly="readingSources"
           ref="textareaEl"
           v-model="draft"
           rows="1"

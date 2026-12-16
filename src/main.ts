@@ -33,9 +33,8 @@ document.addEventListener(
   true,
 )
 
-// Monaco worker 配置与 xterm 样式不在启动路径导入：
-// - worker 配置见 src/views/coding/monacoSetup.ts（随编辑器 chunk 按需加载）
-// - xterm CSS 由 TerminalPanel.vue 导入（随终端 chunk 按需加载）
+// Monaco worker 配置不在启动路径导入：见 src/views/coding/monacoSetup.ts
+// （随编辑器 chunk 按需加载）。
 
 const app = createApp(App)
 

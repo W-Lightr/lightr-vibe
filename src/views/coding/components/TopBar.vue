@@ -1,13 +1,9 @@
 <script setup lang="ts">
-import { useMessage } from 'naive-ui'
 import {
   Minus,
   Square,
   X,
   SquarePen,
-  Play,
-  SquareTerminal,
-  Ellipsis,
   PanelRight,
   PanelLeftOpen,
   Search,
@@ -22,11 +18,8 @@ import { useWorkspaceStore } from '../../../stores/workspace'
 import { useSessionStore } from '../../../stores/session'
 import { useProjectStore } from '../../../stores/project'
 import { getAppWindow } from '../../../utils/window'
-import { prefetchTerminal } from '../lazyWorkspace'
 import type { EngineWire } from '../../../types/engine'
 import type { NewSessionTarget } from '../../../types/session'
-
-defineEmits<{ 'toggle-terminal': [] }>()
 
 const router = useRouter()
 const workspace = useWorkspaceStore()
@@ -34,7 +27,6 @@ const sessionStore = useSessionStore()
 const projectStore = useProjectStore()
 // 浏览器 dev 环境为 null：窗口三键隐藏（tauri-bridge gotcha：getCurrentWindow 会抛错）
 const appWindow = getAppWindow()
-const message = useMessage()
 
 function newSession() {
   // 新会话：弹窗选引擎 + 文件夹（PRD R2），确认后创建草稿
@@ -60,11 +52,6 @@ function onDialogConfirm(payload: { engineId: EngineWire; target: NewSessionTarg
     engineId: payload.engineId,
   })
   workspace.openSession(session.id)
-}
-
-/** 尚未接入后端能力的入口：给出明确反馈，不伪造功能 */
-function notImplemented(label: string) {
-  message.info(`「${label}」尚未接入后端能力`)
 }
 </script>
 
@@ -116,33 +103,10 @@ function notImplemented(label: string) {
 
     <!-- 右侧功能区 + 窗口控制 -->
     <div class="flex shrink-0 items-center gap-0.5 self-center pr-1" data-no-drag>
-      <button class="tb" title="运行" @click="notImplemented('运行')">
-        <Play class="h-4 w-4" />
-      </button>
-      <button class="tb" title="在 VS Code 中打开" @click="notImplemented('VS Code 集成')">
-        <svg viewBox="0 0 24 24" class="h-4 w-4" fill="#0078d4" aria-hidden="true">
-          <path
-            d="M23.15 2.587 18.03.659a1.5 1.5 0 0 0-1.687.312L9.44 7.353 5.18 4.12a.75.75 0 0 0-.966.05L2.255 5.99a.75.75 0 0 0 0 1.093l3.723 3.418-3.723 3.417a.75.75 0 0 0 0 1.092l1.959 1.82a.75.75 0 0 0 .966.051l4.26-3.233 6.912 6.382a1.5 1.5 0 0 0 1.687.312l5.113-1.928a1.5 1.5 0 0 0 .975-1.405V3.992a1.5 1.5 0 0 0-.976-1.405ZM18.055 18.44l-5.555-5.124 5.555-5.124v10.248Z"
-          />
-        </svg>
-      </button>
-      <!-- 悬停/聚焦时预取终端 chunk（xterm），点击前先把模块拉下来 -->
-      <button
-        class="tb"
-        title="终端"
-        @mouseenter="prefetchTerminal"
-        @focus="prefetchTerminal"
-        @click="$emit('toggle-terminal')"
-      >
-        <SquareTerminal class="h-4 w-4" />
-      </button>
-      <button class="tb" title="更多操作" @click="notImplemented('更多操作')">
-        <Ellipsis class="h-4 w-4" />
-      </button>
       <button
         class="tb"
         :class="workspace.inspectorVisible && 'bg-surface-active text-neutral-800'"
-        :title="workspace.inspectorVisible ? '隐藏详情面板' : '显示详情面板'"
+        :title="workspace.inspectorVisible ? '隐藏侧栏' : '显示侧栏'"
         @click="workspace.inspectorVisible = !workspace.inspectorVisible"
       >
         <PanelRight class="h-4 w-4" />

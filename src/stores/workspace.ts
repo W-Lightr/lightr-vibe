@@ -17,22 +17,38 @@ export const EXECUTION_MODES: { value: ExecutionMode; label: string }[] = [
   { value: 'plan', label: '计划模式' },
 ]
 
-/** 右侧栏页签：文件 / 变更 / 详情 / 子任务 / 浏览器。 */
-export type RightTab = 'files' | 'changes' | 'detail' | 'subtasks' | 'browser'
+/** 右侧栏页签：开始 / 文件 / 变更 / 详情 / 子任务 / 浏览器 / 终端。 */
+export type RightTab = 'start' | 'files' | 'changes' | 'detail' | 'subtasks' | 'browser' | 'terminal'
+
+/** 侧栏页签实例：同一功能只开一个，但「开始」页可以反复新建。 */
+export interface SidebarTab {
+  id: string
+  kind: RightTab
+}
 
 export const useWorkspaceStore = defineStore('workspace', () => {
   const tabs = ref<OpenTab[]>([])
   const activeTabId = ref<string | null>(null)
   const sidebarVisible = ref(true)
   /**
-   * 右侧详情面板默认**关闭**：首屏把宽度让给对话区。
-   *
-   * 展开入口是 TopBar 里的 PanelRight 按钮（只在编码工作区，因为右栏也只
-   * 在那里渲染），所以关掉不会锁死。
+   * 右侧详情面板默认**打开**：首屏只有一个「开始」页，从开始页点击功能后
+   * 由该页签直接承载功能内容；标签旁的 + 用来再新建一个开始页。
    */
-  const inspectorVisible = ref(false)
-  /** 右侧栏当前页签；重新打开右栏时回到上次停留的位置。 */
-  const rightTab = ref<RightTab>('files')
+  const inspectorVisible = ref(true)
+  let nextSidebarTabSeq = 0
+  function makeSidebarTab(kind: RightTab): SidebarTab {
+    nextSidebarTabSeq += 1
+    return { id: `rt-${nextSidebarTabSeq}`, kind }
+  }
+  /** 已打开的侧栏页签（按顺序渲染）。 */
+  const rightTabs = ref<SidebarTab[]>([makeSidebarTab('start')])
+  /** 当前激活的侧栏页签 id。 */
+  const activeRightTabId = ref<string>(rightTabs.value[0].id)
+  const activeRightTab = computed(
+    () => rightTabs.value.find((tab) => tab.id === activeRightTabId.value) ?? rightTabs.value[0] ?? null,
+  )
+  /** 当前页签的功能类型（内容区按它渲染）。 */
+  const rightTab = computed<RightTab>(() => activeRightTab.value?.kind ?? 'start')
   /** 委派卡片打开的只读子会话；显示在右侧栏「子任务」页签内，不污染普通标签历史。 */
   const delegatedChildSessionId = ref<string | null>(null)
   /** 左/右栏宽度（px），拖拽分隔条调整 */
@@ -61,11 +77,95 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     activeTabId.value = tab.id
   }
 
+  /** 保证激活项存在；页签全部关闭时回到「无页签」状态，内容区展示默认首页。 */
+  function reconcileActiveRightTab() {
+    if (!rightTabs.value.length) {
+      activeRightTabId.value = ''
+      return
+    }
+    if (!rightTabs.value.some((tab) => tab.id === activeRightTabId.value)) {
+      activeRightTabId.value = rightTabs.value[0].id
+    }
+  }
+
+  /** 激活某个已打开的页签。 */
+  function activateRightTab(id: string) {
+    if (rightTabs.value.some((tab) => tab.id === id)) activeRightTabId.value = id
+  }
+
+  /**
+   * 从开始页点击功能：**直接占用当前开始页标签**（开始页不再单独保留），
+   * 已打开同一功能时去掉开始页并切到那个标签。
+   */
+  function openFeature(kind: RightTab) {
+    inspectorVisible.value = true
+    if (kind === 'start') return
+    const active = activeRightTab.value
+    const existing = rightTabs.value.find((tab) => tab.kind === kind)
+    if (active?.kind === 'start') {
+      if (existing) {
+        rightTabs.value = rightTabs.value.filter((tab) => tab.id !== active.id)
+        activeRightTabId.value = existing.id
+      } else {
+        active.kind = kind
+      }
+      reconcileActiveRightTab()
+      return
+    }
+    if (existing) {
+      activeRightTabId.value = existing.id
+      return
+    }
+    const tab = makeSidebarTab(kind)
+    rightTabs.value.push(tab)
+    activeRightTabId.value = tab.id
+  }
+
+  /**
+   * 程序化打开功能页签（浏览器自动展开 / 子任务详情）：不占用开始页，
+   * 已打开则复用，否则追加到末尾。
+   */
+  function openRightTab(kind: RightTab) {
+    inspectorVisible.value = true
+    const existing = rightTabs.value.find((tab) => tab.kind === kind)
+    if (existing) {
+      activeRightTabId.value = existing.id
+      return
+    }
+    const tab = makeSidebarTab(kind)
+    rightTabs.value.push(tab)
+    activeRightTabId.value = tab.id
+  }
+
+  /** 标签旁的 +：新建一个开始页标签（已有开始页则直接切过去）。 */
+  function newStartTab() {
+    inspectorVisible.value = true
+    const existing = rightTabs.value.find((tab) => tab.kind === 'start')
+    if (existing) {
+      activeRightTabId.value = existing.id
+      return
+    }
+    const tab = makeSidebarTab('start')
+    rightTabs.value.push(tab)
+    activeRightTabId.value = tab.id
+  }
+
+  /** 关闭页签；关闭当前页签时切到左邻或右邻，最后一个也关掉则展示默认首页。 */
+  function closeRightTab(id: string) {
+    const idx = rightTabs.value.findIndex((tab) => tab.id === id)
+    if (idx === -1) return
+    rightTabs.value.splice(idx, 1)
+    if (activeRightTabId.value === id) {
+      const next = rightTabs.value[idx] ?? rightTabs.value[idx - 1]
+      activeRightTabId.value = next?.id ?? ''
+    }
+    reconcileActiveRightTab()
+  }
+
   /** 打开子任务详情：切到「子任务」页签并展开右栏（自动打开与卡片点击共用）。 */
   function openDelegatedChild(sessionId: string) {
     delegatedChildSessionId.value = sessionId
-    rightTab.value = 'subtasks'
-    inspectorVisible.value = true
+    openRightTab('subtasks')
   }
 
   /** 详情 → 列表（页签与右栏保持可见）。 */
@@ -138,6 +238,9 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     activeSessionId,
     sidebarVisible,
     inspectorVisible,
+    rightTabs,
+    activeRightTabId,
+    activeRightTab,
     rightTab,
     delegatedChildSessionId,
     leftWidth,
@@ -148,6 +251,11 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     generatingSessionIds,
     dirtyFileTabs,
     openSession,
+    openFeature,
+    openRightTab,
+    newStartTab,
+    activateRightTab,
+    closeRightTab,
     openDelegatedChild,
     closeDelegatedChild,
     closeInspector,

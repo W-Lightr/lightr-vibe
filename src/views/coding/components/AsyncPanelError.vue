@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 异步面板（编辑器/终端）chunk 加载失败时的兜底：展示原因并提供重试。
+// 异步面板（编辑器/差异视图）chunk 加载失败时的兜底：展示原因并提供重试。
 // 由 defineAsyncComponent 注入 error / retry props。
 import { TriangleAlert } from 'lucide-vue-next'
 

@@ -1,19 +1,21 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, watch } from 'vue'
-import { Bot, FolderOpen, GitBranch, Globe, Info } from 'lucide-vue-next'
+import { Bot, Compass, FolderOpen, GitBranch, Globe, Info, Plus, SquareTerminal, X } from 'lucide-vue-next'
 import type { Session } from '../../../types/session'
 import { useBrowserStore } from '../../../stores/browser'
 import { useDelegationStore } from '../../../stores/delegation'
 import { useSessionStore } from '../../../stores/session'
 import { useWorkspaceStore, type RightTab } from '../../../stores/workspace'
 import FilesTree from './FilesTree.vue'
+import SidebarHome from './SidebarHome.vue'
 import SessionInspector from './SessionInspector.vue'
 import DelegationTaskList from './DelegationTaskList.vue'
 import DelegatedChildView from './DelegatedChildView.vue'
 import BrowserPanel from './browser/BrowserPanel.vue'
 import EditorLoading from './EditorLoading.vue'
+import TerminalLoading from './TerminalLoading.vue'
 import AsyncPanelError from './AsyncPanelError.vue'
-import { loadDiffViewer } from '../lazyWorkspace'
+import { loadDiffViewer, loadTerminal } from '../lazyWorkspace'
 
 const props = defineProps<{ session: Session | null }>()
 
@@ -26,6 +28,14 @@ const browser = useBrowserStore()
 const DiffViewer = defineAsyncComponent({
   loader: loadDiffViewer,
   loadingComponent: EditorLoading,
+  errorComponent: AsyncPanelError,
+  delay: 0,
+  timeout: 30_000,
+})
+// 终端含 xterm：首次切到该页签才加载；KeepAlive 保留会话与滚动缓冲。
+const TerminalView = defineAsyncComponent({
+  loader: loadTerminal,
+  loadingComponent: TerminalLoading,
   errorComponent: AsyncPanelError,
   delay: 0,
   timeout: 30_000,
@@ -44,25 +54,40 @@ const hasSubtasks = computed(() => subtaskCount.value > 0)
 /** 有记录或正在看详情时才出现「子任务」页签（R2）。 */
 const showSubtasks = computed(() => hasSubtasks.value || !!childSession.value)
 
-const tabs = computed<{ key: RightTab; label: string; icon: typeof Info; count?: number }[]>(() => {
-  const list: { key: RightTab; label: string; icon: typeof Info; count?: number }[] = [
-    { key: 'files', label: '文件', icon: FolderOpen },
-    { key: 'changes', label: '变更', icon: GitBranch },
-    { key: 'detail', label: '详情', icon: Info },
-  ]
-  if (showSubtasks.value) {
-    list.push({ key: 'subtasks', label: '子任务', icon: Bot, count: subtaskCount.value || undefined })
-  }
-  // 浏览器页签按开关显隐（design §9.5）：设置页与右栏共用 browser store。
-  if (browser.enabled) list.push({ key: 'browser', label: '浏览器', icon: Globe })
-  return list
-})
+/** 每个功能页签的图标与名称（只渲染已打开的页签）。 */
+const TAB_META: Record<RightTab, { label: string; icon: typeof Info }> = {
+  start: { label: '开始', icon: Compass },
+  files: { label: '文件', icon: FolderOpen },
+  changes: { label: '变更', icon: GitBranch },
+  detail: { label: '详情', icon: Info },
+  subtasks: { label: '子任务', icon: Bot },
+  browser: { label: '浏览器', icon: Globe },
+  terminal: { label: '终端', icon: SquareTerminal },
+}
 
-// 页签不可用时回落「文件」：子任务记录被清理、或后续开关关闭浏览器页签。
+const tabs = computed(() =>
+  workspace.rightTabs.map((tab) => ({
+    ...TAB_META[tab.kind],
+    id: tab.id,
+    kind: tab.kind,
+    count: tab.kind === 'subtasks' ? subtaskCount.value || undefined : undefined,
+  })),
+)
+
+/** 页签是否仍然可用：浏览器开关关闭 / 子任务记录清空后就不再出现。 */
+function isTabAvailable(tab: RightTab): boolean {
+  if (tab === 'browser') return browser.enabled
+  if (tab === 'subtasks') return showSubtasks.value
+  return true
+}
+
+// 功能入口失效时收起对应页签；当前页签被关掉则由 store 切到相邻/新建开始页。
 watch(
-  [() => workspace.rightTab, tabs],
-  ([tab, list]) => {
-    if (!list.some((item) => item.key === tab)) workspace.rightTab = 'files'
+  [() => workspace.activeRightTabId, () => browser.enabled, showSubtasks],
+  () => {
+    for (const tab of [...workspace.rightTabs]) {
+      if (!isTabAvailable(tab.kind)) workspace.closeRightTab(tab.id)
+    }
   },
   { immediate: true },
 )
@@ -78,37 +103,57 @@ watch(
   () => browser.pendingEvalRequest,
   (request) => {
     if (!request || !browser.enabled) return
-    workspace.inspectorVisible = true
-    workspace.rightTab = 'browser'
+    workspace.openRightTab('browser')
   },
 )
 </script>
 
 <template>
   <aside class="flex h-full w-full flex-col border-l border-line bg-white">
-    <!-- 页签：文件 / 变更 / 详情 / 子任务（子任务按需出现） -->
-    <div class="flex h-9 shrink-0 items-center gap-1 border-b border-line px-2">
-      <button
+    <!-- 页签：开始页被功能占用后，+ 可再新建一个开始页 -->
+    <div class="sidetabs flex h-9 shrink-0 items-center gap-1 overflow-x-auto border-b border-line px-2">
+      <div
         v-for="t in tabs"
-        :key="t.key"
-        class="flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-body font-medium"
-        :class="workspace.rightTab === t.key ? 'bg-blue-50 text-blue-600' : 'text-neutral-500 hover:bg-surface-hover'"
-        @click="workspace.rightTab = t.key"
+        :key="t.id"
+        class="flex h-7 shrink-0 items-center rounded-md"
+        :class="workspace.activeRightTabId === t.id ? 'bg-blue-50 text-blue-600' : 'text-neutral-500 hover:bg-surface-hover'"
       >
-        <component :is="t.icon" class="h-3.5 w-3.5" />
-        {{ t.label }}
-        <span
-          v-if="t.count"
-          class="rounded-full px-1 text-micro tabular-nums"
-          :class="workspace.rightTab === t.key ? 'bg-blue-100 text-blue-600' : 'bg-neutral-100 text-neutral-500'"
+        <button
+          class="flex h-7 cursor-pointer items-center gap-1 rounded-md pl-1.5 pr-1 text-body-sm font-medium whitespace-nowrap"
+          @click="workspace.activateRightTab(t.id)"
         >
-          {{ t.count }}
-        </span>
+          <component :is="t.icon" class="h-3.5 w-3.5" />
+          {{ t.label }}
+          <span
+            v-if="t.count"
+            class="rounded-full px-1 text-micro tabular-nums"
+            :class="workspace.activeRightTabId === t.id ? 'bg-blue-100 text-blue-600' : 'bg-neutral-100 text-neutral-500'"
+          >
+            {{ t.count }}
+          </span>
+        </button>
+        <button
+          class="mr-1 flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-neutral-200/70"
+          title="关闭页签"
+          @click="workspace.closeRightTab(t.id)"
+        >
+          <X class="h-3 w-3" />
+        </button>
+      </div>
+
+      <!-- 新建开始页 -->
+      <button
+        class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-neutral-500 hover:bg-surface-hover hover:text-neutral-700"
+        title="新建开始页"
+        @click="workspace.newStartTab()"
+      >
+        <Plus class="h-3.5 w-3.5" />
       </button>
     </div>
 
     <div class="min-h-0 flex-1">
-      <template v-if="workspace.rightTab === 'subtasks'">
+      <SidebarHome v-if="workspace.rightTab === 'start'" />
+      <template v-else-if="workspace.rightTab === 'subtasks'">
         <DelegatedChildView v-if="childSession" :session="childSession" />
         <DelegationTaskList v-else-if="session" :parent-session-id="session.id" />
         <p v-else class="p-4 text-body-sm text-neutral-500">当前没有活动会话</p>
@@ -116,8 +161,24 @@ watch(
       <BrowserPanel v-else-if="workspace.rightTab === 'browser' && browser.enabled" />
       <FilesTree v-else-if="workspace.rightTab === 'files'" />
       <DiffViewer v-else-if="workspace.rightTab === 'changes'" />
-      <SessionInspector v-else-if="session" :session="session" />
-      <p v-else class="p-4 text-body-sm text-neutral-500">当前没有活动会话</p>
+      <SessionInspector v-else-if="workspace.rightTab === 'detail' && session" :session="session" />
+      <p v-else-if="workspace.rightTab === 'detail'" class="p-4 text-body-sm text-neutral-500">
+        当前没有活动会话
+      </p>
+      <!-- 终端：KeepAlive 保留 shell 与滚动缓冲，切页签不杀进程 -->
+      <KeepAlive>
+        <TerminalView v-if="workspace.rightTab === 'terminal'" />
+      </KeepAlive>
     </div>
   </aside>
 </template>
+
+<style scoped>
+/* 页签可横向滚动但不显示滚动条，避免右栏出现第二条视觉线 */
+.sidetabs {
+  scrollbar-width: none;
+}
+.sidetabs::-webkit-scrollbar {
+  display: none;
+}
+</style>

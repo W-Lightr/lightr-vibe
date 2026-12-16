@@ -21,8 +21,12 @@ if (-not $exe) {
 }
 $rest = @($args | Select-Object -Skip 1)
 
-# Test binaries live under target/<profile>/deps and carry Cargo's metadata hash.
-if ((Split-Path -Leaf (Split-Path -Parent $exe)) -eq 'deps') {
+# 测试二进制位置随 Cargo 版本不同：
+# - 经典布局：target/<profile>/deps/
+# - Cargo 1.100 的 build-dir 布局：target/<profile>/build/<pkg>/<hash>/out/
+# 两者都要补 manifest；真实 `cargo run` 产物（target/<profile> 根目录）不动。
+$parent = Split-Path -Leaf (Split-Path -Parent $exe)
+if ($parent -eq 'deps' -or $parent -eq 'out') {
     $manifest = "$exe.manifest"
     if (-not (Test-Path -LiteralPath $manifest)) {
         $source = Join-Path (Split-Path -Parent $PSScriptRoot) 'tests.manifest'

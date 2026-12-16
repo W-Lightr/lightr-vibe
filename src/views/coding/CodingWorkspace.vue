@@ -8,25 +8,17 @@ import ConversationView from './components/ConversationView.vue'
 import MessageComposer from './components/MessageComposer.vue'
 import RightPanel from './components/RightPanel.vue'
 import EditorLoading from './components/EditorLoading.vue'
-import TerminalLoading from './components/TerminalLoading.vue'
 import AsyncPanelError from './components/AsyncPanelError.vue'
-import { loadFileEditor, loadTerminal, prefetchFileEditor, scheduleIdle } from './lazyWorkspace'
+import { loadFileEditor, prefetchFileEditor, scheduleIdle } from './lazyWorkspace'
 import { useBrowserStore } from '../../stores/browser'
 import { useWorkspaceStore } from '../../stores/workspace'
 import { useSessionStore } from '../../stores/session'
 
-// 编辑器（Monaco）与终端（xterm）合计数 MB，且首次进入并不渲染：
+// 编辑器（Monaco）合计数 MB，且首次进入并不渲染：
 // 必须走异步组件，不能出现在工作区首屏 chunk 的静态依赖里。
 const FileEditorView = defineAsyncComponent({
   loader: loadFileEditor,
   loadingComponent: EditorLoading,
-  errorComponent: AsyncPanelError,
-  delay: 0,
-  timeout: 30_000,
-})
-const TerminalPanel = defineAsyncComponent({
-  loader: loadTerminal,
-  loadingComponent: TerminalLoading,
   errorComponent: AsyncPanelError,
   delay: 0,
   timeout: 30_000,
@@ -64,14 +56,10 @@ watch(
     const tabId = browser.consumeLastAddedTabId()
     if (!tabId || workspace.inspectorVisible) return
     browser.activateTab(tabId)
-    workspace.rightTab = 'browser'
-    workspace.inspectorVisible = true
+    workspace.openRightTab('browser')
   },
   { immediate: true },
 )
-
-// 底部终端抽屉（顶栏终端按钮切换）
-const terminalVisible = ref(false)
 
 // ---- 三栏拖拽调宽（自绘分隔条；开合动画由 CSS 宽度过渡承担）----
 const dragging = ref<null | 'left' | 'right'>(null)
@@ -210,7 +198,7 @@ onBeforeUnmount(() => {
 
     <!-- 中央：标签条（横跨中央+右栏）+ 工作区 -->
     <div class="flex h-full min-w-0 flex-1 flex-col">
-      <TopBar @toggle-terminal="terminalVisible = !terminalVisible" />
+      <TopBar />
 
       <div ref="dragContainerEl" class="flex min-h-0 flex-1">
         <main class="flex min-w-0 flex-1 flex-col">
@@ -218,10 +206,6 @@ onBeforeUnmount(() => {
           <template v-if="activeTab?.kind === 'session' && activeSession">
             <WorkspaceHeader :session="activeSession" />
             <ConversationView :key="activeSession.id" :session="activeSession" />
-            <!-- 终端抽屉：深色底避免 loading 占位与终端主题之间闪白 -->
-            <div v-if="terminalVisible" class="h-60 shrink-0 border-t border-line bg-neutral-900">
-              <TerminalPanel />
-            </div>
             <MessageComposer :session-id="activeSession.id" />
           </template>
 

@@ -111,8 +111,9 @@ const emit = defineEmits<{
   widgets; most chrome is hand-built with Tailwind.
 - **lucide-vue-next**: icon source, named imports per icon
   (`import { Pencil, Trash2 } from 'lucide-vue-next'`).
-- **@xterm/xterm** + addon-fit: terminal (`TerminalPanel.vue`); its CSS is
-  imported by `TerminalPanel.vue` itself so it loads with the terminal chunk.
+- **@xterm/xterm** + addon-fit: sidebar terminal (`TerminalView.vue`); its CSS is
+  imported by the component itself so it loads with the terminal chunk. The PTY
+  lifecycle lives in Rust (`terminal_*`), not in a Pinia store.
 - **monaco-editor** with `monaco-editor-vue`: file editing (`FileEditorView.vue`)
   and diff view (`DiffViewer.vue`). Monaco workers are configured in
   `src/views/coding/monacoSetup.ts` via Vite `?worker` imports; every Monaco
@@ -121,7 +122,8 @@ const emit = defineEmits<{
   Note `optimizeDeps.exclude: ['monaco-editor']` in `vite.config.ts`.
 - Editor, diff view and terminal are loaded through `defineAsyncComponent` in
   `CodingWorkspace.vue` / `RightPanel.vue` (see `lazy-loading.md`); never
-  re-add static imports.
+  re-add static imports. The terminal is wrapped in `KeepAlive` so switching
+  sidebar tabs keeps the shell alive.
 - **splitpanes**: pane layout in the workspace.
 - **marked**: markdown → HTML for `MarkdownContent.vue` (rendered via `v-html`
   on trusted local content only).
