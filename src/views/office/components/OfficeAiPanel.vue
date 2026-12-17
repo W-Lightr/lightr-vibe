@@ -3,7 +3,8 @@
 // POC 阶段直接建立独立 ACP 会话，通过 lightr-office MCP 读写当前文档 JSON。
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useMessage } from 'naive-ui'
-import { Brain, ChevronRight, Layers, LoaderCircle, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Send, Sparkles, Undo2, Wrench } from 'lucide-vue-next'
+import { Brain, ChevronRight, LoaderCircle, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Send, Sparkles, Undo2, Wrench } from 'lucide-vue-next'
+import appLogo from '../../../../src-tauri/icons/icon.png'
 import { useOfficeAgent, type OfficeAgentMessage } from '../../../composables/useOfficeAgent'
 import type { OfficeReference } from '../../../services/officeReferences'
 import KnowledgeReferences from '../../../components/KnowledgeReferences.vue'
@@ -21,7 +22,8 @@ import {
 } from '../../../services/officeService'
 import { isTauri } from '../../../utils/isTauri'
 import { formatDuration } from '../../../utils/time'
-import type { SelectionEditRequest } from './selectionEdit'
+import { selectionPrompt, type SelectionEditRequest } from './selectionEdit'
+import { lightrAgentService } from '../../../services/lightrAgentService'
 import SlideWizard, { type SlideWizardResult } from './SlideWizard.vue'
 import { planDeckForBrief } from './deckPlan'
 import { attachDeckImages } from './deckImages'
@@ -63,7 +65,7 @@ const clarifyLoading = ref(false)
 let clarifyToken = 0
 const scrollEl = ref<HTMLDivElement | null>(null)
 const {
-  status, messages, send, stop, preparing, waiting, busy, permission, question,
+  status, messages, send, stop, preparing, waiting, busy, permission, question, canContinue,
   engine, engines, override, available, agentName, loadEngines, engineError,
 } = useOfficeAgent(props.resourceId, mode)
 const sources = ref<OfficeReference[]>([])
@@ -200,7 +202,11 @@ const emptyDescription =
 const panelTitle =
   mode === 'slide' ? '演示创作助手' : mode === 'sheet' ? '表格创作助手' : 'Office 创作助手'
 
+const selectionPending = ref(false)
+let selectionToken = 0
+const selectionUndos: (() => boolean)[] = []
 const statusLabel = computed(() => {
+  if (selectionPending.value) return '正在修改选区'
   switch (status.value) {
     case 'connecting':
       return '连接中'
@@ -232,7 +238,13 @@ async function undoLast(): Promise<void> {
     return
   }
   try {
-    if (mode === 'slide') await undoSlideDeck(props.resourceId)
+    if (mode === 'doc' && selectionUndos.length) {
+      if (!selectionUndos.pop()?.()) {
+        selectionUndos.length = 0
+        toast.info('文档已变化，请在编辑器中按 Ctrl+Z 撤销')
+        return
+      }
+    } else if (mode === 'slide') await undoSlideDeck(props.resourceId)
     else if (mode === 'sheet') await undoSheet(props.resourceId)
     else await undoOfficeDocument(props.resourceId)
     toast.success('已撤销上一次 AI 修改')
@@ -241,9 +253,13 @@ async function undoLast(): Promise<void> {
   }
 }
 
-async function submit(): Promise<void> {
+function submit() {
+  return submitPrompt(false)
+}
+
+async function submitPrompt(resume: boolean): Promise<void> {
   if (busy.value) return
-  const text = prompt.value.trim()
+  const text = resume ? '继续执行' : prompt.value.trim()
   if (!text) return
 
   // 第一次对话：演示模式不管发什么，都先用问答确认主题/对象/重点/风格
@@ -252,7 +268,7 @@ async function submit(): Promise<void> {
     return
   }
   override.value = engine.value
-  if (mode === 'slide' && !slideIntakeDone.value && (canEdit.value || !isDesktop.value)) {
+  if (mode === 'slide' && !resume && !canContinue.value && !slideIntakeDone.value && (canEdit.value || !isDesktop.value)) {
     prompt.value = ''
     openIntake(text, true)
     return
@@ -283,9 +299,9 @@ async function submit(): Promise<void> {
       )
       return
     }
-    prompt.value = ''
+    if (!resume) prompt.value = ''
     if (await send(text, undefined, sources.value)) sources.value = []
-    else if (!prompt.value) prompt.value = text
+    else if (!resume && !canContinue.value && !prompt.value) prompt.value = text
   } catch (error) {
     toast.error(`无法读取当前文件：${String(error)}`)
   } finally {
@@ -293,11 +309,14 @@ async function submit(): Promise<void> {
   }
 }
 
-/**
- * 选区气泡的「AI 修改」入口：把选中范围 + 要求交给 Agent。
- * 由 WordEditor 通过 ref 调用；折叠状态会先展开面板。
- */
-async function sendSelectionEdit(request: SelectionEditRequest): Promise<void> {
+function stopGeneration() {
+  if (!selectionPending.value) return stop()
+  selectionToken++
+  selectionPending.value = false
+  preparing.value = false
+}
+
+async function sendSelectionEdit(request: SelectionEditRequest, apply: (text: string) => (() => boolean) | null): Promise<void> {
   if (!isDesktop.value) {
     toast.info('AI 修改需要在桌面端使用')
     return
@@ -310,29 +329,33 @@ async function sendSelectionEdit(request: SelectionEditRequest): Promise<void> {
     toast.info('Agent 正在生成，请稍后再试')
     return
   }
-  const instruction = request.instruction.trim()
-  const selected = request.text.trim()
-  if (!instruction || !selected) return
-
+  if (!available.value) {
+    toast.warning('Lightr Agent 不可用，请检查配置')
+    return
+  }
   if (collapsed.value) collapsed.value = false
-
-  const blocks =
-    request.blockFrom === request.blockTo
-      ? `块 #${request.blockFrom}`
-      : `块 #${request.blockFrom}–#${request.blockTo}`
-  const quoted = selected.length > 3000 ? `${selected.slice(0, 3000)}…` : selected
-  const promptText = [
-    `请修改我选中的内容（${blocks}）。`,
-    '',
-    '选中文字：',
-    `「${quoted}」`,
-    '',
-    `修改要求：${instruction}`,
-    '',
-    '只修改选中的范围，其他内容保持不变。',
-  ].join('\n')
-
-  if (await send(promptText, `修改选中内容：${instruction}`, sources.value)) sources.value = []
+  const token = ++selectionToken
+  preparing.value = true
+  selectionPending.value = true
+  try {
+    const result = await lightrAgentService.complete(selectionPrompt(request))
+    if (disposed || token !== selectionToken || !canEdit.value) return
+    const undo = apply(result.text)
+    if (!undo) {
+      toast.info('选中内容无需修改')
+      return
+    }
+    selectionUndos.push(undo)
+    if (selectionUndos.length > 20) selectionUndos.shift()
+    toast.success('已修改选区，可按 Ctrl+Z 撤销')
+  } catch (error) {
+    if (!disposed && token === selectionToken) toast.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    if (token === selectionToken) {
+      selectionPending.value = false
+      preparing.value = false
+    }
+  }
 }
 
 /** 表格 / 演示功能区 AI 按钮：直接向 Agent 发送一条任务 */
@@ -507,7 +530,7 @@ async function submitWizard(result: SlideWizardResult): Promise<void> {
   try {
     if (isDesktop.value) {
       if (await send(promptText, null, sources.value)) sources.value = []
-      else if (!prompt.value) prompt.value = `请根据参考资料完善现有演示：${result.topic}`
+      else if (!canContinue.value && !prompt.value) prompt.value = `请根据参考资料完善现有演示：${result.topic}`
     }
   } finally {
     preparing.value = false
@@ -541,9 +564,7 @@ watch(
       >
         <component :is="expandIcon" class="h-4 w-4" />
       </button>
-      <span class="flex h-7 w-7 items-center justify-center rounded-[7px] bg-neutral-900 text-white">
-        <Layers class="h-3.5 w-3.5" />
-      </span>
+      <img :src="appLogo" alt="Lightr" class="size-7 shrink-0 object-contain" />
       <span
         class="h-1.5 w-1.5 rounded-full"
         :class="
@@ -559,11 +580,7 @@ watch(
 
     <div v-else class="flex h-full w-[360px] min-h-0 flex-col">
       <div class="flex shrink-0 items-center gap-2 border-b border-line px-3.5 py-2.5">
-      <span
-        class="flex h-[22px] w-[22px] items-center justify-center rounded-[7px] bg-neutral-900 text-white"
-      >
-        <Layers class="h-3.5 w-3.5" />
-      </span>
+      <img :src="appLogo" alt="Lightr" class="size-[22px] shrink-0 object-contain" />
       <span class="text-[14px] font-semibold text-neutral-900">{{ panelTitle }}</span>
       <span class="ml-auto flex items-center gap-1 text-micro text-neutral-500">
         <span
@@ -646,8 +663,7 @@ watch(
         </div>
         <div
           v-else
-          class="min-w-0 text-body leading-relaxed"
-          :class="item.status === 'error' ? 'text-red-600' : 'text-neutral-900'"
+          class="min-w-0 text-body leading-relaxed text-neutral-900"
         >
           <p class="mb-1 text-micro text-neutral-500">{{ item.agentName }}</p>
           <p v-for="(source, index) in item.sources" :key="index" class="break-all text-caption text-neutral-600">
@@ -735,9 +751,18 @@ watch(
           </div>
 
           <!-- 最终输出：恒可见，不参与过程折叠 -->
-          <p v-if="item.status === 'error'" class="whitespace-pre-wrap break-all">{{ item.content }}</p>
-          <MarkdownContent v-else-if="item.content" :content="item.content" />
-          <p v-else-if="item.status === 'streaming' && !hasProcess(item)" class="text-neutral-500">
+          <MarkdownContent v-if="item.content" :content="item.content" />
+          <div v-if="item.status === 'error'" class="mt-2">
+            <p class="whitespace-pre-wrap break-all text-red-600">{{ item.error }}</p>
+            <button
+              v-if="canContinue && !sources.length && item.id === messages[messages.length - 1]?.id"
+              type="button"
+              class="mt-2 cursor-pointer rounded-lg border border-line px-3 py-1.5 text-body-sm hover:bg-surface-hover disabled:opacity-50"
+              :disabled="busy || !available"
+              @click="submitPrompt(true)"
+            >继续执行</button>
+          </div>
+          <p v-else-if="item.status === 'streaming' && !item.content && !hasProcess(item)" class="text-neutral-500">
             …
           </p>
         </div>
@@ -808,10 +833,10 @@ watch(
           </label>
           <span class="truncate text-micro text-neutral-400">Enter 发送</span>
           <button
-            v-if="status === 'generating'"
+            v-if="selectionPending || status === 'generating'"
             class="stop-button ml-auto flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-[35%] text-white"
             title="暂停生成"
-            @click="stop"
+            @click="stopGeneration"
           >
             <span class="block h-3 w-3 rounded-[2px] bg-white" />
           </button>

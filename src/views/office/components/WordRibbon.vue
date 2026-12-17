@@ -55,10 +55,11 @@ import {
   FONT_STACKS,
   detectInstalledFontFamilies,
   discoverSystemFonts,
-  familyFromStack,
   fontStackFor,
   sortFontFamilies,
 } from '../systemFonts'
+import { selectionTypography, sizeOptions } from '../editor/selectionTypography'
+import OfficeFileMenu from './OfficeFileMenu.vue'
 import RibbonPicker from './RibbonPicker.vue'
 import type { PickerOption } from './pickerOption'
 import WordSymbols from './WordSymbols.vue'
@@ -97,7 +98,6 @@ type Tab = 'home' | 'insert' | 'layout' | 'view'
 
 const message = useMessage()
 const activeTab = ref<Tab>('home')
-const fileOpen = ref(false)
 const pasteOpen = ref(false)
 const symbolsOpen = ref(false)
 
@@ -129,10 +129,6 @@ function buildFontOptions(families: string[]): PickerOption[] {
 const fontOptions = ref<PickerOption[]>(buildFontOptions(Object.keys(FONT_STACKS)))
 let systemFontsRequested = false
 
-const sizeOptions: PickerOption[] = [
-  8, 9, 10, 10.5, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72,
-].map((size) => ({ value: String(size), label: String(size) }))
-
 const lineHeightOptions: PickerOption[] = [
   { label: '1.0', value: '1' },
   { label: '1.15', value: '1.15' },
@@ -162,12 +158,11 @@ const textStyle = computed(() => {
   return (props.editor?.getAttributes('textStyle') ?? {}) as Record<string, string>
 })
 
-/** 当前字体名（从 CSS 栈里取第一个族名，并映射回常用字体名） */
-const currentFont = computed(() => familyFromStack(textStyle.value.fontFamily))
-
-const currentSize = computed(() => {
-  const size = textStyle.value.fontSize ?? ''
-  return Number.parseFloat(size) || ''
+const typography = computed(() => {
+  void props.tick
+  return props.editor && !props.editor.isDestroyed
+    ? selectionTypography(props.editor)
+    : { font: '', size: '' }
 })
 
 const textColor = computed(() => textStyle.value.color ?? '#171717')
@@ -237,8 +232,8 @@ function applyFontSize(value: string): void {
 }
 
 function stepFontSize(delta: number): void {
-  const base = Number(currentSize.value) || 11
-  const next = Math.min(72, Math.max(8, Math.round((base + delta) * 2) / 2))
+  const base = Number(typography.value.size) || 11
+  const next = Math.min(72, Math.max(5, Math.round((base + delta) * 2) / 2))
   run((chain) => chain.setFontSize(`${next}pt`))
 }
 
@@ -386,7 +381,6 @@ function setPaper(label: string): void {
 }
 
 function closeMenus(): void {
-  fileOpen.value = false
   pasteOpen.value = false
   tableOpen.value = false
   symbolsOpen.value = false
@@ -438,15 +432,8 @@ onBeforeUnmount(() => {
   <div class="ribbon">
     <!-- 标签行：文件 / 快速访问 / 自动保存 / 标签页 / 右侧动作 -->
     <div class="ribbon-tabs">
-      <div class="relative">
-        <button class="tab-file" data-popover-trigger @click.stop="fileOpen = !fileOpen">文件</button>
-        <div v-if="fileOpen" class="popover file-menu" @click.stop>
-          <button @click="emit('home'); closeMenus()">返回最近文件</button>
-          <button @click="emit('import'); closeMenus()">打开 Word 文档…</button>
-          <button @click="emit('save'); closeMenus()">保存草稿</button>
-          <button @click="emit('export'); closeMenus()">导出 Word</button>
-        </div>
-      </div>
+      <OfficeFileMenu kind="doc" :exporting="exporting"
+        @home="emit('home')" @import="emit('import')" @save="emit('save')" @export="emit('export')" />
 
       <div class="qa-group">
         <button class="qa-btn" title="保存草稿 (Ctrl+S)" @mousedown.prevent @click="emit('save')">
@@ -483,12 +470,6 @@ onBeforeUnmount(() => {
         </button>
       </div>
 
-      <span class="flex-1" />
-
-      <button class="mode-btn" :disabled="exporting" title="导出为 .docx" @click="emit('export')">
-        <FileDown class="h-3.5 w-3.5" />
-        {{ exporting ? '导出中…' : '导出 Word' }}
-      </button>
     </div>
 
     <!-- 命令区：白色面板 + 纵向分组线 + 分组标题 -->
@@ -553,7 +534,7 @@ onBeforeUnmount(() => {
           <div class="group-items stack">
             <div class="row">
               <RibbonPicker
-                :model-value="currentFont"
+                :model-value="typography.font"
                 :options="fontOptions"
                 placeholder="字体"
                 title="字体"
@@ -565,7 +546,7 @@ onBeforeUnmount(() => {
                 @update:model-value="applyFontName"
               />
               <RibbonPicker
-                :model-value="currentSize ? String(currentSize) : ''"
+                :model-value="typography.size"
                 :options="sizeOptions"
                 placeholder="字号"
                 title="字号"
@@ -1100,22 +1081,6 @@ onBeforeUnmount(() => {
   padding: 0 10px;
 }
 
-.tab-file {
-  height: 28px;
-  border-radius: 4px;
-  background: #185abd;
-  padding: 0 15px;
-  margin-right: 6px;
-  font-size: 13px;
-  font-weight: 600;
-  color: #fff;
-  cursor: pointer;
-}
-
-.tab-file:hover {
-  background: #124a9e;
-}
-
 .qa-group {
   display: flex;
   align-items: center;
@@ -1205,29 +1170,6 @@ onBeforeUnmount(() => {
   border-bottom-color: light-dark(#185abd, var(--color-blue-300));
 }
 
-.mode-btn {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  height: 26px;
-  border: 1px solid light-dark(#d5d7db, var(--color-line-strong));
-  border-radius: 4px;
-  background: light-dark(#fff, var(--color-surface-raised));
-  padding: 0 10px;
-  font-size: 12px;
-  color: light-dark(#323130, var(--color-neutral-800));
-  cursor: pointer;
-}
-
-.mode-btn:hover:not(:disabled) {
-  border-color: light-dark(#185abd, var(--color-blue-300));
-  color: light-dark(#185abd, var(--color-blue-300));
-}
-
-.mode-btn:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
 
 /* ---------- 命令区 ---------- */
 
@@ -1525,11 +1467,6 @@ onBeforeUnmount(() => {
   height: 0;
 }
 
-.file-menu {
-  min-width: 178px;
-}
-
-.file-menu button,
 .paste-menu button {
   display: block;
   width: 100%;
@@ -1541,7 +1478,6 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 
-.file-menu button:hover,
 .paste-menu button:hover {
   background: light-dark(#f2f4f7, var(--color-surface-hover));
 }

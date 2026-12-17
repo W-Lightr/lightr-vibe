@@ -11,6 +11,7 @@ import { officeReferencePrompt, type OfficeReference } from '../services/officeR
 import { ENGINE_LABELS, type AcpAgentInfo, type EngineWire } from '../types/engine'
 import { acpService } from '../services/acpService'
 import { onUpdate } from '../services/acpEvents'
+import { createOfficeRecovery } from './officeRecovery'
 import { initAppData, tmpSessionDirSync } from '../utils/appData'
 import { createId } from '../utils/id'
 import type { AcpToolCallStatus, AcpToolCallUpdate, AcpUpdateEvent } from '../types/acp'
@@ -23,6 +24,7 @@ export interface OfficeAgentMessage {
   id: string
   role: 'user' | 'assistant' | 'system'
   content: string
+  error?: string
   status: 'streaming' | 'done' | 'error'
   agentName?: string
   sources?: string[]
@@ -39,10 +41,19 @@ const SYSTEM_PROMPTS: Record<OfficeAgentMode, string> = {
   doc:
     '你正在编辑 Lightr 的 Office 文档。请先调用 office_get_document 读取当前 Tiptap JSON，' +
     '再用 office_apply_ops 做结构化修改。优先使用块索引定位；不要编造不存在的块。' +
+    '新写短文可用 replace_document。大型任务先按模块梳理，再按章节分批写入并核对进度，不要等全部分析完才写入。' +
+    '文首标题用 heading(level=1, academicRole="title")，' +
+    '各级章节标题用 heading(level=1/2/3, academicRole="h1"/"h2"/"h3")，正文用 paragraph。' +
+    '这些属性写在 attrs 中。默认论文格式由编辑器应用，不要用空格缩进。局部修改保留原有格式。' +
+    '除非用户要求纯文字，设计文档、调研报告和方案中的同类条目或对比数据应使用可编辑的原生表格。' +
+    '例如详细设计用模块职责表、接口参数表、数据字典；用段落解释设计依据和流程，不要逐行复述表格。' +
+    '调用 office_apply_ops 插表，示例：{"op":"insert_table","headers":["模块","职责"],"rows":[["模块名","主要职责"]]}。' +
+    '示例仅说明结构，请使用真实内容。index 为当前顶层块的插入位置，省略则追加；表格占一个块，连续操作按更新后的位置计算。' +
+    '先核对已有表格，避免重复插入。不要把 Markdown 管道表格写进段落，不要编造数据、图片链接或占位图。' +
     '用户请求：',
   slide:
     '你正在编辑 Lightr 的演示文稿。请先调用 slide_get 读取当前 slides JSON，' +
-    '再用 slide_apply_ops 修改。slideIndex / elementIndex 从 0 开始；不要编造不存在的页或元素。' +
+    '再用 slide_apply_ops 修改。长任务分批更新并核对已有页面。slideIndex / elementIndex 从 0 开始；不要编造不存在的页或元素。' +
     '常用 op：add_slide、add_text、set_slide_text、set_slide_element、delete_text、delete_slide。' +
     '新建整套演示时：先一句话说明方案，再直接生成 8–12 页；结构为封面、目录、3–6 页正文' +
     '（含 KPI / 对比 / 里程碑）、总结与下一步。每页标题不超过 18 字，正文要点 3–5 条。' +
@@ -52,7 +63,7 @@ const SYSTEM_PROMPTS: Record<OfficeAgentMode, string> = {
     '不要编造精确数字。用户请求：',
   sheet:
     '你正在编辑 Lightr 的表格。请先调用 sheet_get_values 读取当前工作表二维数组，' +
-    '再用 sheet_apply_cells 修改。row / col 从 0 开始；不要编造不存在的行列。' +
+    '再用 sheet_apply_cells 修改。大表按区域分批处理并核对已写入范围。row / col 从 0 开始；不要编造不存在的行列。' +
     '常用 op：set_cell、set_range、append_row、replace_values、clear_range。' +
     '用户请求：',
 }
@@ -184,11 +195,16 @@ export function useOfficeAgent(resourceId: string, mode: OfficeAgentMode) {
     setOfficeActivity(state, `${title} · ${agentName.value}`, resourceId)
   }, { flush: 'sync' })
   const messages = ref<OfficeAgentMessage[]>([])
+  const recovery = createOfficeRecovery()
+  const canContinue = ref(false)
+  let acceptingUpdates = false
   let acpSessionId: string | null = null
   let unsubscribe: (() => void) | null = null
 
   unsubscribe = onUpdate((event: AcpUpdateEvent) => {
-    if (!connId || event.connId !== connId || status.value !== 'generating' || cancelled) return
+    // session/load 会重放历史。只把当前 prompt 的增量写入本轮气泡。
+    if (!acceptingUpdates || event.connId !== connId || cancelled) return
+    if (event.sessionId && event.sessionId !== acpSessionId) return
     const update = event.update
 
     // 正文与思考分开累积；思考只在折叠块里展示
@@ -240,14 +256,19 @@ export function useOfficeAgent(resourceId: string, mode: OfficeAgentMode) {
     }
   })
 
-  function disconnect(): void {
+  function disconnect(keepSession = false): void {
     const old = connId
     if (old) {
       permissions.cancelQueued(old)
       questions.cancelQueued(old)
     }
     connId = ''
-    acpSessionId = null
+    acceptingUpdates = false
+    if (!keepSession) {
+      acpSessionId = null
+      recovery.clear()
+      canContinue.value = false
+    }
     if (old) void acpService.disconnect(old).catch(() => undefined)
   }
 
@@ -260,8 +281,13 @@ export function useOfficeAgent(resourceId: string, mode: OfficeAgentMode) {
     if (disposed || cancelled) throw new Error('已停止')
   }
 
-  async function ensureSession(wire: EngineWire): Promise<string> {
-    if (acpSessionId) return acpSessionId
+  async function ensureSession(wire: EngineWire) {
+    if (connId && acpSessionId) {
+      const live = await acpService.status(connId).catch(() => null)
+      checkActive()
+      if (live?.status === 'ready') return { sessionId: acpSessionId, fresh: false }
+      disconnect(true)
+    }
     await initAppData()
     checkActive()
     connId = `office-agent:${resourceId}:${createId('conn')}`
@@ -269,10 +295,19 @@ export function useOfficeAgent(resourceId: string, mode: OfficeAgentMode) {
     await acpService.connect(connecting, wire)
     if (disposed) void acpService.disconnect(connecting).catch(() => undefined)
     checkActive()
-    const created = await acpService.sessionNew(connId, tmpSessionDirSync())
+    const cwd = tmpSessionDirSync()
+    if (acpSessionId) {
+      const restored = await acpService.sessionLoad(connecting, acpSessionId, cwd).catch(() => null)
+      checkActive()
+      if (restored) {
+        acpSessionId = restored.sessionId
+        return { sessionId: acpSessionId, fresh: false }
+      }
+    }
+    const created = await acpService.sessionNew(connecting, cwd)
     checkActive()
     acpSessionId = created.sessionId
-    return acpSessionId
+    return { sessionId: acpSessionId, fresh: true }
   }
 
   async function send(text: string, display?: string | null, sources: OfficeReference[] = []): Promise<boolean> {
@@ -281,6 +316,9 @@ export function useOfficeAgent(resourceId: string, mode: OfficeAgentMode) {
     const wire = engine.value
     override.value = wire
     cancelled = false
+    canContinue.value = false
+    const isolated = sources.length > 0
+    if (isolated) disconnect()
     // display = null 表示不插入用户气泡（例如问卷生成的内部编排 prompt）
     if (display !== null) {
       messages.value.push({
@@ -307,16 +345,17 @@ export function useOfficeAgent(resourceId: string, mode: OfficeAgentMode) {
       if (!wire || !available.value) throw new Error('当前 Agent 不可用，请切换或重新检测')
       const references = await officeReferencePrompt(sources)
       checkActive()
-      // 带引用的请求不复用普通会话，后续请求也不能借会话历史读到已移除的引用。
-      if (references) disconnect()
-      const sessionId = await ensureSession(wire)
+      const { sessionId, fresh } = await ensureSession(wire)
       checkActive()
       const instruction = wire === 'lightr_agent' ? SYSTEM_PROMPTS[mode]
         : '你只能提供文字建议，无法直接读写当前 Office 文件。不要使用文件系统或其他工具。用户要求：'
-      await acpService.prompt(connId, sessionId, `${instruction}${content}${references}`)
+      const context = recovery.context(content, fresh, wire === 'lightr_agent')
+      acceptingUpdates = true
+      await acpService.prompt(connId, sessionId, `${instruction}${context}${content}${references}`)
       checkActive()
       const last = messages.value[messages.value.length - 1]
       if (last?.role === 'assistant') {
+        if (!isolated) recovery.record(content, last.content, last.tools, false)
         last.status = 'done'
         last.durationMs = Date.now() - (last.startedAt ?? Date.now())
         if (!last.content) last.content = '（Agent 未返回文本）'
@@ -324,17 +363,30 @@ export function useOfficeAgent(resourceId: string, mode: OfficeAgentMode) {
       status.value = 'ready'
       return true
     } catch (error) {
-      disconnect()
+      const detail = error instanceof Error ? error.message : String(error)
+      const recoverable = !cancelled && !disposed && !isolated && !!wire && engine.value === wire
+      if (!recoverable) disconnect()
+      else if (!acpSessionId || /^(?:acp-dead:|timeout:)/i.test(detail)) disconnect(true)
+      else if (/session (?:not found|does not exist|expired)|unknown session|invalid session|会话不存在/i.test(detail)) {
+        disconnect(true)
+        acpSessionId = null
+      }
       const last = messages.value[messages.value.length - 1]
       if (last?.role === 'assistant') {
+        if (recoverable) {
+          recovery.record(content, last.content, last.tools, true)
+          canContinue.value = true
+        }
         last.status = cancelled ? 'done' : 'error'
         last.durationMs = Date.now() - (last.startedAt ?? Date.now())
-        last.content = cancelled ? `${last.content}\n已停止` : `发送失败：${error instanceof Error ? error.message : String(error)}`
+        if (cancelled) last.content += '\n已停止'
+        else last.error = /\b524\b/.test(detail) ? '模型服务响应超时（524）' : `发送失败：${detail}`
       }
       status.value = cancelled ? 'idle' : 'error'
       return false
     } finally {
-      if (sources.length) disconnect()
+      acceptingUpdates = false
+      if (isolated) disconnect()
     }
   }
 
@@ -356,7 +408,7 @@ export function useOfficeAgent(resourceId: string, mode: OfficeAgentMode) {
   })
 
   return {
-    status, messages, send, stop, preparing, waiting, busy, permission, question,
+    status, messages, send, stop, preparing, waiting, busy, permission, question, canContinue,
     engine, engines, override, available, agentName, loadEngines, engineError,
   }
 }

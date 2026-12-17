@@ -23,6 +23,7 @@ import {
 } from 'docx'
 import type { JSONContent } from '@tiptap/core'
 import type { OfficeDocDraft, PageSetup } from '../types/office'
+import { academicStyle } from '../utils/academicStyle.ts'
 
 export const DEFAULT_PAGE_SETUP: PageSetup = {
   /** A4: 210×297mm ≈ 11906×16838 twips */
@@ -144,7 +145,8 @@ function linkFor(node: JSONContent): string | null {
   return typeof href === 'string' && href ? href : null
 }
 
-function textRunFor(node: JSONContent): InlineChild {
+function textRunFor(node: JSONContent, role?: unknown): InlineChild {
+  const preset = academicStyle(role)
   const marks = markTypes(node)
   const href = linkFor(node)
   const textStyle = (node.marks ?? []).find((mark) => mark.type === 'textStyle')?.attrs ?? {}
@@ -152,8 +154,14 @@ function textRunFor(node: JSONContent): InlineChild {
     typeof textStyle.fontFamily === 'string'
       ? textStyle.fontFamily.split(',')[0].replace(/["']/g, '').trim()
       : ''
-  const fontSize =
+  const rawSize =
     typeof textStyle.fontSize === 'string' ? Number.parseFloat(textStyle.fontSize) : Number.NaN
+  const fontSize = Number.isFinite(rawSize) && rawSize > 0
+    ? rawSize * (/px$/i.test(textStyle.fontSize) ? 0.75 : 1)
+    : preset?.size
+  const defaultFont = role === 'body' || role === 'table'
+    ? { ascii: 'Times New Roman', hAnsi: 'Times New Roman', eastAsia: preset?.font }
+    : preset?.font
   const color = typeof textStyle.color === 'string' ? textStyle.color.replace('#', '') : ''
   const background =
     typeof textStyle.backgroundColor === 'string'
@@ -161,16 +169,18 @@ function textRunFor(node: JSONContent): InlineChild {
       : ''
   const run = new TextRun({
     text: node.text ?? '',
-    bold: marks.has('bold'),
+    bold: marks.has('bold') || isAcademicHeading(role),
     italics: marks.has('italic'),
     underline: marks.has('underline') ? {} : undefined,
     strike: marks.has('strike'),
     superScript: marks.has('superscript'),
     subScript: marks.has('subscript'),
-    font: marks.has('code') ? 'Consolas' : fontFamily || undefined,
+    font: marks.has('code') ? 'Consolas' : fontFamily || defaultFont,
     // docx 的字号单位是半磅：14pt → 28
-    size: Number.isFinite(fontSize) ? Math.round(fontSize * 2) : undefined,
-    color: color || undefined,
+    size: fontSize === undefined ? undefined : Math.round(fontSize * 2),
+    // 覆盖 Word 内置 Heading 样式的主题蓝，同时尊重显式文字颜色和链接。
+    color: color || (preset && !href ? '000000' : undefined),
+    characterSpacing: preset ? 0 : undefined,
     shading: background ? { fill: background } : undefined,
     // docx 默认样式里带 Hyperlink 字符样式（蓝色 + 下划线）
     style: href ? 'Hyperlink' : undefined,
@@ -179,38 +189,55 @@ function textRunFor(node: JSONContent): InlineChild {
   return new ExternalHyperlink({ link: href, children: [run] })
 }
 
-function inlineChildren(content: JSONContent[] | undefined): InlineChild[] {
+function inlineChildren(content: JSONContent[] | undefined, role?: unknown): InlineChild[] {
   const out: InlineChild[] = []
   for (const node of content ?? []) {
     if (node.type === 'text') {
-      out.push(textRunFor(node))
+      out.push(textRunFor(node, role))
       continue
     }
     if (node.type === 'hardBreak') {
       out.push(new TextRun({ break: 1 }))
       continue
     }
-    if (node.content) out.push(...inlineChildren(node.content))
+    if (node.content) out.push(...inlineChildren(node.content, role))
   }
   return out
 }
 
-function paragraphFromNode(node: JSONContent, list?: ListContext, indentTwip = 0): Paragraph {
+function isAcademicHeading(role: unknown): boolean {
+  return role === 'title' || role === 'h1' || role === 'h2' || role === 'h3'
+}
+
+function paragraphFromNode(node: JSONContent, list?: ListContext, indentTwip = 0, inTable = false): Paragraph {
+  const role = node.attrs?.academicRole
+  const preset = academicStyle(role)
+  const heading = isAcademicHeading(role)
   const alignment = alignmentFor(node.attrs?.textAlign)
+    ?? (role === 'title' ? AlignmentType.CENTER : role === 'body' ? AlignmentType.JUSTIFIED : undefined)
   const indentLevel = Number(node.attrs?.indent ?? 0)
-  const lineHeight = Number.parseFloat(String(node.attrs?.lineHeight ?? ''))
+  const lineHeight = Number.parseFloat(String(node.attrs?.lineHeight ?? preset?.line ?? ''))
   // 功能区缩进每级 2em（约 24pt = 480 twip）；列表自身已有编号缩进，不再叠加
   const blockIndent = !list && indentLevel > 0 ? indentLevel * 480 : 0
+  // Word 以百分之一字符表示首行缩进。保留独立的段落左缩进。
+  const em = Number(node.attrs?.firstLineIndent)
+  const firstLineChars = !inTable && !list && node.type === 'paragraph' && role === 'body'
+    && Number.isFinite(em) && em > 0 ? Math.round(em * 100) : undefined
+  const left = indentTwip + blockIndent || undefined
   return new Paragraph({
-    children: inlineChildren(node.content),
+    children: inlineChildren(node.content, role),
     ...(alignment ? { alignment } : {}),
-    ...(node.type === 'heading' ? { heading: headingFor(node.attrs?.level) } : {}),
+    heading: role === 'title' ? HeadingLevel.TITLE : node.type === 'heading' ? headingFor(node.attrs?.level) : undefined,
     ...(list ? { numbering: { reference: list.reference, level: list.level } } : {}),
-    ...(indentTwip > 0 || blockIndent > 0
-      ? { indent: { left: indentTwip + blockIndent } }
-      : {}),
+    indent: left || firstLineChars ? { left, firstLineChars } : undefined,
+    ...(heading ? { keepNext: true, keepLines: true } : {}),
+    ...(preset ? { widowControl: true } : {}),
     ...(Number.isFinite(lineHeight) && lineHeight > 0
-      ? { spacing: { line: Math.round(lineHeight * 240), lineRule: LineRuleType.AUTO } }
+      ? { spacing: {
+          line: Math.round(lineHeight * 240),
+          lineRule: LineRuleType.AUTO,
+          ...(preset ? { before: preset.before * 20, after: preset.after * 20 } : {}),
+        } }
       : {}),
   })
 }
@@ -284,7 +311,7 @@ function tableFromNode(node: JSONContent): Table | null {
     rows.push(
       new TableRow({
         children: cells.map((cell) => {
-          const blocks = blockNodes(cell.content ?? [])
+          const blocks = blockNodes(cell.content ?? [], undefined, 0, true)
           // 单元格必须以段落结尾；空单元格或嵌套表格结尾时补一个空段落
           if (blocks.length === 0) blocks.push(new Paragraph(''))
           else if (blocks[blocks.length - 1] instanceof Table) blocks.push(new Paragraph(''))
@@ -311,13 +338,14 @@ function blockNodes(
   content: JSONContent[] | undefined,
   list?: ListContext,
   quoteDepth = 0,
+  inTable = false,
 ): BlockChild[] {
   const indentTwip = quoteDepth * QUOTE_INDENT
   const out: BlockChild[] = []
   for (const node of content ?? []) {
     switch (node.type) {
       case 'paragraph':
-        out.push(paragraphFromNode(node, list, indentTwip))
+        out.push(paragraphFromNode(node, list, indentTwip, inTable))
         break
       case 'heading':
         out.push(paragraphFromNode(node, undefined, indentTwip))
@@ -329,7 +357,7 @@ function blockNodes(
         out.push(...listItems(node, NUMBER_REFERENCE, list ? list.level + 1 : 0, quoteDepth))
         break
       case 'blockquote':
-        out.push(...blockNodes(node.content, list, quoteDepth + 1))
+        out.push(...blockNodes(node.content, list, quoteDepth + 1, inTable))
         break
       case 'codeBlock':
         out.push(codeBlockParagraph(node))
@@ -362,7 +390,7 @@ function blockNodes(
         break
       }
       default:
-        if (node.content) out.push(...blockNodes(node.content, list, quoteDepth))
+        if (node.content) out.push(...blockNodes(node.content, list, quoteDepth, inTable))
         break
     }
   }
@@ -372,6 +400,18 @@ function blockNodes(
 /** 把 Tiptap 文档转换为 .docx Blob（浏览器可用） */
 export async function buildDocxBlob(doc: OfficeDocDraft, setup: PageSetup = DEFAULT_PAGE_SETUP): Promise<Blob> {
   const title = doc.title.trim() || '未命名文档'
+  const blocks = doc.content.content ?? []
+  const children = blockNodes(blocks)
+  if (!blocks.some(node => node.attrs?.academicRole === 'title')) {
+    const academic = blocks.some(node => academicStyle(node.attrs?.academicRole))
+    children.unshift(academic
+      ? paragraphFromNode({
+          type: 'heading',
+          attrs: { academicRole: 'title', textAlign: 'center' },
+          content: [{ type: 'text', text: title }],
+        })
+      : new Paragraph({ text: title, heading: HeadingLevel.TITLE }))
+  }
   const docxDocument = new Document({
     numbering: { config: NUMBERING_CONFIG },
     sections: [
@@ -383,8 +423,9 @@ export async function buildDocxBlob(doc: OfficeDocDraft, setup: PageSetup = DEFA
                 setup.orientation === 'landscape'
                   ? PageOrientation.LANDSCAPE
                   : PageOrientation.PORTRAIT,
-              width: setup.widthTwips,
-              height: setup.heightTwips,
+              // PageSetup 已按方向存储实际宽高，docx 在横向时会自行交换一次。
+              width: setup.orientation === 'landscape' ? setup.heightTwips : setup.widthTwips,
+              height: setup.orientation === 'landscape' ? setup.widthTwips : setup.heightTwips,
             },
             margin: {
               top: setup.marginTop,
@@ -394,10 +435,7 @@ export async function buildDocxBlob(doc: OfficeDocDraft, setup: PageSetup = DEFA
             },
           },
         },
-        children: [
-          new Paragraph({ text: title, heading: HeadingLevel.TITLE }),
-          ...blockNodes(doc.content.content),
-        ],
+        children,
       },
     ],
   })

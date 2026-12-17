@@ -8,7 +8,7 @@ import OfficeSidebar from './components/OfficeSidebar.vue'
 import OfficeHome from './components/OfficeHome.vue'
 import WordEditor from './components/WordEditor.vue'
 import { useOfficeNavigation } from '../../composables/useOfficeNavigation'
-import { openDocx, type ImportedDocx } from '../../services/openDocx'
+import { openOfficeFile, type ImportedOfficeFile } from '../../services/openOfficeFile'
 import { isListed, officeRecentEntries, OFFICE_KIND_TITLES } from '../../services/officeRecent'
 import { createId } from '../../utils/id'
 import { getAppWindow } from '../../utils/window'
@@ -33,7 +33,7 @@ function save(id: string) {
   return editor?.saveNow() ?? false
 }
 const filter = ref<'recent' | 'starred'>('recent')
-interface Tab { id: string; kind: OfficeMode; title: string; imported?: ImportedDocx }
+interface Tab { id: string; kind: OfficeMode; title: string; imported?: ImportedOfficeFile }
 const created = new Set<string>()
 const tabs = ref<Tab[]>([])
 const active = ref('')
@@ -41,7 +41,7 @@ const strip = ref<HTMLElement>()
 const icons = { doc: FileText, sheet: Table2, slide: Presentation }
 const options = [
   { key: 'doc', label: '新建文档' }, { key: 'sheet', label: '新建表格' },
-  { key: 'slide', label: '新建演示' }, { key: 'import', label: '打开 Word 文档…' },
+  { key: 'slide', label: '新建演示' }, { key: 'import', label: '打开本地文件…' },
 ]
 
 function select(id: string) {
@@ -49,7 +49,7 @@ function select(id: string) {
   void nextTick(() => strip.value?.querySelector('.selected')?.scrollIntoView({ inline: 'nearest', block: 'nearest' }))
 }
 
-function openDocument(kind: OfficeMode, id: string, imported?: ImportedDocx, title?: string) {
+function openDocument(kind: OfficeMode, id: string, imported?: ImportedOfficeFile, title?: string) {
   if (!tabs.value.some(tab => tab.id === id)) {
     const entry = officeRecentEntries.value.find(item => item.id === id)
     if (!entry) created.add(id)
@@ -72,12 +72,21 @@ function createDocument(kind: OfficeMode) {
   openDocument(kind, createId(kind), undefined, title)
 }
 
-async function importWord() {
+let opening = false
+async function importFile() {
+  if (opening) return
+  opening = true
   try {
-    const loaded = await openDocx()
-    if (loaded) openDocument('doc', createId('doc'), loaded)
+    const loaded = await openOfficeFile()
+    if (!loaded) return
+    openDocument(loaded.kind, createId(loaded.kind), loaded)
+    if (loaded.kind !== 'doc' && loaded.data.skipped?.length) {
+      message.warning('已导入，以下内容可能简化或跳过：' + loaded.data.skipped.join('、'))
+    }
   } catch (error) {
-    message.error(`导入失败：${String(error)}`)
+    message.error('打开失败：' + (error instanceof Error ? error.message : String(error)))
+  } finally {
+    opening = false
   }
 }
 
@@ -144,6 +153,7 @@ function shortcut(event: KeyboardEvent) {
   if (!(event.ctrlKey || event.metaKey) || event.altKey || event.defaultPrevented) return
   const index = tabs.value.findIndex(tab => tab.id === active.value)
   if (event.key.toLowerCase() === 'n') createDocument('doc')
+  else if (event.key.toLowerCase() === 'o') void importFile()
   else if (event.key.toLowerCase() === 's' && index >= 0) save(active.value)
   else if (event.key.toLowerCase() === 'w' && index >= 0) closeTab(tabs.value[index]!, index)
   else if (event.key === 'Tab' && tabs.value.length) {
@@ -184,7 +194,7 @@ onUnmounted(() => window.removeEventListener('keydown', shortcut))
           <button class="cursor-pointer rounded p-1 hover:bg-neutral-200" :aria-label="`关闭 ${tab.title}`" @click="closeTab(tab, i)"><X class="size-3.5" /></button>
         </div>
       </div>
-      <NDropdown trigger="click" :options="options" @select="key => key === 'import' ? importWord() : createDocument(key)">
+      <NDropdown trigger="click" :options="options" @select="key => key === 'import' ? importFile() : createDocument(key)">
         <button data-no-drag title="新建标签" class="shrink-0 cursor-pointer rounded-lg p-2 hover:bg-surface-hover"><Plus class="size-4" /></button>
       </NDropdown>
       <span class="min-w-10 flex-1" />
@@ -194,15 +204,17 @@ onUnmounted(() => window.removeEventListener('keydown', shortcut))
     <div v-if="!active" class="flex min-h-0 flex-1">
       <OfficeSidebar view="home" v-model:filter="filter" @update:view="kind => kind !== 'home' && createDocument(kind)" />
       <main class="flex min-h-0 min-w-0 flex-1 flex-col">
-        <OfficeHome v-model:filter="filter" @create="createDocument" @open="openDocument" @import="importWord" />
+        <OfficeHome v-model:filter="filter" @create="createDocument" @open="openDocument" @import="importFile" />
       </main>
     </div>
     <!-- Preserve undo history, selection and the per-tab Agent while another tab is in front. -->
     <main v-for="tab in tabs" v-show="tab.id === active" :key="tab.id" :inert="tab.id !== active" class="flex min-h-0 flex-1 flex-col">
       <WordEditor v-if="tab.kind === 'doc'" :ref="el => register(tab.id, el)" v-model:title="tab.title" :active="visible && tab.id === active" :doc-id="tab.id"
-        :initial-import="tab.imported" @home="select('')" @import="importWord" />
-      <SheetEditor v-else-if="tab.kind === 'sheet'" :ref="el => register(tab.id, el)" :doc-id="tab.id" :title="tab.title" />
-      <SlideEditor v-else :ref="el => register(tab.id, el)" :active="visible && tab.id === active" :doc-id="tab.id" :title="tab.title" />
+        :initial-import="tab.imported?.kind === 'doc' ? tab.imported.data : undefined" @home="select('')" @import="importFile" />
+      <SheetEditor v-else-if="tab.kind === 'sheet'" :ref="el => register(tab.id, el)" :doc-id="tab.id" :title="tab.title"
+        :initial-import="tab.imported?.kind === 'sheet' ? tab.imported.data : undefined" @home="select('')" @import="importFile" />
+      <SlideEditor v-else :ref="el => register(tab.id, el)" :active="visible && tab.id === active" :doc-id="tab.id" :title="tab.title"
+        :initial-import="tab.imported?.kind === 'slide' ? tab.imported.data : undefined" @home="select('')" @import="importFile" />
     </main>
   </div>
 </template>

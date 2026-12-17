@@ -18,7 +18,7 @@ import { Moon, Sun, ZoomIn, ZoomOut } from 'lucide-vue-next'
 import type { JSONContent } from '@tiptap/core'
 import { buildDocxBlob, docxFilename, DEFAULT_PAGE_SETUP, twipsToPx } from '../../../services/officeDocx'
 import { saveBlob } from '../../../services/fileSave'
-import type { ImportedDocx } from '../../../services/openDocx'
+import type { ImportedDocx } from '../../../services/openOfficeFile'
 import { openImage } from '../../../services/openImage'
 import {
   onOfficeDocumentUpdated,
@@ -30,6 +30,7 @@ import type { OfficeDocDraft, PageSetup } from '../../../types/office'
 import { isListed, touchRecent } from '../../../services/officeRecent'
 import { officeDraftKey } from '../../../services/officeDrafts'
 import { Indent } from '../editor/Indent'
+import { AcademicFormat } from '../editor/AcademicFormat'
 import { BlockLineHeight } from '../editor/LineHeight'
 import { PageBreak } from '../editor/PageBreak'
 import { EditorShortcuts } from '../editor/EditorShortcuts'
@@ -40,7 +41,7 @@ import WordRuler from './WordRuler.vue'
 import WordPageSetup from './WordPageSetup.vue'
 import OfficeAiPanel from './OfficeAiPanel.vue'
 import WordSelectionBubble from './WordSelectionBubble.vue'
-import type { SelectionEditRequest } from './selectionEdit'
+import { applySelectionResult, type SelectionEditRequest } from './selectionEdit'
 
 type SaveState = 'idle' | 'saving' | 'saved'
 
@@ -72,10 +73,12 @@ const pageSetup = ref<PageSetup>({
 const pageSetupOpen = ref(false)
 const paperWidthPx = computed(() => twipsToPx(pageSetup.value.widthTwips))
 const paperHeightPx = computed(() => twipsToPx(pageSetup.value.heightTwips))
-const padXPx = computed(() => twipsToPx(pageSetup.value.marginLeft))
-const padYPx = computed(() => twipsToPx(pageSetup.value.marginTop))
+const pagePadding = computed(() => {
+  const { marginTop, marginRight, marginBottom, marginLeft } = pageSetup.value
+  return [marginTop, marginRight, marginBottom, marginLeft].map(twipsToPx).map(px => `${px}px`).join(' ')
+})
 const contentHeightPx = computed(() =>
-  Math.max(400, paperHeightPx.value - padYPx.value - twipsToPx(pageSetup.value.marginBottom)),
+  Math.max(400, paperHeightPx.value - twipsToPx(pageSetup.value.marginTop + pageSetup.value.marginBottom)),
 )
 const currentIndent = computed(() => {
   void transactionTick.value
@@ -138,6 +141,7 @@ const editor = useEditor({
     Subscript,
     Image.configure({ inline: false, allowBase64: true }),
     Indent,
+    AcademicFormat,
     BlockLineHeight,
     PageBreak,
     EditorShortcuts,
@@ -346,14 +350,18 @@ const formatBrush = ref<FormatBrush | null>(null)
 
 /** OfficeAiPanel 暴露的选区 AI 修改入口 */
 interface AiPanelExpose {
-  sendSelectionEdit: (request: SelectionEditRequest) => Promise<void>
+  sendSelectionEdit: (request: SelectionEditRequest, apply: (text: string) => (() => boolean) | null) => Promise<void>
 }
 const aiPanelRef = ref<AiPanelExpose | null>(null)
 
 function handleSelectionEdit(request: SelectionEditRequest): void {
   const panel = aiPanelRef.value
-  if (!panel) return
-  void panel.sendSelectionEdit(request)
+  const current = editor.value
+  if (!panel || !current) return
+  void panel.sendSelectionEdit(request, text => {
+    if (current !== editor.value) throw new Error('文档已切换，请重新选择文字')
+    return applySelectionResult(current, request, text)
+  })
 }
 
 function copyFormat(): void {
@@ -522,13 +530,15 @@ onMounted(async () => {
               :class="{ 'show-marks': showMarks, 'dark-paper': isDark && !whitePaper }"
               :style="{
                 minHeight: `${paperHeightPx}px`,
-                padding: `${padYPx}px ${padXPx}px`,
+                padding: pagePadding,
               }"
             >
-              <span class="page-mark" style="top: 88px; left: 88px; border-top: 1px solid; border-left: 1px solid" />
-              <span class="page-mark" style="top: 88px; right: 88px; border-top: 1px solid; border-right: 1px solid" />
-              <span class="page-mark" style="bottom: 88px; left: 88px; border-bottom: 1px solid; border-left: 1px solid" />
-              <span class="page-mark" style="bottom: 88px; right: 88px; border-bottom: 1px solid; border-right: 1px solid" />
+              <div class="pointer-events-none absolute" :style="{ inset: pagePadding }" aria-hidden="true">
+                <span class="page-mark -top-2 -left-2 border-t border-l" />
+                <span class="page-mark -top-2 -right-2 border-t border-r" />
+                <span class="page-mark -bottom-2 -left-2 border-b border-l" />
+                <span class="page-mark -right-2 -bottom-2 border-r border-b" />
+              </div>
               <EditorContent :editor="editor" />
             </div>
           </div>
@@ -621,7 +631,7 @@ onMounted(async () => {
 .page-sheet {
   position: relative;
   /* 尺寸与内边距由页面设置内联 style 提供 */
-  border: 1px solid rgba(0, 0, 0, 0.08);
+  outline: 1px solid rgba(0, 0, 0, 0.08);
   border-radius: 2px;
   /* 与 GenOffice docs 的纸张阴影一致（--docs-page-shadow） */
   box-shadow:
@@ -713,6 +723,10 @@ onMounted(async () => {
 :deep(.doc-editor p) {
   margin: 0.55em 0;
   line-height: 1.8;
+}
+
+.page-sheet:not(.dark-paper) :deep(.doc-editor [data-academic-role]) {
+  color: #000;
 }
 
 :deep(.doc-editor ul),

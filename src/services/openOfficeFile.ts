@@ -1,0 +1,113 @@
+import { invoke } from '@tauri-apps/api/core'
+import { open } from '@tauri-apps/plugin-dialog'
+import type { JSONContent } from '@tiptap/core'
+import { isTauri } from '../utils/isTauri'
+import { DEFAULT_PAGE_SETUP } from './officeDocx'
+import type { importDocx } from './officeDocxImport'
+import type { ImportedSheet } from './officeSheetImport'
+import type { ImportedSlides } from './officeSlideImport'
+
+export type ImportedDocx = Awaited<ReturnType<typeof importDocx>> & { title: string }
+export type ImportedOfficeFile =
+  | { kind: 'doc'; title: string; data: ImportedDocx }
+  | { kind: 'sheet'; title: string; data: ImportedSheet }
+  | { kind: 'slide'; title: string; data: ImportedSlides }
+
+const docs = ['docx', 'docm', 'dotx', 'dotm']
+const sheets = ['xlsx', 'xls', 'xlsm', 'xlsb', 'xlt', 'xltx', 'xltm', 'ods', 'ots', 'fods', 'csv', 'tsv', 'et', 'ett']
+const slides = ['pptx', 'pptm', 'potx', 'potm', 'ppsx', 'ppsm']
+const textFiles = ['txt', 'md', 'markdown']
+const legacyDocs = ['doc', 'dot', 'odt', 'ott', 'rtf', 'wps', 'wpt', 'pdf', 'epub']
+const legacySlides = ['ppt', 'pot', 'pps', 'odp', 'otp', 'dps', 'dpt']
+const filters = [
+  { name: '文档', extensions: [...docs, ...legacyDocs, ...textFiles] },
+  { name: '工作簿', extensions: sheets },
+  { name: '演示文稿', extensions: [...slides, ...legacySlides] },
+]
+const extensions = filters.flatMap(group => group.extensions)
+
+function readText(bytes: ArrayBuffer): string {
+  const bom = new Uint8Array(bytes, 0, Math.min(bytes.byteLength, 2))
+  if (bom[0] === 255 && bom[1] === 254) return new TextDecoder('utf-16le').decode(bytes)
+  if (bom[0] === 254 && bom[1] === 255) return new TextDecoder('utf-16be').decode(bytes)
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } catch {
+    return new TextDecoder('gb18030').decode(bytes)
+  }
+}
+
+/** 仅解析文字和标题，避免将外部文档里的 HTML、远程资源或脚本直接加载到编辑器。 */
+function textDocument(title: string, text: string, markdown: boolean): ImportedOfficeFile {
+  if (!text.trim() || text.includes('\0')) throw new Error('未找到可编辑的文本内容')
+  const content: JSONContent[] = text.split(/\r\n?|\n/).map(line => {
+    const heading = markdown && /^(#{1,6})\s+(.+)$/.exec(line)
+    return {
+      ...(heading ? { type: 'heading', attrs: { level: Math.min(3, heading[1].length) } } : { type: 'paragraph' }),
+      content: line ? [{ type: 'text', text: heading ? heading[2] : line }] : [],
+    }
+  })
+  return { kind: 'doc', title, data: {
+    title, pageSetup: { ...DEFAULT_PAGE_SETUP }, content: { type: 'doc', content }, skipped: [],
+  } }
+}
+
+function pickInBrowser(): Promise<File | null> {
+  return new Promise(resolve => {
+    const input = document.createElement('input')
+    input.type = 'file'
+    input.accept = [...docs, ...sheets, ...slides, ...textFiles].map(ext => '.' + ext).join(',')
+    input.hidden = true
+    const finish = (file: File | null) => {
+      input.remove()
+      resolve(file)
+    }
+    input.onchange = () => finish(input.files?.[0] ?? null)
+    input.oncancel = () => finish(null)
+    document.body.appendChild(input)
+    input.click()
+  })
+}
+
+export async function openOfficeFile(): Promise<ImportedOfficeFile | null> {
+  const selected = isTauri()
+    ? await open({ multiple: false, filters: [{ name: '所有支持的文件', extensions }, ...filters] })
+    : await pickInBrowser()
+  if (!selected) return null
+  const name = typeof selected === 'string' ? selected.split(/[\\/]/).pop() ?? '' : selected.name
+  const dot = name.lastIndexOf('.')
+  const ext = name.slice(dot + 1).toLowerCase()
+  if (dot < 0 || !extensions.includes(ext)) throw new Error('不支持此文件格式')
+  const title = name.slice(0, dot) || '导入文件'
+
+  // 旧版二进制文件只由桌面端本地转换器处理，不交给系统关联程序。
+  if (legacyDocs.includes(ext) || legacySlides.includes(ext)) {
+    if (typeof selected !== 'string') throw new Error('该格式需在桌面版中导入')
+    const text = await invoke<string>('office_extract_text', { path: selected })
+    if (legacySlides.includes(ext)) {
+      const { slidesFromText } = await import('./officeSlideImport')
+      return { kind: 'slide', title, data: slidesFromText(text) }
+    }
+    const doc = textDocument(title, text, true)
+    doc.data.skipped = ['原始版式与非文字内容']
+    return doc
+  }
+
+  const file = typeof selected === 'string'
+    ? new Blob([new Uint8Array(await invoke<number[]>('fs_read_binary', { path: selected }))])
+    : selected
+  if (!file.size) throw new Error('文件为空')
+  if (textFiles.includes(ext)) return textDocument(title, readText(await file.arrayBuffer()), ext !== 'txt')
+  if (sheets.includes(ext)) {
+    const { importSheet } = await import('./officeSheetImport')
+    return { kind: 'sheet', title, data: await importSheet(file, ext) }
+  }
+  if (slides.includes(ext)) {
+    const { importSlides } = await import('./officeSlideImport')
+    return { kind: 'slide', title, data: await importSlides(file) }
+  }
+  const { importDocx } = await import('./officeDocxImport')
+  const parsed = await importDocx(file)
+  if (ext.endsWith('m')) parsed.skipped.push('宏')
+  return { kind: 'doc', title, data: { title, ...parsed } }
+}

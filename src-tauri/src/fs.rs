@@ -288,6 +288,55 @@ pub fn fs_read_binary(path: String) -> Result<Vec<u8>, String> {
     fs::read(&target).map_err(|e| format!("读取文件失败: {}", e))
 }
 
+/// 只从用户选择的文件提取文字。旧版 Office 与模板按实际容器识别，不启动外部应用。
+#[tauri::command]
+pub async fn office_extract_text(path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let file = normalize_path(&path);
+        let extension = file
+            .extension()
+            .and_then(|value| value.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let bytes = fs_read_binary(path)?;
+        office_text_from_bytes(&bytes, &extension)
+    })
+    .await
+    .map_err(|_| "解析文档失败，请检查文件是否损坏".to_string())?
+}
+
+fn office_text_from_bytes(bytes: &[u8], extension: &str) -> Result<String, String> {
+    use anydoc::{ConvertError, Format};
+    if bytes.is_empty() {
+        return Err("文件为空，无法导入".into());
+    }
+    let fallback = match extension {
+        "dot" => Some(Format::Doc),
+        "dotx" | "dotm" => Some(Format::Docx),
+        "potx" | "potm" => Some(Format::Pptx),
+        "ott" => Some(Format::Odt),
+        "otp" => Some(Format::Odp),
+        "wps" | "wpt" | "dps" | "dpt" => None,
+        "doc" | "docx" | "docm" | "rtf" | "odt" | "ppt" | "pps" | "pot" | "pptx" | "pptm"
+        | "ppsx" | "ppsm" | "odp" | "epub" | "pdf" => Format::from_extension(extension),
+        _ => return Err("不支持此文件类型的文本导入".into()),
+    };
+    let format = Format::from_bytes(bytes)
+        .or(fallback)
+        .ok_or("无法识别此文件的内部格式")?;
+    let text = anydoc::to_markdown_bytes(bytes, format).map_err(|error| match error {
+        ConvertError::Encrypted => "文件受密码保护，请先解除加密".to_string(),
+        ConvertError::NeedsOcr { .. } => "PDF 含扫描页，需先进行文字识别".into(),
+        ConvertError::ResourceLimit { .. } => "文档内容超出解析限制".into(),
+        ConvertError::Unsupported(_) => "不支持此文档格式".into(),
+        _ => format!("无法解析文档，请检查文件是否损坏或加密：{error}"),
+    })?;
+    if text.trim().is_empty() {
+        return Err("文档没有可提取的文字".into());
+    }
+    Ok(text)
+}
+
 /// 保存用户通过保存对话框选择的二进制文件（docx/xlsx/pptx）。
 /// 路径来自系统保存对话框，不受项目根目录限制。
 #[tauri::command]
@@ -301,6 +350,20 @@ pub fn fs_write_binary(path: String, bytes: Vec<u8>) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn office_import_detects_compatible_containers_and_rejects_bad_data() {
+        let rtf = br"{\rtf1\ansi Office test\par}";
+        for ext in ["rtf", "doc", "dot", "wps"] {
+            assert!(office_text_from_bytes(rtf, ext)
+                .unwrap()
+                .contains("Office test"));
+        }
+        assert!(office_text_from_bytes(rtf, "exe").is_err());
+        assert!(office_text_from_bytes(&[], "doc").is_err());
+        assert!(office_text_from_bytes(b"invalid", "dps").is_err());
+        assert!(office_text_from_bytes(b"invalid", "ppt").is_err());
+    }
 
     fn tmp_root(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("lightr-fs-test-{}-{}", tag, now_ms()));

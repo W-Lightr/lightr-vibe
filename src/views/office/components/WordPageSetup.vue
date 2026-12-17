@@ -40,8 +40,8 @@ function findPreset(setup: PageSetup): string {
 /** 当前编辑中的预览设置（页面设置基于它累积修改，避免互相覆盖） */
 const preview = ref<PageSetup>({ ...props.setup })
 
-const widthCm = computed(() => cm(Math.min(preview.value.widthTwips, preview.value.heightTwips)))
-const heightCm = computed(() => cm(Math.max(preview.value.widthTwips, preview.value.heightTwips)))
+const widthCm = computed(() => cm(preview.value.widthTwips))
+const heightCm = computed(() => cm(preview.value.heightTwips))
 
 const parsedMargins = computed(() => ({
   top: toTwips(Number(margins.value.top) || 0),
@@ -52,12 +52,12 @@ const parsedMargins = computed(() => ({
 
 /** Word 要求正文区至少留 1 英寸（1440 twips） */
 const bodyWidthTwips = computed(() =>
-  Math.min(preview.value.widthTwips, preview.value.heightTwips) -
+  preview.value.widthTwips -
   parsedMargins.value.left -
   parsedMargins.value.right,
 )
 const bodyHeightTwips = computed(() =>
-  Math.max(preview.value.widthTwips, preview.value.heightTwips) -
+  preview.value.heightTwips -
   parsedMargins.value.top -
   parsedMargins.value.bottom,
 )
@@ -92,7 +92,10 @@ function submit(): void {
   const base = preview.value.widthTwips > 0 ? preview.value : props.setup
   emit('apply', {
     ...base,
-    ...parsedMargins.value,
+    marginTop: parsedMargins.value.top,
+    marginRight: parsedMargins.value.right,
+    marginBottom: parsedMargins.value.bottom,
+    marginLeft: parsedMargins.value.left,
     orientation: orientation.value,
   })
 }

@@ -19,6 +19,7 @@ import {
   updateSlideDeck,
 } from '../../../services/officeService'
 import { saveBlob } from '../../../services/fileSave'
+import type { ImportedSlides } from '../../../services/officeSlideImport'
 import type { SlideDeckSnapshot, SlideChartElement, SlideImageElement, SlidePage, SlideShapeElement, SlideSmartArtElement, SlideTableElement, SlideTextElement } from '../../../types/office'
 import { touchRecent } from '../../../services/officeRecent'
 import { officeDraftKey } from '../../../services/officeDrafts'
@@ -46,7 +47,8 @@ import { slideFontFace, slideFontStack } from './slideTheme'
 
 const CANVAS_WIDTH = 960
 const CANVAS_HEIGHT = 540
-const props = defineProps<{ docId: string; active: boolean; title: string }>()
+const props = defineProps<{ docId: string; active: boolean; title: string; initialImport?: ImportedSlides }>()
+const emit = defineEmits<{ home: []; import: [] }>()
 const DECK_ID = `office-slide-${props.docId}`
 const DECK_DRAFT_KEY = officeDraftKey('slide', props.docId)
 const DECK_TITLE = props.title
@@ -223,13 +225,21 @@ function stripScaffoldTexts(pages: SlidePage[]): void {
 }
 
 // 恢复上次的 deck：离开首页再回来、或重开窗口都不丢内容
-const restoredDeck = loadDeckDraft()
+const restoredDeck = props.initialImport ? null : loadDeckDraft()
 if (restoredDeck) {
   stripScaffoldTexts(restoredDeck.slides)
   slides.value = restoredDeck.slides
   activeSlideId.value = restoredDeck.activeSlideId
   deckTheme.value = restoredDeck.theme ?? null
 }
+if (props.initialImport?.slides.length) {
+  slides.value = props.initialImport.slides
+  activeSlideId.value = slides.value[0].id
+  if (!persistDeckDraft(slides.value, activeSlideId.value)) {
+    toast.warning('导入的演示文稿过大，未能保存本地草稿，请在关闭前导出。')
+  }
+}
+if (restoredDeck || props.initialImport) selectedId.value = null
 ensureSlideImages(slides.value)
 
 const activeSlide = computed(
@@ -1693,6 +1703,9 @@ async function exportPptx(): Promise<void> {
       :zoom="zoom"
       :show-notes="showNotes"
       @export="exportPptx"
+      @home="emit('home')"
+      @import="emit('import')"
+      @save="saveNow()"
       @ai-request="handleAiRequest"
       @open-ai="openAiPanel"
       @add-slide="addSlide"

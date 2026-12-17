@@ -155,7 +155,7 @@ function formatUpdatedAt(timestamp: number): string {
           <span class="mt-1 text-caption text-neutral-400">{{ kindMeta[kind].ext }}</span>
         </button>
 
-        <!-- 打开本地文件：与新建卡片同排，导入真实 docx -->
+        <!-- 本地文件按类型进入对应编辑器。 -->
         <button
           class="group flex cursor-pointer flex-col items-start rounded-xl border border-line-subtle bg-surface-raised p-4 text-left transition-all hover:-translate-y-0.5 hover:border-line hover:shadow-elev-2"
           @click="emit('import')"
@@ -166,7 +166,7 @@ function formatUpdatedAt(timestamp: number): string {
             <FolderOpen class="h-4.5 w-4.5" />
           </span>
           <span class="mt-3 text-body font-semibold text-neutral-900">打开本地文件</span>
-          <span class="mt-1 text-caption text-neutral-400">.docx</span>
+          <span class="mt-1 text-caption text-neutral-400">文档、表格、演示等</span>
         </button>
       </div>
 

@@ -4,6 +4,8 @@
 
 - Main owns coding sessions and navigation. Office, settings and knowledge windows must bypass coding bootstrap. Use `useWorkbenchNavigation().go()` for cross-window requests; a document target is its recent-entry id, not a path or editor kind.
 - Office tabs use stable resource ids (`office-{kind}-{id}`) and unique ACP connections (`office-agent:{resourceId}:{connection}`). Route tool calls and undo to that resource, never to whichever tab was last active. Only the window owning the connection answers permission and question events.
+- Office recovery is scoped to one open tab and engine. A failed model turn (including HTTP 524) does not invalidate a live ACP session. On a user follow-up, check process status, restore the original session if disconnected, then fall back to a new session with bounded recent context. Ignore history replay during load. Never automatically repeat a prompt that may have modified a file.
+- Clear recovery state on engine changes, disposal, and both sides of reference-backed turns. Never include reasoning, raw tool payloads or removed references in recovery prompts. Exercise all three Office modes with `node tests/officeRecoveryBrowser.mjs 1420` against the Vite server.
 - Keep raw document contents and chat history out of window navigation and task summaries. Revalidate explicitly selected knowledge sources before sending excerpts.
 
 > Cross-layer contracts between the Vue frontend and the Rust shell
@@ -400,14 +402,28 @@ Document creation opens in its own Tauri window, mirroring the settings-window p
   `sinkListItem`、Shift+Tab 反缩进 / 列表 `liftListItem`、代码块 Tab 插入两个空格、
   `Mod+Enter` 插入分页符；表格内 Tab 返回 false，交给 prosemirror-tables 跳格。
   `Ctrl/Cmd+S` 在 `WordEditor.onGlobalKeydown` 立即落草稿。
-- 选区气泡（`WordSelectionBubble.vue`）：非空选区时在选区上方显示当前字体/字号
-  （`familyFromStack` + `textStyle.fontSize`）和「AI 修改」；点击后在选区下方展开
-  输入框，Enter 发送、Shift+Enter 换行。浮层 Teleport 到 body + fixed 定位，
-  外部点击 / 滚动 / Esc 关闭，选区变化时自动更新。
-- 选区 AI 修改走 `OfficeAiPanel` 暴露的 `sendSelectionEdit(request)`：折叠面板会先
-  展开，然后把「块 #from–#to + 选中文字 + 修改要求」拼成 prompt 交给 `send()`；
-  Agent 侧用 `office_get_document` 读块、`office_apply_ops` 的 `replace_text` /
-  `replace_paragraph` 只改选中范围。左侧面板会显示这条用户消息与流式结果。
+- `WordRibbon.vue` displays effective typography via `selectionTypography`. Resolve
+  inherited styles and direct formatting, comparing size and family separately.
+  `WordSelectionBubble.vue` offers editing actions only. Selection alone must never
+  trigger model calls.
+- `OfficeAiPanel.sendSelectionEdit(request, apply)` calls `lightrAgentService.complete`
+  with selected text and instructions. Keep document identity and positions local.
+  Reject stale results and mismatched paragraph counts. Apply one undoable editor
+  transaction, appending after the selection only for continuation. Cancellation
+  discards late results. Verify with `tests/officeSelection.test.mjs`.
+- Keep the Office MCP schema, Rust `apply_ops` and the document prompt in sync.
+  `insert_table` takes nonempty string `headers` and nonempty `rows` of equally
+  wide string arrays. An optional zero-based `index` inserts before that block,
+  otherwise append. Reject invalid indices or ragged rows before modifying the
+  snapshot. Emit a single Tiptap table with tableHeader/tableCell paragraphs
+  (`academicRole: "table"`, 10.5 pt, no first-line indent). Verify that edits
+  survive export as Word table cells using `tests/academicWordBrowser.mjs`.
+- For generated Word blocks, use `academicRole` (title, h1–h3, body) and the
+  shared `academicStyle` mapping. Body `firstLineIndent: 2` is independent of
+  left indentation. Render 2em and export 200 hundredths of a character with
+  1.5 line spacing. Never blanket-format snapshots, imports or undo. Verify
+  generated styles and export with `tests/academicWordBrowser.mjs` and
+  `tests/academicDocx.test.mjs`.
 - 自动保存开关：关闭后只标记「未保存」，由快速访问区的保存按钮落盘；
   离开页面时仍会补写一次草稿，避免丢内容。
 - 页面：画布 `#e6e6e6`、纸张阴影与 GenOffice `--docs-page-shadow` 同款、
@@ -591,11 +607,15 @@ Document creation opens in its own Tauri window, mirroring the settings-window p
 - 未实现：切换 / 动画 / 审阅（core 模型没有对应能力）、表格/图表/SmartArt/视频/音频；
   不摆假标签。
 
-### docx 导入（task 12-12-office-docx-import）
+### Office 文件导入与导出
 
-- 入口两处：首页「打开本地文件」卡片、Word 文件菜单「打开 Word 文档…」。
-  Tauri 路径 = `dialog.open({ filters: docx })` → `invoke('fs_read_binary', { path })`
-  → `new Blob([Uint8Array])`；浏览器路径 = `<input type=file>`。
+- 首页、加号菜单、Ctrl+O 和三个编辑器的「文件」菜单共用 `services/openOfficeFile.ts`。
+  仅通过 `OfficeFileMenu.vue` 展示导出操作。导入成功后按 kind 新建标签，取消或失败时保留原标签。
+- 桌面端从系统对话框选取路径，现代格式通过 `fs_read_binary` 读取，浏览器使用文件输入框。
+  旧版 Word、PowerPoint 等通过桌面命令 `office_extract_text({ path })` 在本地提取文本，
+  失败返回中文错误。禁止启动关联程序或执行宏。导入不写回源路径。
+- `officeSheetImport.ts` 按工作表导入和导出，保留名称、数据、常规公式与合并区域。
+  `officeSlideImport.ts` 读取幻灯片顺序、内容与备注。无法保留的内容通过 skipped 提示。
 - Rust `fs::fs_read_binary(path)` 与 `fs_write_binary` 对称，路径来自系统对话框、
   不受项目根限制；office capability 需 `dialog:allow-open`（此前只有 allow-save）。
 - 解析器 `services/officeDocxImport.ts`：JSZip 解 `word/document.xml` + `DOMParser`

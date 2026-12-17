@@ -3,7 +3,7 @@
 //! 边界：
 //! - 这里只保存当前打开的 Tiptap JSON 文档，不做 OOXML / docx 转换；
 //! - 前端负责编辑器渲染与草稿；Agent 通过 lightr-office MCP 读写同一份 JSON；
-//! - ops 只支持 POC 所需的标题、段落、文本替换，后续再扩展格式/表格。
+//! - 文档 ops 按顶层块定位，表格作为单个可编辑块插入。
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -415,6 +415,46 @@ fn apply_slide_ops_and_emit(
     Ok(state)
 }
 
+// 只处理 AI 新写的顶层文本块。导入、恢复快照和列表/表格内部段落不走这里。
+fn format_generated_block(node: &mut Value, first: bool) {
+    let role = match node.get("type").and_then(Value::as_str) {
+        Some("paragraph") => "body",
+        Some("heading") => match node.pointer("/attrs/level").and_then(Value::as_u64) {
+            Some(1)
+                if first
+                    && node.pointer("/attrs/academicRole").and_then(Value::as_str)
+                        != Some("h1") =>
+            {
+                "title"
+            }
+            Some(1) => "h1",
+            Some(2) => "h2",
+            Some(3) => "h3",
+            _ => return,
+        },
+        _ => return,
+    };
+    if node["attrs"].is_null() {
+        node["attrs"] = json!({});
+    }
+    let Some(attrs) = node.get_mut("attrs").and_then(Value::as_object_mut) else {
+        return;
+    };
+    attrs.insert("academicRole".into(), json!(role));
+    let mut set_default = |key: &str, value: Value| {
+        if attrs.get(key).is_none_or(Value::is_null) {
+            attrs.insert(key.into(), value);
+        }
+    };
+    if role == "body" {
+        set_default("textAlign", json!("justify"));
+        set_default("firstLineIndent", json!(2));
+        set_default("lineHeight", json!("1.5"));
+    } else if role == "title" {
+        set_default("textAlign", json!("center"));
+    }
+}
+
 fn paragraph_node(text: &str, level: Option<u64>) -> Value {
     let mut content = Vec::new();
     if !text.is_empty() {
@@ -432,6 +472,45 @@ fn paragraph_node(text: &str, level: Option<u64>) -> Value {
             "content": content
         }),
     }
+}
+
+fn table_node(op: &Value) -> Result<Value, String> {
+    let headers = op["headers"]
+        .as_array()
+        .filter(|cells| !cells.is_empty())
+        .ok_or("insert_table.headers 需要非空表头")?;
+    let rows = op["rows"]
+        .as_array()
+        .filter(|rows| !rows.is_empty())
+        .ok_or("insert_table.rows 需要至少一行数据")?;
+    let mut content = Vec::with_capacity(rows.len() + 1);
+    for (i, row) in std::iter::once(&op["headers"]).chain(rows).enumerate() {
+        let values = row
+            .as_array()
+            .filter(|cells| cells.len() == headers.len())
+            .ok_or_else(|| format!("insert_table 第 {i} 行列数与表头不一致"))?;
+        let mut cells = Vec::with_capacity(values.len());
+        for value in values {
+            let text = value.as_str().ok_or("insert_table 单元格必须为字符串")?;
+            if i == 0 && text.trim().is_empty() {
+                return Err("insert_table 表头不能为空".into());
+            }
+            let mut paragraph = paragraph_node(text, None);
+            paragraph["attrs"] = json!({
+                "academicRole": "table", "lineHeight": "1.5",
+                "textAlign": if i == 0 { "center" } else { "left" }
+            });
+            if i == 0 {
+                paragraph["content"][0]["marks"] = json!([{"type":"bold"}]);
+            }
+            cells.push(json!({
+                "type": if i == 0 { "tableHeader" } else { "tableCell" },
+                "content": [paragraph]
+            }));
+        }
+        content.push(json!({"type":"tableRow", "content": cells}));
+    }
+    Ok(json!({"type":"table", "content": content}))
 }
 
 fn replace_text_in_node(node: &mut Value, find: &str, replace: &str, all: bool, count: &mut usize) {
@@ -474,15 +553,36 @@ fn apply_ops(state: &mut OfficeDocumentState, ops: &[Value]) -> Result<Vec<Strin
                 summaries.push("已更新标题".to_string());
             }
             "replace_document" => {
-                let content = op
+                let mut content = op
                     .get("content")
                     .cloned()
                     .ok_or_else(|| "replace_document 缺少 content".to_string())?;
                 if !content.is_object() {
                     return Err("replace_document.content 必须是 Tiptap JSON 对象".to_string());
                 }
+                if let Some(blocks) = content.get_mut("content").and_then(Value::as_array_mut) {
+                    for (index, block) in blocks.iter_mut().enumerate() {
+                        format_generated_block(block, index == 0);
+                    }
+                }
                 state.content = content;
                 summaries.push("已替换整篇文档".to_string());
+            }
+            "insert_table" => {
+                let table = table_node(op)?;
+                let blocks = state.content
+                    .get_mut("content")
+                    .and_then(Value::as_array_mut)
+                    .ok_or("当前文档缺少 content 数组")?;
+                let index = match op.get("index") {
+                    None => blocks.len(),
+                    Some(value) => value
+                        .as_u64()
+                        .filter(|i| *i <= blocks.len() as u64)
+                        .ok_or("insert_table.index 超出文档范围")? as usize,
+                };
+                blocks.insert(index, table);
+                summaries.push(format!("已插入表格（索引 {index}）"));
             }
             "append_paragraph" | "insert_paragraph" => {
                 let text = op
@@ -490,7 +590,7 @@ fn apply_ops(state: &mut OfficeDocumentState, ops: &[Value]) -> Result<Vec<Strin
                     .and_then(Value::as_str)
                     .ok_or_else(|| format!("{kind} 缺少 text"))?;
                 let level = op.get("level").and_then(Value::as_u64);
-                let node = paragraph_node(text, level);
+                let mut node = paragraph_node(text, level);
                 let children = state
                     .content
                     .get_mut("content")
@@ -502,6 +602,7 @@ fn apply_ops(state: &mut OfficeDocumentState, ops: &[Value]) -> Result<Vec<Strin
                     .map(|value| value as usize)
                     .unwrap_or(children.len());
                 let index = index.min(children.len());
+                format_generated_block(&mut node, index == 0 && children.is_empty());
                 children.insert(index, node);
                 summaries.push(format!("已插入段落（索引 {index}）"));
             }
@@ -527,7 +628,14 @@ fn apply_ops(state: &mut OfficeDocumentState, ops: &[Value]) -> Result<Vec<Strin
                         children.len()
                     ));
                 }
-                children[index] = paragraph_node(text, level);
+                let previous = &children[index];
+                let previous_level = previous.pointer("/attrs/level").and_then(Value::as_u64);
+                let mut node = paragraph_node(text, level.or(previous_level));
+                if previous["type"] == node["type"] && level.or(previous_level) == previous_level {
+                    node["attrs"] = previous["attrs"].clone();
+                }
+                format_generated_block(&mut node, index == 0);
+                children[index] = node;
                 summaries.push(format!("已替换第 {index} 个块"));
             }
             "replace_text" => {
@@ -1102,6 +1210,87 @@ mod tests {
             }),
             updated_at: 0,
         }
+    }
+
+    #[test]
+    fn insert_table_keeps_adjacent_blocks_and_creates_native_cells() {
+        let mut state = sample_state();
+        let previous = state.content["content"][1].clone();
+        let op = json!({"op":"insert_table","index":1,"headers":["模块","职责"],
+            "rows":[["网关","路由"],["日志",""]]});
+        let append = json!({"op":"insert_table","headers":["A"],"rows":[["B"]]});
+        apply_ops(&mut state, &[op.clone(), append]).unwrap();
+        let blocks = &state.content["content"];
+        assert_eq!(blocks[2], previous);
+        assert_eq!(blocks[3]["type"], "table");
+        let rows = &blocks[1]["content"];
+        assert_eq!(rows[0]["type"], "tableRow");
+        assert_eq!(rows[0]["content"][0]["type"], "tableHeader");
+        assert_eq!(rows[1]["content"][0]["type"], "tableCell");
+        assert_eq!(
+            rows[1]["content"][0]["content"][0]["content"][0]["text"],
+            "网关"
+        );
+        assert_eq!(rows[2]["content"][1]["content"][0]["content"], json!([]));
+        let before = state.content.clone();
+        for (field, value) in [
+            ("index", json!(99)),
+            ("headers", json!([" ", "B"])),
+            ("rows", json!([])),
+            ("rows", json!([["缺少列"]])),
+            ("rows", json!([["A", null]])),
+        ] {
+            let mut invalid = op.clone();
+            invalid[field] = value;
+            assert!(apply_ops(&mut state, &[invalid]).is_err());
+            assert_eq!(state.content, before);
+        }
+    }
+
+    #[test]
+    fn academic_generation_formats_only_top_level_prose() {
+        let mut state = sample_state();
+        let list = json!({"type":"bulletList", "content":[{"type":"listItem",
+            "content":[{"type":"paragraph"}]}]});
+        let op = json!({"op":"replace_document","content":{"type":"doc","content":[
+            {"type":"heading","attrs":{"level":1}},
+            {"type":"heading","attrs":{"level":1}},
+            {"type":"heading","attrs":{"level":2}},
+            {"type":"heading","attrs":{"level":3}},
+            {"type":"paragraph","attrs":{"textAlign":null}},
+            {"type":"paragraph","attrs":{"firstLineIndent":0,"lineHeight":"2","textAlign":"right"}},
+            list
+        ]}});
+        apply_ops(&mut state, &[op]).unwrap();
+        let blocks = &state.content["content"];
+        for (i, role) in ["title", "h1", "h2", "h3", "body"].iter().enumerate() {
+            assert_eq!(blocks[i]["attrs"]["academicRole"], *role);
+        }
+        assert_eq!(blocks[0]["attrs"]["textAlign"], "center");
+        assert!(blocks[1]["attrs"]["firstLineIndent"].is_null());
+        assert_eq!(blocks[4]["attrs"]["textAlign"], "justify");
+        assert_eq!(blocks[4]["attrs"]["lineHeight"], "1.5");
+        assert_eq!(blocks[4]["attrs"]["firstLineIndent"], 2);
+        assert_eq!(blocks[5]["attrs"]["firstLineIndent"], 0);
+        assert_eq!(blocks[5]["attrs"]["lineHeight"], "2");
+        assert_eq!(blocks[5]["attrs"]["textAlign"], "right");
+        assert_eq!(blocks[6], list);
+    }
+
+    #[test]
+    fn academic_insert_and_append_leave_existing_blocks_untouched() {
+        let mut state = sample_state();
+        let original = state.content["content"][0].clone();
+        let ops = [
+            json!({"op":"insert_paragraph","index":1,"level":2,"text":"章节"}),
+            json!({"op":"append_paragraph","text":"正文"}),
+            json!({"op":"replace_paragraph","index":1,"text":"章节二"}),
+        ];
+        apply_ops(&mut state, &ops).unwrap();
+        let blocks = &state.content["content"];
+        assert_eq!(blocks[0], original);
+        assert_eq!(blocks[1]["attrs"]["academicRole"], "h2");
+        assert_eq!(blocks[3]["attrs"]["firstLineIndent"], 2);
     }
 
     #[test]

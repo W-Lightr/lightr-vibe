@@ -1,24 +1,19 @@
 <script setup lang="ts">
-// 选区气泡：显示选中文字的字体/字号，并提供「AI 修改」入口。
-// AI 修改的输入框在气泡里，提交后交给左侧 OfficeAiPanel 发送给 Agent。
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { Editor } from '@tiptap/core'
 import { Send, Sparkles, X } from 'lucide-vue-next'
-import { familyFromStack } from '../systemFonts'
-import type { SelectionEditRequest } from './selectionEdit'
+import { moreActions, quickActions, type SelectionEditRequest } from './selectionEdit'
 
 const props = defineProps<{ editor: Editor | null }>()
 const emit = defineEmits<{ 'ai-edit': [request: SelectionEditRequest] }>()
 
 const visible = ref(false)
+const more = ref(false)
+const translation = ref(false)
 const mode = ref<'bubble' | 'edit'>('bubble')
 const instruction = ref('')
 const selectedText = ref('')
-const blockFrom = ref(0)
-const blockTo = ref(0)
-const fontLabel = ref('')
-const fontStack = ref('')
-const sizeLabel = ref('')
+let target: Omit<SelectionEditRequest, 'instruction' | 'append'> | null = null
 const bubblePos = ref({ left: 0, top: 0 })
 const cardPos = ref({ left: 0, top: 0, above: false })
 const inputRef = ref<HTMLTextAreaElement | null>(null)
@@ -67,7 +62,7 @@ function selectionRect(editor: Editor): DOMRect | null {
 }
 
 function place(rect: DOMRect): void {
-  const clampPill = 150
+  const clampPill = Math.min(window.innerWidth / 2, 196)
   const pillLeft = Math.min(
     Math.max(rect.left + rect.width / 2, clampPill),
     window.innerWidth - clampPill,
@@ -75,7 +70,7 @@ function place(rect: DOMRect): void {
   const above = rect.top - 10
   bubblePos.value = {
     left: pillLeft,
-    top: above < 70 ? rect.bottom + 10 : above,
+    top: above < 70 ? Math.min(rect.bottom + 10, window.innerHeight - 70) : Math.min(above, window.innerHeight - 8),
   }
   if (above < 70) {
     // 贴近顶部时气泡放到选区下方
@@ -84,7 +79,7 @@ function place(rect: DOMRect): void {
     bubbleStyleTransformOverride.value = false
   }
 
-  const clampCard = 210
+  const clampCard = Math.min(window.innerWidth / 2, 210)
   const cardLeft = Math.min(
     Math.max(rect.left + rect.width / 2, clampCard),
     window.innerWidth - clampCard,
@@ -94,7 +89,7 @@ function place(rect: DOMRect): void {
   const cardAbove = cardBelow + estimatedCardHeight > window.innerHeight - 8
   cardPos.value = {
     left: cardLeft,
-    top: cardAbove ? rect.top - 10 : cardBelow,
+    top: cardAbove ? Math.max(rect.top - 10, Math.min(window.innerHeight - 8, 248)) : cardBelow,
     above: cardAbove,
   }
 }
@@ -112,15 +107,8 @@ function refresh(): void {
     hide()
     return
   }
-  const attrs = editor.getAttributes('textStyle') as Record<string, string>
-  const family = familyFromStack(attrs.fontFamily)
-  fontLabel.value = family || '默认字体'
-  fontStack.value = attrs.fontFamily ?? ''
-  const size = Number.parseFloat(attrs.fontSize ?? '')
-  sizeLabel.value = Number.isFinite(size) && size > 0 ? `${size} pt` : '默认字号'
   selectedText.value = text
-  blockFrom.value = editor.state.selection.$from.index(0)
-  blockTo.value = editor.state.selection.$to.index(0)
+  target = { doc: editor.state.doc, from, to }
 
   const rect = selectionRect(editor)
   if (!rect) {
@@ -133,6 +121,7 @@ function refresh(): void {
 }
 
 function hide(): void {
+  more.value = false
   visible.value = false
   mode.value = 'bubble'
   instruction.value = ''
@@ -143,7 +132,9 @@ function dismiss(): void {
   hide()
 }
 
-function openInput(): void {
+function openInput(translate = false): void {
+  translation.value = translate
+  more.value = false
   if (!selectedText.value) return
   mode.value = 'edit'
   instruction.value = ''
@@ -157,20 +148,20 @@ function closeInput(): void {
   if (lastRect) place(lastRect)
 }
 
-function submit(): void {
-  const text = instruction.value.trim()
-  if (!text) return
-  emit('ai-edit', {
-    instruction: text,
-    text: selectedText.value,
-    blockFrom: blockFrom.value,
-    blockTo: blockTo.value,
-  })
+function runAction(text: string, append = false): void {
+  if (!target || !text.trim()) return
+  emit('ai-edit', { ...target, instruction: text, append })
   dismiss()
+}
+
+function submit(): void {
+  if (!canSend.value) return
+  runAction(translation.value ? '请将原文翻译为' + instruction.value.trim() : instruction.value.trim())
 }
 
 function onSelectionUpdate(): void {
   dismissed.value = false
+  more.value = false
   if (mode.value === 'edit') {
     mode.value = 'bubble'
     instruction.value = ''
@@ -196,14 +187,16 @@ function onDocumentPointerDown(event: PointerEvent): void {
   dismiss()
 }
 
-function onViewportChange(): void {
+function onViewportChange(event: Event): void {
+  if (event.target instanceof Node && rootRef.value?.contains(event.target)) return
   if (visible.value) hide()
 }
 
 function onKeydown(event: KeyboardEvent): void {
   if (event.key !== 'Escape' || !visible.value) return
   if (mode.value === 'edit') closeInput()
-  else hide()
+  else if (more.value) more.value = false
+  else dismiss()
 }
 
 function attach(editor: Editor | null): void {
@@ -252,25 +245,26 @@ onBeforeUnmount(() => {
         :style="bubbleStyle"
         @mousedown.prevent
       >
-        <span
-          class="pill-font"
-          :style="fontStack ? { fontFamily: fontStack } : undefined"
-          :title="fontLabel"
-        >
-          {{ fontLabel }}
-        </span>
-        <span class="pill-sep" />
-        <span class="pill-size">{{ sizeLabel }}</span>
-        <span class="pill-sep" />
-        <button class="pill-ai" title="让 AI 按你的要求修改选中内容" @click="openInput">
-          <Sparkles class="h-3.5 w-3.5" />
-          AI 修改
-        </button>
+        <template v-if="!more">
+          <button class="pill-ai" title="让 AI 按你的要求修改选中内容" @click="openInput()">
+            <Sparkles class="h-3.5 w-3.5" />AI 修改
+          </button>
+          <span class="pill-sep" />
+          <button v-for="action in quickActions" :key="action.label" class="pill-ai"
+            @click="runAction(action.instruction)">{{ action.label }}</button>
+          <button class="pill-ai" @click="more = true">更多 ›</button>
+        </template>
+        <template v-else>
+          <button class="pill-ai" @click="more = false">‹ 返回</button>
+          <button v-for="action in moreActions" :key="action.label" class="pill-ai"
+            @click="runAction(action.instruction, action.label === '续写')">{{ action.label }}</button>
+          <button class="pill-ai" @click="openInput(true)">翻译</button>
+        </template>
       </div>
 
       <div v-else class="selection-card" :style="cardStyle" @mousedown.stop>
         <div class="card-head">
-          <span class="card-title">AI 修改选中内容</span>
+          <span class="card-title">{{ translation ? '翻译选中内容' : 'AI 修改选中内容' }}</span>
           <button class="card-close" title="关闭" @mousedown.prevent @click="closeInput">
             <X class="h-3.5 w-3.5" />
           </button>
@@ -281,7 +275,7 @@ onBeforeUnmount(() => {
           v-model="instruction"
           class="card-input"
           rows="3"
-          placeholder="描述怎么改，例如：压缩到 50 字、改成正式语气、修正错别字…"
+          :placeholder="translation ? '输入目标语言，例如：英语' : '描述怎么改，例如：压缩到 50 字、改成正式语气、修正错别字…'"
           @keydown.enter.exact.prevent="submit"
         />
         <div class="card-footer">
@@ -320,7 +314,10 @@ onBeforeUnmount(() => {
 
 .selection-pill {
   display: flex;
-  height: 34px;
+  min-height: 34px;
+  max-width: calc(100vw - 16px);
+  width: max-content;
+  flex-wrap: wrap;
   align-items: center;
   gap: 2px;
   border: 1px solid light-dark(#e0e3e8, var(--color-line));
@@ -331,20 +328,6 @@ onBeforeUnmount(() => {
     0 8px 24px rgb(0 0 0 / 14%),
     0 2px 6px rgb(0 0 0 / 6%);
   white-space: nowrap;
-}
-
-.pill-font {
-  max-width: 128px;
-  overflow: hidden;
-  font-size: 12px;
-  color: light-dark(#2b2d31, var(--color-neutral-800));
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.pill-size {
-  font-size: 12px;
-  color: light-dark(#5c6067, var(--color-neutral-600));
 }
 
 .pill-sep {
@@ -373,7 +356,9 @@ onBeforeUnmount(() => {
 }
 
 .selection-card {
-  width: 380px;
+  width: min(380px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  overflow: auto;
   border: 1px solid light-dark(#e3e6ea, var(--color-line));
   border-radius: 12px;
   background: light-dark(#fff, var(--color-surface-raised));

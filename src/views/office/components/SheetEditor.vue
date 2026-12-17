@@ -8,7 +8,8 @@ import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets'
 import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core'
 import UniverPresetSheetsCoreZhCN from '@univerjs/preset-sheets-core/locales/zh-CN'
 import '@univerjs/preset-sheets-core/lib/index.css'
-import * as XLSX from 'xlsx'
+import type { IWorkbookData } from '@univerjs/presets'
+import { exportSheetData, type ImportedSheet } from '../../../services/officeSheetImport'
 import { saveBlob } from '../../../services/fileSave'
 import {
   onSheetUpdated,
@@ -23,15 +24,22 @@ import SheetFormulaBar from './SheetFormulaBar.vue'
 import SheetRibbon from './SheetRibbon.vue'
 import { isOfficeAgentBusy } from '../../../composables/useOfficeAgent'
 
-const props = defineProps<{ docId: string; title: string }>()
+const props = defineProps<{ docId: string; title: string; initialImport?: ImportedSheet }>()
+const emit = defineEmits<{ home: []; import: [] }>()
 const CONTAINER_ID = `univer-sheet-${props.docId}`
 const SHEET_ID = `office-sheet-${props.docId}`
 const SHEET_DRAFT_KEY = officeDraftKey('sheet', props.docId)
 const SHEET_TITLE = props.title
 
-interface SheetDraft {
+interface LegacySheetDraft {
   version: 1
   values: unknown[][]
+  updatedAt: number
+}
+
+interface WorkbookDraft {
+  version: 2
+  workbook: IWorkbookData
   updatedAt: number
 }
 
@@ -40,23 +48,25 @@ interface SheetAiPanelExpose {
   focusPrompt: () => void
 }
 
-function loadSheetDraft(): SheetDraft | null {
+function loadSheetDraft(): LegacySheetDraft | WorkbookDraft | null {
   try {
     const raw = localStorage.getItem(SHEET_DRAFT_KEY)
     if (!raw) return null
-    const parsed = JSON.parse(raw) as Partial<SheetDraft>
-    if (parsed.version !== 1 || !Array.isArray(parsed.values)) return null
-    return parsed as SheetDraft
+    const parsed = JSON.parse(raw) as LegacySheetDraft | WorkbookDraft
+    if (parsed.version === 2 && Array.isArray(parsed.workbook?.sheetOrder)) return parsed
+    return parsed.version === 1 && Array.isArray(parsed.values) ? parsed : null
   } catch {
     return null
   }
 }
 
-function persistSheetDraft(values: unknown[][]): boolean {
+function persistSheetDraft(): boolean {
   try {
+    const workbook = univerAPI?.getActiveWorkbook()?.save()
+    if (!workbook) return false
     localStorage.setItem(
       SHEET_DRAFT_KEY,
-      JSON.stringify({ version: 1, values, updatedAt: Date.now() } satisfies SheetDraft),
+      JSON.stringify({ version: 2, workbook, updatedAt: Date.now() } satisfies WorkbookDraft),
     )
     return true
   } catch {
@@ -95,8 +105,7 @@ function currentSheet() {
 }
 
 function saveNow(exported = false): boolean {
-  const sheet = currentSheet()
-  const saved = !!sheet && persistSheetDraft(sheet.getDataRange().getValues() as unknown[][])
+  const saved = persistSheetDraft()
     && touchRecent('sheet', SHEET_TITLE, props.docId, true)
   if (saved) toast.success(exported ? '已导出 Excel 工作簿' : '工作簿已保存')
   else toast.error('保存失败，请检查本地空间或导出文件')
@@ -112,8 +121,7 @@ function syncSheet(): void {
   if (!isOfficeAgentBusy(SHEET_ID) || sheet.getSheetId() === targetSheetId) {
     void updateSheetSnapshot(SHEET_ID, sheet.getSheetName(), values).catch(() => undefined)
   }
-  persistSheetDraft(values)
-  touchRecent('sheet', SHEET_TITLE, props.docId)
+  if (persistSheetDraft()) touchRecent('sheet', SHEET_TITLE, props.docId)
 }
 
 function scheduleSync(): void {
@@ -148,8 +156,7 @@ function applyRemoteSheet(snapshot: SheetSnapshot): void {
     applyingRemote = false
   }
   // AI 修改 / 撤销后同样落草稿，否则回到首页再进来会读到旧数据
-  persistSheetDraft(snapshot.values)
-  touchRecent('sheet', SHEET_TITLE, props.docId)
+  if (persistSheetDraft()) touchRecent('sheet', SHEET_TITLE, props.docId)
 }
 
 function handleAiRequest(instruction: string): void {
@@ -179,11 +186,12 @@ onMounted(async () => {
   })
   univer = created.univer
   univerAPI = created.univerAPI
-  const workbook = univerAPI.createWorkbook({ name: SHEET_TITLE })
+  const draft = props.initialImport ? null : loadSheetDraft()
+  const initial = props.initialImport?.workbook ?? (draft?.version === 2 ? draft.workbook : undefined)
+  const workbook = univerAPI.createWorkbook({ ...initial, name: SHEET_TITLE })
   const sheet = workbook.getActiveSheet()
   if (sheet) {
-    const draft = loadSheetDraft()
-    if (draft && draft.values.length > 0) {
+    if (draft?.version === 1 && draft.values.length > 0) {
       const rows = draft.values.length
       const cols = Math.max(1, ...draft.values.map((row) => row.length))
       // 草稿里的空单元格是 null，Univer setValues 需要 '' 才按空单元格处理
@@ -191,7 +199,7 @@ onMounted(async () => {
         row.map((cell) => (cell === null || cell === undefined ? '' : cell)),
       ) as (string | number | boolean)[][]
       sheet.getRange(0, 0, rows, cols).setValues(values)
-    } else {
+    } else if (!initial) {
       sheet.getRange('A1:C1').setValues([['项目', '金额', '备注']])
       sheet.getRange('A2:C2').setValues([['示例数据', 100, '可直接编辑']])
     }
@@ -201,7 +209,8 @@ onMounted(async () => {
       sheet.getDataRange().getValues() as unknown[][],
     ).catch(() => undefined)
     if (disposed) return
-    touchRecent('sheet', SHEET_TITLE, props.docId)
+    if (props.initialImport && !persistSheetDraft()) toast.warning('工作簿较大，无法暂存草稿，请及时导出')
+    else touchRecent('sheet', SHEET_TITLE, props.docId)
   }
 
   const active = univerAPI.getActiveWorkbook()
@@ -246,18 +255,13 @@ onBeforeUnmount(() => {
 async function exportXlsx(): Promise<void> {
   if (exporting.value) return
   const workbook = univerAPI?.getActiveWorkbook()
-  const sheet = workbook?.getActiveSheet()
-  if (!sheet) {
+  if (!workbook) {
     toast.warning('没有可导出的工作表')
     return
   }
   exporting.value = true
   try {
-    const values = sheet.getDataRange().getValues()
-    const worksheet = XLSX.utils.aoa_to_sheet(values)
-    const book = XLSX.utils.book_new()
-    XLSX.utils.book_append_sheet(book, worksheet, sheet.getSheetName() || 'Sheet1')
-    const data = XLSX.write(book, { bookType: 'xlsx', type: 'array' }) as ArrayBuffer
+    const data = exportSheetData(workbook.save())
     const blob = new Blob([data], {
       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     })
@@ -278,6 +282,9 @@ async function exportXlsx(): Promise<void> {
       :tick="sheetTick"
       :exporting="exporting"
       @export="exportXlsx"
+      @save="saveNow()"
+      @home="emit('home')"
+      @import="emit('import')"
       @ai-request="handleAiRequest"
       @open-ai="openAiPanel"
     />

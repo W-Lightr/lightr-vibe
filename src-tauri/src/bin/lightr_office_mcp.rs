@@ -171,7 +171,7 @@ fn tool_defs() -> Vec<serde_json::Value> {
         }),
         serde_json::json!({
             "name": "office_apply_ops",
-            "description": "Apply structured edit operations to the currently open Office document. Use block indexes from office_get_document. Ops: replace_paragraph {index,text,level?}, insert_paragraph {index,text,level?}, append_paragraph {text,level?}, replace_text {find,replace,all?}, replace_document {content}, set_title {title}. Returns the updated document JSON.",
+            "description": "Apply structured edit operations to the currently open Office document. Use block indexes from office_get_document. Ops: replace_paragraph {index,text,level?}, insert_paragraph {index,text,level?}, append_paragraph {text,level?}, insert_table {index?,headers,rows}, replace_text {find,replace,all?}, replace_document {content}, set_title {title}. Use insert_table for editable comparisons and structured records. It inserts one block before index or appends when omitted. Returns the updated document JSON.",
             "inputSchema": {
                 "type": "object",
                 "required": ["ops"],
@@ -183,7 +183,9 @@ fn tool_defs() -> Vec<serde_json::Value> {
                             "type": "object",
                             "required": ["op"],
                             "properties": {
-                                "op": { "type": "string", "enum": ["replace_paragraph", "insert_paragraph", "append_paragraph", "replace_text", "replace_document", "set_title"] },
+                                "op": { "type": "string", "enum": ["replace_paragraph", "insert_paragraph", "append_paragraph", "insert_table", "replace_text", "replace_document", "set_title"] },
+                                "headers": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "Required for insert_table. Non-empty column names." },
+                                "rows": { "type": "array", "minItems": 1, "items": { "type": "array", "items": { "type": "string" } }, "description": "Required for insert_table. Data rows only, one string per column." },
                                 "index": { "type": "integer", "minimum": 0 },
                                 "text": { "type": "string" },
                                 "level": { "type": "integer", "minimum": 1, "maximum": 3 },

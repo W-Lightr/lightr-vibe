@@ -23,7 +23,6 @@ import {
   DecimalsArrowRight,
   DollarSign,
   Eraser,
-  FileDown,
   Grid2x2,
   Italic,
   Merge,
@@ -46,6 +45,7 @@ import {
 } from 'lucide-vue-next'
 
 import { FONT_STACKS, detectInstalledFontFamilies, discoverSystemFonts, fontStackFor, sortFontFamilies } from '../systemFonts'
+import OfficeFileMenu from './OfficeFileMenu.vue'
 import RibbonPicker from './RibbonPicker.vue'
 import type { PickerOption } from './pickerOption'
 
@@ -61,6 +61,9 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
+  home: []
+  import: []
+  save: []
   export: []
   'ai-request': [instruction: string]
   'open-ai': []
@@ -530,6 +533,8 @@ onBeforeUnmount(() => {
 <template>
   <div class="ribbon">
     <div class="ribbon-tabs">
+      <OfficeFileMenu kind="sheet" :exporting="exporting"
+        @home="emit('home')" @import="emit('import')" @save="emit('save')" @export="emit('export')" />
       <div class="tabs">
         <button
           v-for="tab in tabs"
@@ -541,11 +546,6 @@ onBeforeUnmount(() => {
           {{ tab.label }}
         </button>
       </div>
-      <span class="flex-1" />
-      <button class="mode-btn" :disabled="exporting" title="导出为 .xlsx" @click="emit('export')">
-        <FileDown class="h-3.5 w-3.5" />
-        {{ exporting ? '导出中…' : '导出 Excel' }}
-      </button>
     </div>
 
     <div class="ribbon-body">
@@ -976,29 +976,6 @@ onBeforeUnmount(() => {
   border-bottom-color: light-dark(#185abd, var(--color-blue-300));
 }
 
-.mode-btn {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  height: 26px;
-  border: 1px solid light-dark(#d5d7db, var(--color-line-strong));
-  border-radius: 4px;
-  background: light-dark(#fff, var(--color-surface-raised));
-  padding: 0 10px;
-  font-size: 12px;
-  color: light-dark(#323130, var(--color-neutral-800));
-  cursor: pointer;
-}
-
-.mode-btn:hover:not(:disabled) {
-  border-color: light-dark(#185abd, var(--color-blue-300));
-  color: light-dark(#185abd, var(--color-blue-300));
-}
-
-.mode-btn:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
 
 .ribbon-body {
   display: flex;
