@@ -387,3 +387,29 @@
 ### Status
 
 [OK] **Completed**
+
+
+## Session 17: Todo 工作日志与自定义总结
+<!-- trellis-session: v=2 fp=a12ecc089fd743af -->
+
+**Date**: 2026-12-17
+**Task**: Todo 工作日志与自定义总结
+**Branch**: `feature/lightr-agent-confirm-mode`
+
+### Summary
+
+完成个人待办、月度和单日完成率、模板汇总、按需 AI 润色与 Markdown 导出。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `2ad8c7e` | feat(todo): 新增个人待办、月日完成率统计和可定制工作总结 |
+
+### Testing
+
+- [OK] 生产构建、6 项单元测试、Edge 浏览器流程通过。AI 使用模拟服务，未调用真实桌面模型。
+
+### Status
+
+[OK] **Completed**
