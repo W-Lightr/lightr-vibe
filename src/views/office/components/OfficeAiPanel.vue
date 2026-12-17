@@ -99,11 +99,16 @@ function hasProcess(message: OfficeAgentMessage): boolean {
   return Boolean(message.reasoning) || message.tools.length > 0
 }
 
-/** 思考卡片自己的折叠态：运行中默认展开，结束后默认收起；用户点过则记住 */
+/**
+ * 思考卡片自己的折叠态。
+ *
+ * **默认折叠，运行中也是**（用户要求，与编码对话一致）。标题行在流式期间
+ * 显示「思考中」，足以说明 agent 还在动；用户点开则记住这次选择。
+ */
 const reasoningOpen = ref<Record<string, boolean>>({})
 
 function reasoningExpanded(message: OfficeAgentMessage): boolean {
-  return reasoningOpen.value[message.id] ?? message.status === 'streaming'
+  return reasoningOpen.value[message.id] ?? false
 }
 
 function toggleReasoning(message: OfficeAgentMessage): void {

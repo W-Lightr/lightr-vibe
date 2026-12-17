@@ -38,13 +38,12 @@ const emit = defineEmits<{ retry: [] }>()
 /**
  * 思考块的展开态。
  *
- * 默认折叠（过程信息），但正在流式输出时必须展开 —— 否则用户发完消息
- * 只看到一行「思考」，不知道 agent 有没有在动。
+ * **一律默认折叠，包括正在流式输出时**（用户要求）。折叠态不会让人以为
+ * agent 卡住：标题行在流式期间显示「思考中」，本身就是一个进行中的信号。
+ * 想看内容自己点开，点开后的状态在该思考块生命周期内保持不变。
  */
 const reasoningOpen = ref(false)
-const reasoningExpanded = computed(
-  () => reasoningOpen.value || (props.part.type === 'reasoning' && props.part.streaming),
-)
+const reasoningExpanded = computed(() => reasoningOpen.value)
 
 const workspace = useWorkspaceStore()
 const projectStore = useProjectStore()
