@@ -61,18 +61,28 @@ const configured = computed(
 
 /** 常用 provider 预设（仅输入提示，不限制自由填写） */
 const PROVIDER_PRESETS = [
-  'openai',
-  'anthropic',
-  'google',
-  'ollama',
-  'openrouter',
-  'deepseek',
-  'mistral',
-  'xai',
+  'OpenAI',
+  'Anthropic',
+  'Google',
+  'Ollama',
+  'OpenRouter',
+  'DeepSeek',
+  'Mistral',
+  'XAI',
 ]
 
 /** 联想选项（NAutoComplete 仍允许输入任意自定义值） */
-const providerOptions = PROVIDER_PRESETS.map((preset) => ({ label: preset, value: preset }))
+const providerOptions = PROVIDER_PRESETS.map(label => ({ label, value: label.toLowerCase() }))
+const providerName = computed({
+  get() {
+    const current = settings.value.provider
+    return providerOptions.find(option => option.value === current.toLowerCase())?.label ?? current
+  },
+  set(input: string | null) {
+    const current = input ?? ''
+    settings.value.provider = providerOptions.find(option => option.value === current.toLowerCase())?.value ?? current
+  },
+})
 
 /** 这些 provider 即使 Base URL 留空，Rust 侧也有默认地址可切自定义 provider */
 const PROVIDERS_WITH_DEFAULT_BASE = new Set([
@@ -406,10 +416,11 @@ onMounted(load)
           <NAutoComplete
             class="w-full"
             size="medium"
-            :value="settings.provider"
+            v-model:value="providerName"
             :options="providerOptions"
-            placeholder="openai / anthropic / ollama …"
-            @update:value="(value: string | null) => (settings.provider = value ?? '')"
+            :get-show="() => true"
+            blur-after-select
+            placeholder="OpenAI / Anthropic / Ollama …"
           />
         </label>
 
