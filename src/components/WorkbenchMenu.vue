@@ -14,6 +14,7 @@ const options = computed(() => [
   { key: 'knowledge', label: '知识库' },
   ...(isTauri() ? [{ key: 'knowledge-window', label: '在新窗口打开知识库 ↗' }] : []),
   { key: 'tasks', label: '任务中心' },
+  { key: 'todo', label: '工作日志' },
   { type: 'divider', key: 'divider' },
   { key: 'settings', label: '设置' },
 ])

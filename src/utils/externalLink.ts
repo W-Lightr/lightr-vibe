@@ -32,6 +32,8 @@ export function handleExternalLinkClick(e: MouseEvent): boolean {
   if (!anchor) return false
   const href = anchor.getAttribute('href')
   if (!href) return false
+  // saveBlob 的本地下载需要浏览器执行默认动作，不能交给外部打开。
+  if (!isTauri() && anchor.hasAttribute('download') && href.startsWith('blob:')) return false
   if ((e as MouseEvent & { __lightrExternalHandled?: boolean }).__lightrExternalHandled) {
     return true
   }

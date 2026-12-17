@@ -46,6 +46,11 @@ const router = createRouter({
       path: '/tools', name: 'tools',
       component: () => import('../views/ToolsView.vue'),
     },
+    {
+      path: '/todo',
+      component: () => import('../layouts/WorkspaceShell.vue'),
+      children: [{ path: '', name: 'todo', component: () => import('../views/todo/WorklogView.vue') }],
+    },
     // /tasks = 项目选择页；具体项目的看板走 /tasks/:projectId（'all' = 全部项目）。
     // 二者都挂在 WorkspaceShell 下，保留左侧菜单（与 /automations 一致）。
     {

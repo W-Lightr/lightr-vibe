@@ -15,6 +15,7 @@ import {
   SquarePen,
   Zap,
   ListTodo,
+  CalendarDays,
   FolderOpen,
   FolderInput,
   ChevronRight,
@@ -165,7 +166,7 @@ function onFolderMenuSelect(key: string | number) {
 }
 
 // 侧栏内导航选中项（chat 之外的菜单为占位状态）
-type NavKey = 'chat' | 'automation' | 'todos' | 'knowledge'
+type NavKey = 'chat' | 'automation' | 'todos' | 'knowledge' | 'todo'
 const activeNav = ref<NavKey>('chat')
 
 /**
@@ -197,6 +198,7 @@ function navKeyForPath(path: string): NavKey {
   if (path.startsWith('/knowledge')) return 'knowledge'
   if (path.startsWith('/automations')) return 'automation'
   if (path.startsWith('/tasks')) return 'todos'
+  if (path === '/todo') return 'todo'
   return 'chat'
 }
 watch(
@@ -211,6 +213,7 @@ watch(
 const navItems: { key: NavKey; label: string; icon: typeof Zap; to: string }[] = [
   { key: 'automation', label: '自动化', icon: Zap, to: '/automations' },
   { key: 'todos', label: '待办任务', icon: ListTodo, to: '/tasks' },
+  { key: 'todo', label: '工作日志', icon: CalendarDays, to: '/todo' },
   { key: 'knowledge', label: '知识库', icon: BookOpen, to: '/knowledge' },
 ]
 

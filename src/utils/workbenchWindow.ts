@@ -18,7 +18,7 @@ const openKnowledgeWindow = satelliteWindow({
 })
 
 export type WorkbenchTarget = 'home' | 'coding' | 'office' | 'knowledge' | 'knowledge-window'
-  | 'tasks' | 'settings' | 'agent' | 'knowledge-settings' | 'tools' | 'automations'
+  | 'tasks' | 'todo' | 'settings' | 'agent' | 'knowledge-settings' | 'tools' | 'automations'
 
 interface NavigationRequest {
   target: WorkbenchTarget

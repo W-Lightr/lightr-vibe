@@ -13,7 +13,7 @@
 | Type check | `vue-tsc --noEmit`, runs as part of `pnpm build` |
 | Lint (ESLint) | **Not configured.** No `eslint.config.js`. Do not import lint-fix habits that assume ESLint; do not add ESLint as a side effect of another task. |
 | Format (Prettier) | **Not configured.** No `.prettierrc` / `.editorconfig`. Formatting follows the existing file style (see below). |
-| Tests | **None.** No test runner, no `*.spec.ts` / `*.test.ts`. Verification is manual in the running app. |
+| Tests | Work log tests use Node's built-in runner and a separate Edge smoke test. |
 | CI | None configured. |
 
 ---
@@ -24,7 +24,23 @@
 pnpm build        # vue-tsc --noEmit && vite build — the primary quality gate
 pnpm dev          # Vite dev server on :1420 (strictPort), browser-only
 pnpm dev:tauri    # full Tauri dev via tauri-dev.bat (desktop shell)
+node --test tests/worklog*.test.mjs  # Node 24, storage and report contracts
+node tests/worklogBrowser.mjs 1420   # with pnpm dev running and Edge installed
 ```
+
+### Browser downloads and work log privacy
+
+The document capture listener in `src/main.ts` runs before component clicks.
+For browser-only `a[download]` links with a `blob:` URL, `handleExternalLinkClick`
+must return false without preventing the default action. Keep ordinary external
+links on the existing opener path. A successful `saveBlob` return alone cannot
+prove that a download occurred. Check the download event and compare the file
+contents with the active preview.
+
+Work log preview, copy and export must make zero completion calls. On explicit
+polish, `lightrAgentService.complete` receives the visible local draft as
+`prompt`. The browser test replaces the service and verifies that omitted
+fields stay private. Never send the entire store or an unrelated session.
 
 - Every change must pass `pnpm build` (type errors are build failures).
 - Because there are no tests, exercise the affected flow in the app
