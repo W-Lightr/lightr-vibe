@@ -2330,11 +2330,12 @@ LaunchKind::Bundled { bin_name: &'static str }  // 当前仅 goose-acp
 - `prepare-tauri-build.mjs` 在 `pnpm build` 前调用 ensure；
   `tauri-dev.bat` 在 `tauri dev` 前调用 ensure。
 - `src-tauri/binaries/` **不入库**（`.gitignore`）。
-- 关键事实：**Tauri 只打包 `bundle.externalBin` 里显式列出的文件**，同一 crate
-  的其它 `[[bin]]` 不会自动进入安装包（开发模式因主程序与伴生进程同在
-  `target/debug` 而看起来正常，安装包会缺失）。因此 `prepare-tauri-build.mjs`
-  在编译四个伴生 MCP（ask/browser/kb/office）后必须复制为
-  `src-tauri/binaries/<name>-<target-triple>[.exe]`。
+- Windows 使用 `tauri.windows.conf.json` 覆盖 `bundle.externalBin`，只保留
+  `binaries/goose-acp`。Windows 打包器会收集 Cargo 的四个 MCP `[[bin]]`，
+  重复声明会触发 WiX `LGHT0204 / ICE30`。检查 MSI 的 File 表，确认主程序、
+  goose-acp 和四个 MCP 各一份。
+- Linux / macOS 保留通用配置，`prepare-tauri-build.mjs` 在编译后将四个 MCP
+  复制为 `src-tauri/binaries/<name>-<target-triple>`，供 externalBin 收集。
 - 鸡生蛋约束：编译伴生进程会触发主 crate 的 `tauri-build` 校验 externalBin，
   此时文件尚未复制。脚本用临时 `TAURI_CONFIG` 只保留 `goose-acp` 编译，
   复制完成后再由正式配置打包。

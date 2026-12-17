@@ -13,11 +13,8 @@
  *   5. Windows 本地构建时依次运行 ask 与 browser 的 smoke 测试，确认伴生
  *      进程可正常响应；任一失败即退出。
  *
- * 伴生进程是同一个 Cargo 包里的另外四个 `[[bin]]`。Tauri 只会打包
- * `bundle.externalBin` 显式列出的文件，因此这里必须把编译产物复制到
- * `src-tauri/binaries/<name>-<target-triple>[.exe]`，再由 tauri.conf.json
- * 的 externalBin 打进安装包（Windows 安装目录 / macOS Contents/MacOS /
- * Linux usr/bin）。运行时由 `*_bin_path` 优先在主程序同目录查找。
+ * Linux / macOS 用 externalBin 收集四个伴生 MCP。Windows 直接打包 Cargo
+ * 的 [[bin]]，由 tauri.windows.conf.json 仅保留外部的 goose-acp，避免 WiX ICE30。
  */
 
 import { spawnSync } from 'node:child_process';
@@ -121,6 +118,7 @@ for (const name of companionBins) {
     console.error(`[prepare] 未找到伴生 MCP 构建产物: ${builtBinary}`);
     process.exit(1);
   }
+  if (isWindows) continue;
   const destination = path.join(binariesDir, `${name}-${targetTriple}${exeSuffix}`);
   copyFileSync(builtBinary, destination);
   if (!existsSync(destination)) {

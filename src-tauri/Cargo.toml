@@ -64,6 +64,9 @@ pdf-extract = "0.12.1"
 anydoc = "0.2.5"
 # 侧栏终端：跨平台 PTY（Windows 走 ConPTY，非 Windows 走 openpty）。
 portable-pty = "0.9"
+# Office 配图在所有平台解码、缩放并生成 data URL，Windows 截图也使用这两个依赖。
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 
 # 内置浏览器（task 11-26-browser-surface）：直接通过 tauri-runtime-wry 重导出的
 # wry 建子 webview，避免 Tauri `add_child` 让主窗口失去 WebviewWindow 身份。
@@ -71,9 +74,6 @@ portable-pty = "0.9"
 [target.'cfg(windows)'.dependencies]
 tauri-runtime-wry = { version = "2.12", default-features = false }
 webview2-com = "0.39"
-# 截图：CDP 返回 base64 PNG，宿主编解码并把结果重新编码成 base64 输出。
-base64 = "0.22"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 windows = { version = "0.62", features = [
   "Win32_Foundation",
   "Win32_Graphics_Dwm",
