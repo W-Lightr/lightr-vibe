@@ -1,0 +1,10 @@
+# Design
+
+- Share OfficeFileMenu and openOfficeFile across the workspace. Route parsed data by document kind and use desktop office_extract_text for legacy text recovery. Keep imported drafts independent from the source path.
+
+- WordEditor.vue owns selection updates and document snapshots. Resolve effective text style in WordRibbon.vue from stored marks, selected text runs and fallback block styles. Normalize CSS px versus pt and aliases with systemFonts.ts. Compare size and family independently, skip non-text nodes and avoid full-document scans for caret moves.
+- Define a shared, explicit academic style mapping for generated blocks. Distinguish a dedicated document title from level-one headings. Preserve explicit manual overrides and existing draft defaults. Map Latin and East Asian fonts separately for Word export. Avoid inserting whitespace into source text.
+- Trace the Office writer through src-tauri/src/office.rs:460 (replace_document, append/insert_paragraph and replace_paragraph). Apply defaults only at creation of AI content, never on generic snapshot load, undo or import. Paragraph replacement currently reconstructs the whole node. Preserve surrounding marked runs for selection-only edits and reject stale targets before applying. Keep document identity and existing undo history intact.
+- A first-line attribute must be independent from the block offset in editor/Indent.ts. Retain it through Tiptap JSON, rendered CSS and src/services/officeDocx.ts:198. Verify DOCX first-line indentation, run fonts, half-point sizes and line spacing in document.xml.
+- WordSelectionBubble.vue retains selection during interaction. Keep selectionEdit.ts and OfficeAiPanel.vue as the entry point. Use explicit actions and editable translation target. Continuation inserts after selection. Clamp the wider bubble to the viewport and handle dismissal.
+- Roll back by disabling preset generation and reverting ribbon and bubble wiring. Keep existing documents readable with absent attributes.

@@ -1,0 +1,4 @@
+{"file":".trellis/spec/frontend/quality-guidelines.md","reason":"Review quality-guidelines for Word selection, document generation and DOCX export"}
+{"file":".trellis/spec/frontend/type-safety.md","reason":"Review type-safety for Word selection, document generation and DOCX export"}
+{"file":".trellis/spec/frontend/ui-style.md","reason":"Review ui-style for Word selection, document generation and DOCX export"}
+{"file":".trellis/spec/frontend/tauri-bridge.md","reason":"Review tauri-bridge for Word selection, document generation and DOCX export"}
