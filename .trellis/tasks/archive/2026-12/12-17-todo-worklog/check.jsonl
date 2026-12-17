@@ -1,0 +1,4 @@
+{"file":".trellis/spec/frontend/quality-guidelines.md","reason":"Apply quality-guidelines to the Todo work log and report flow"}
+{"file":".trellis/spec/frontend/type-safety.md","reason":"Apply type-safety to the Todo work log and report flow"}
+{"file":".trellis/spec/frontend/ui-style.md","reason":"Apply ui-style to the Todo work log and report flow"}
+{"file":".trellis/spec/frontend/tauri-bridge.md","reason":"Apply tauri-bridge to the Todo work log and report flow"}

@@ -1,0 +1,6 @@
+{"file":".trellis/spec/frontend/index.md","reason":"Apply index to the Todo work log and report flow"}
+{"file":".trellis/spec/frontend/state-management.md","reason":"Apply state-management to the Todo work log and report flow"}
+{"file":".trellis/spec/frontend/ui-style.md","reason":"Apply ui-style to the Todo work log and report flow"}
+{"file":".trellis/spec/frontend/lazy-loading.md","reason":"Apply lazy-loading to the Todo work log and report flow"}
+{"file":".trellis/spec/frontend/tauri-bridge.md","reason":"Apply tauri-bridge to the Todo work log and report flow"}
+{"file":".trellis/spec/frontend/component-guidelines.md","reason":"Apply component-guidelines to the Todo work log and report flow"}
