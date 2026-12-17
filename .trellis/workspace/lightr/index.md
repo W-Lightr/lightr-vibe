@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 17
+- **Total Sessions**: 18
 - **Last Active**: 2026-12-17
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~415 | Active |
+| `journal-1.md` | ~438 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 18 | 2026-12-17 | Office 文档编辑与内置引擎 Provider 修复 | `22490ca`, `083636b` | `feature/lightr-agent-confirm-mode` |
 | 17 | 2026-12-17 | Todo 工作日志与自定义总结 | `2ad8c7e` | `feature/lightr-agent-confirm-mode` |
 | 16 | 2026-12-16 | 浅色与深色模式及 Windows 窗框修复 | `49cfa5a`, `7900748` | `feature/lightr-agent-confirm-mode` |
 | 15 | 2026-12-16 | Git 变更列表与独立对比窗口 | `8cf5421` | `feature/lightr-agent-confirm-mode` |

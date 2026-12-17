@@ -413,3 +413,26 @@
 ### Status
 
 [OK] **Completed**
+
+
+## Session 18: Office 文档编辑与内置引擎 Provider 修复
+<!-- trellis-session: v=2 fp=ef8935c932984396 -->
+
+**Date**: 2026-12-17
+**Task**: Office 文档编辑与内置引擎 Provider 修复
+**Branch**: `feature/lightr-agent-confirm-mode`
+
+### Summary
+
+统一 Office 文件菜单，支持文档、表格、演示文稿应用内导入，完善中文论文排版与 AI 续写。修复 Provider 空值展开和预设名称显示。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `22490ca` | feat(office): 支持多格式导入和统一导出菜单，完善论文排版、AI 编辑与续写 |
+| `083636b` | fix(settings): 修复内置引擎 Provider 下拉选择并规范预设名称大小写 |
+
+### Status
+
+[OK] **Completed**
