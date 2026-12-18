@@ -3090,3 +3090,208 @@ if revoked {
 ### Diagnostic logging for ACP mode sync
 
 When debugging mode-permission issues, log a single structured `console.debug('[acp-mode] sync', ...)` at the sync boundary containing `sessionId`, `engineId`, `uiMode`, `modeId`, `current`, `available` values, and selected `wanted`. Log the `setConfig` result or warning on failure. Remove or downgrade these logs only after the engine-specific mode matrix is proven.
+
+## Scenario: OpenAI-compatible image studio and image MCP
+
+### 1. Scope / Trigger
+
+- Trigger: the image studio adds Tauri commands, persistent files, keyring credentials, temporary remote image downloads, cross-window events, and Agent MCP tools.
+- The studio and Agent must use the same Rust generation service so channels, jobs, gallery data, and status behavior cannot diverge.
+- The first release supports OpenAI Images generation and edit APIs through OpenAI-compatible base URLs. Provider-specific adapters are outside this contract.
+
+### 2. Signatures
+
+Rust commands are registered in `src-tauri/src/lib.rs` and implemented in `src-tauri/src/image_studio/mod.rs`.
+
+```rust
+image_channels() -> Result<Vec<Channel>, String>
+image_save_channel(channel: Channel, api_key: Option<String>) -> Result<(), String>
+image_delete_channel(id: String) -> Result<(), String>
+image_history() -> Result<Vec<Job>, String>
+image_generate(input: Input) -> Result<Job, String>
+image_cancel(id: String) -> Result<(), String>
+image_favorite(id: String, favorite: bool) -> Result<(), String>
+image_delete(id: String) -> Result<(), String>
+image_read(id: String, thumbnail: bool) -> Result<String, String>
+image_read_reference(path: String) -> Result<String, String>
+image_export(id: String, path: String) -> Result<(), String>
+```
+
+Tauri converts the Rust parameter names to these frontend payload names.
+
+```ts
+image_channels()
+image_save_channel({ channel, apiKey })
+image_delete_channel({ id })
+image_history()
+image_generate({ input })
+image_cancel({ id })
+image_favorite({ id, favorite })
+image_delete({ id })
+image_read({ id, thumbnail })
+image_read_reference({ path })
+image_export({ id, path })
+```
+
+All `invoke()` calls remain in `src/services/imageStudio.ts`. Browser development uses `src/services/imageStudioMock.ts` with the same result shapes and built-in sample images.
+
+Cross-window invalidation event:
+
+```ts
+listen('images:changed', () => void pullFreshSnapshot())
+```
+
+The event has no payload. Consumers must re-read `image_channels()` or `image_history()` instead of merging event-local state.
+
+The Agent companion exposes two MCP tools over the stdio server `lightr-image`.
+
+```ts
+image_generate({ prompt: string, size?: 'auto' | '1K' | '2K' | '4K' | `${number}x${number}`, n?: 1..8 })
+image_status({ taskId: string })
+```
+
+`image_generate` may return `pending`. The Agent must poll `image_status` and must not resubmit the paid request.
+
+Successful Agent results also emit:
+
+```ts
+listen<{
+  connId: string
+  taskId: string
+  jobId: string
+  status: string
+  model: string
+  prompt: string
+  size?: string
+  images: { id: string; path: string }[]
+}>('acp://image-result', bindToImageToolCard)
+```
+
+The tool card persists only `artworks: { id: string }[]`. `path` is available to the receipt/event boundary for correlation, but chat rendering loads pixels through validated `image_read(id, thumbnail)` and never accepts an arbitrary URL or path.
+
+### 3. Contracts
+
+`Channel` is a camelCase summary. It never contains a plaintext key.
+
+```ts
+{
+  id: string
+  name: string
+  baseUrl: string
+  models: string[]
+  model: string
+  enabled: boolean
+  isDefault: boolean
+  hasKey: boolean
+  capabilities: ('size' | 'quality' | 'n' | 'output_format' | 'background' | 'edit')[]
+}
+```
+
+- `baseUrl` is the API root, for example `https://api.openai.com/v1`. Rust appends `/images/generations` or `/images/edits`.
+- `capabilities` controls which optional fields are sent. An OpenAI-compatible gateway may reject fields that a model does not support.
+- The API key is stored only in the OS keyring. `channels.json` stores a credential tag and `hasKey`, never the key.
+- Credential lookup is bound to `channel.id + baseUrl + credentialTag`. Changing the URL requires a key for the new endpoint or a re-save that rebinds the credential.
+- If a saved default channel is disabled, saving the channel list promotes the first enabled channel to default. If no channel is enabled, generation fails with an actionable setup error.
+- `Input` carries `id`, `channelId`, `model`, `prompt`, optional `size`, `quality`, `n`, `outputFormat`, `background`, and an optional in-memory `reference` data URL. `reference` is skipped during serialization and never persisted in history.
+- `size` tiers normalize to square pixel dimensions (`1K=1024x1024`, `2K=2048x2048`, `4K=4096x4096`). Custom `WxH` values are positive integers with each edge at most 8192 and total pixels at most 24 MP. The workbench defaults custom values to 16-pixel alignment, while Rust remains the final validator.
+- A `Job` contains the normalized input, `channelName`, `createdAt`, `source` (`studio | agent`), `status` (`running | succeeded | partial | failed | cancelled | interrupted`), optional `error`, and independently addressable `images`.
+- `Artwork` contains `id`, an app-owned absolute `path`, and `favorite`. Deleting an artwork deletes its full image and thumbnail. Reusing an artwork creates a new job and leaves the original intact.
+- Image files, thumbnails, `channels.json`, and `history.json` live under `appNamespaceDir()/images`.
+- A restart marks persisted `running` jobs that have no active sender as `interrupted`. It does not retry a request because the remote service may already have charged the account.
+- `image_cancel(id)` stops the local wait. It does not guarantee that the provider stops generation or billing.
+- `image_read` returns a data URL for PNG, JPEG, or WebP. `image_read_reference` is used only for dropped local files and enforces the reference-size limit before crossing the WebView bridge.
+- `image_export` writes only to a user-selected destination outside the gallery root.
+- The built-in image MCP is injected only into interactive user-owned sessions. It is not injected into Office sessions or headless/sub-agent ownership.
+- Permission is resolved at the final MCP boundary. `auto` allows, `confirm` requires an approval for the exact session, prompt, size, and count, and `plan` rejects even if an earlier approval was remembered.
+
+### 4. Validation & Error Matrix
+
+| Condition | Behavior |
+|---|---|
+| Prompt is empty after trim or exceeds 32000 Unicode scalar values | Reject before creating a job |
+| `n` is outside 1..4 | Reject before creating a job |
+| Requested field is not listed in channel capabilities | Drop the optional field from the provider request |
+| `n > 1` but `n` is unsupported | Reject before creating a job |
+| `background=transparent` with `output_format=jpeg` | Reject with a format/background explanation |
+| Base URL is not HTTPS, except HTTP on loopback | Reject |
+| Base URL contains credentials, query, or fragment | Reject |
+| Non-loopback channel has no key | Reject with setup guidance |
+| Provider returns 401/403, 404, 429, or 400/422 | Return fixed actionable messages, then record `failed` or `partial` |
+| Temporary image URL is not HTTPS | Reject |
+| Temporary image URL resolves to private, loopback, link-local, documentation, or other non-public addresses | Reject |
+| Temporary image download redirects | Reject because redirects are disabled |
+| Inline or downloaded image exceeds 32 MiB | Reject |
+| Image is not PNG, JPEG, or WebP, exceeds 8192 px on either axis, or exceeds 24 megapixels | Reject |
+| Dropped reference image exceeds 10 MiB | Reject before WebView conversion |
+| More than four jobs are running | Reject a fifth job |
+| Duplicate job id is submitted | Reject |
+| Gallery path does not exactly match `root/<uuid>.<png|jpeg|webp>` | Reject |
+| Deletion is requested while the job is running | Reject until generation completes |
+| Export destination is inside the gallery root | Reject |
+| `images:changed` is missed | Pull a full snapshot; never infer final state from a stale view |
+| MCP input contains a key, URL, path, or unknown field | Return a tool error and send zero provider requests |
+| MCP owner is not `ConnOwner::User`, token is stale, or connection is gone | Reject the tool call |
+| `confirm` has no exact current approval | Prompt the owning session; do not reuse an unrelated tool approval |
+| UI mode changes to `plan` after an approval | Reject the image request |
+| MCP call takes longer than the transport budget | Return a task id with `pending`; poll status instead of resubmitting |
+| Size token is malformed or exceeds an edge/pixel limit | Reject before provider submission |
+| `acp://image-result` arrives before its tool card | Hold the event by `connId` and bind after the card is created |
+| Tool text contains `structuredContent.images` | Decode it as a fallback when the dedicated event is missed |
+| Chat message contains a URL or arbitrary file path | Ignore it; render only validated artwork ids |
+
+### 5. Good/Base/Bad Cases
+
+- Good: UI form -> Pinia store -> `services/imageStudio.ts` -> typed Tauri command -> Rust `image_studio` -> provider -> local gallery -> `images:changed` -> the open studio and settings windows pull fresh snapshots.
+- Good: interactive Agent -> `lightr-image` stdio MCP -> companion bridge ownership/token check -> exact-session permission check -> shared Rust generation service -> gallery entry with `source=agent` -> receipt containing only task/job ids, model, status, artwork ids, and local paths.
+- Good: Rust emits `acp://image-result` by `connId`, the matching `image_generate` card stores artwork ids, and `LocalPicture` displays the saved image even when the reasoning/tool process section is collapsed.
+- Base: browser development uses the mock service and sample images, shows the mock banner, and never accepts or forwards a real API key.
+- Base: a provider has `size=false`; the UI may preserve the user's last visual choice, but the request omits `size`.
+- Bad: a component calls `invoke('image_generate')` directly, a second generation path bypasses the Rust service, or the MCP tool accepts an API key or arbitrary URL.
+- Bad: a redirecting temporary URL is followed, a gallery path is trusted without validation, or an interrupted job is automatically retried after restart.
+- Bad: `plan` mode is converted to `auto` because the engine omitted a permission event, or `confirm` reuses a broad "always allow" entry for a different paid image request.
+- Bad: persist an event `path` or provider URL as the chat image source, or require the user to expand a folded process section before seeing the generated image.
+
+### 6. Tests Required
+
+- `cargo test --manifest-path src-tauri/Cargo.toml --lib image_studio`
+  - Assert channel/provenance fields cannot be smuggled through user input.
+  - Assert unsupported optional fields are removed from JSON and multipart requests.
+  - Assert `/images/generations` uses JSON and `/images/edits` uses multipart with a reference image.
+  - Assert invalid data URLs, oversized dropped references, unsafe temp URLs, unsafe artwork paths, and duplicate running jobs are rejected.
+  - Assert persisted running jobs become `interrupted` without resubmission.
+- `cargo test --manifest-path src-tauri/Cargo.toml --all-targets`
+  - Compile the desktop app, library tests, and companions so command registration and MCP routing stay aligned.
+- `node --test tests/imagePermission.test.mjs`
+  - Assert only `auto` submits without consent.
+  - Assert `plan` overrides a remembered approval.
+  - Assert `confirm` reuses one exact engine approval once, for the same connection and prompt/size/count, then asks again.
+- `node scripts/smoke-lightr-image-mcp.mjs release`
+  - Perform a real stdio initialize/tools-list/tools-call handshake.
+  - Assert tool names and schemas, missing bridge failure behavior, and that receipts do not expose key material.
+- `node tests/imageStudioBrowser.mjs <vite-port>`
+  - Exercise channel setup, deep links, 2K/4K/custom sizes, batch generation, cancel, favorite, download, gallery filters, details, reuse, reference images, refresh recovery, narrow layout, and an Agent `image_generate` tool card with full-size preview.
+- `pnpm build`
+  - Assert `vue-tsc` and the production Vite build pass.
+- `pnpm build:tauri -- --bundles nsis`
+  - Assert `lightr-image-mcp.exe`, the NSIS installer, and packaged resource lookup are present.
+
+### 7. Wrong vs Correct
+
+#### Wrong
+
+```ts
+// A component bypasses the typed service and lets the MCP payload carry a secret.
+await invoke('image_generate', { input })
+const toolArgs = { prompt, n, apiKey: plaintextKey }
+```
+
+#### Correct
+
+```ts
+// Keep transport in the service and keep credentials behind the channel contract.
+await imageStudio.generate(input)
+const toolArgs = { prompt, size, n }
+await imageStudio.save(channel, apiKey)
+// Wrong: card src = event.images[0].path or an arbitrary URL.
+// Correct: card stores images[0].id and renders through LocalPicture/image_read.
+```

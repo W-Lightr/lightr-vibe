@@ -1,0 +1,8 @@
+{"file":".trellis/spec/frontend/tauri-bridge.md","reason":"跨窗口与前后端契约"}
+{"file":".trellis/spec/frontend/type-safety.md","reason":"类型检查与边界验证"}
+{"file":".trellis/spec/frontend/ui-style.md","reason":"桌面视觉规范"}
+{"file":".trellis/spec/frontend/state-management.md","reason":"状态归属"}
+{"file":".trellis/spec/frontend/lazy-loading.md","reason":"路由加载"}
+{"file":".trellis/tasks/12-18-image-studio/research/image-apis.md","reason":"生图渠道能力与响应差异"}
+{"file":".trellis/tasks/12-18-image-studio/research/agent-integration.md","reason":"工具接入与审批风险"}
+{"file":".trellis/spec/frontend/index.md","reason":"项目规范索引"}

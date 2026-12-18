@@ -1,0 +1,30 @@
+{
+  "id": "image-studio",
+  "name": "image-studio",
+  "title": "AI 生图工作台、广场与 Agent 工具",
+  "description": "调研生图协议，在设置中管理渠道，让工作台与 Agent 共用本地生图历史。",
+  "status": "in_progress",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "lightr",
+  "assignee": "lightr",
+  "createdAt": "2026-12-18",
+  "completedAt": null,
+  "branch": "main",
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "12-18-image-channel",
+    "12-18-image-workspace",
+    "12-18-image-agent"
+  ],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}
