@@ -40,6 +40,10 @@ path = "src/bin/lightr_kb_mcp.rs"
 name = "lightr-office-mcp"
 path = "src/bin/lightr_office_mcp.rs"
 
+[[bin]]
+name = "lightr-image-mcp"
+path = "src/bin/lightr_image_mcp.rs"
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -52,7 +56,10 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # 内置引擎设置卡：拉取 OpenAI 兼容上游 `/models`。用系统 TLS（Windows schannel /
 # macOS Security）避免把 rustls 的加密后端打进包里。
-reqwest = { version = "0.13", default-features = false, features = ["json", "native-tls", "charset", "system-proxy"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "native-tls", "charset", "system-proxy", "multipart"] }
+keyring = { version = "3.6", features = ["windows-native", "apple-native", "sync-secret-service", "crypto-rust"] }
+tokio = { version = "1", features = ["macros", "sync", "net"] }
+uuid = { version = "1", features = ["v4"] }
 tauri-plugin-shell = "2.4.0"
 tauri-plugin-dialog = "2"
 # 知识库（task 12-08-knowledge-base）：frontmatter 的 YAML 解析/序列化 + 原始文件内容 hash。
@@ -66,7 +73,7 @@ anydoc = "0.2.5"
 portable-pty = "0.9"
 # Office 配图在所有平台解码、缩放并生成 data URL，Windows 截图也使用这两个依赖。
 base64 = "0.22"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 
 # 内置浏览器（task 11-26-browser-surface）：直接通过 tauri-runtime-wry 重导出的
 # wry 建子 webview，避免 Tauri `add_child` 让主窗口失去 WebviewWindow 身份。

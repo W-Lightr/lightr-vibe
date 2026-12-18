@@ -6,11 +6,12 @@ mod agent_type;
 mod automation;
 #[cfg(target_os = "windows")]
 mod browser;
-mod engine;
 mod delegation;
+mod engine;
 mod fonts;
 mod fs;
 mod image_search;
+mod image_studio;
 mod knowledge;
 mod lightr_agent;
 mod links;
@@ -21,6 +22,17 @@ mod storage;
 mod task;
 mod terminal;
 mod worktree;
+
+const STANDALONE_WINDOW_LABELS: [&str; 4] = [
+    "office-window",
+    "knowledge-window",
+    "settings-window",
+    "image-window",
+];
+
+fn is_standalone_window(label: &str) -> bool {
+    STANDALONE_WINDOW_LABELS.contains(&label)
+}
 
 #[tauri::command]
 fn greet(name: &str) -> String {
@@ -123,6 +135,19 @@ pub fn run() {
             lightr_agent::lightr_agent_complete,
             image_search::image_search,
             image_search::image_fetch,
+            image_studio::image_channels,
+            image_studio::image_save_channel,
+            image_studio::image_delete_channel,
+            image_studio::image_history,
+            image_studio::image_generate,
+            image_studio::image_cancel,
+            image_studio::image_favorite,
+            image_studio::image_delete,
+            image_studio::image_read,
+            image_studio::image_read_reference,
+            image_studio::image_export,
+            image_studio::image_settings_get,
+            image_studio::image_settings_set,
             // 技能管理（task 11-25-skills-mcp-management Step 2）
             skills::skills_list,
             skills::skills_available,
@@ -295,7 +320,7 @@ pub fn run() {
             match (window.label(), event) {
                 ("main", WindowEvent::CloseRequested { api, .. }) => {
                     // 独立窗口依赖主窗口接收导航请求，不能销毁其编码会话。
-                    if ["office-window", "knowledge-window", "settings-window"]
+                    if STANDALONE_WINDOW_LABELS
                         .iter()
                         .any(|label| window.get_webview_window(label).is_some())
                     {
@@ -303,7 +328,7 @@ pub fn run() {
                         let _ = window.hide();
                     }
                 }
-                ("office-window" | "knowledge-window" | "settings-window", WindowEvent::Destroyed) => {
+                (label, WindowEvent::Destroyed) if is_standalone_window(label) => {
                     if window.label() == "office-window" {
                         acp::close_office_connections(window.app_handle());
                     }
@@ -364,4 +389,22 @@ pub fn run() {
                 browser::shutdown(app);
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_standalone_window;
+
+    #[test]
+    fn standalone_window_guard_includes_every_window_owner() {
+        for label in [
+            "office-window",
+            "knowledge-window",
+            "settings-window",
+            "image-window",
+        ] {
+            assert!(is_standalone_window(label), "{label} must keep main hidden");
+        }
+        assert!(!is_standalone_window("main"));
+    }
 }

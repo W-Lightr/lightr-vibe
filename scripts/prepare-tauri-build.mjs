@@ -7,13 +7,13 @@
  *   2. `browser-agent/build.mjs --check`：校验隔离世界脚本包未漂移
  *      （vendored Playwright 哈希 + bundle 与提交版本逐字节一致）。
  *   3. `pnpm build`：生成前端产物（Tauri `frontendDist` 指向 ../dist）。
- *   4. `cargo build --release --bin lightr-ask-mcp ...`：编译四个伴生 MCP
- *      进程（ask / browser / kb / office）；CI 交叉编译时由
+ *   4. `cargo build --release --bin lightr-ask-mcp ...`：编译伴生 MCP
+ *      进程（ask / browser / kb / office / image）；CI 交叉编译时由
  *      LIGHTR_TARGET_TRIPLE 指定目标三元组。
- *   5. Windows 本地构建时依次运行 ask 与 browser 的 smoke 测试，确认伴生
+ *   5. Windows 本地构建时依次运行 ask、browser 和 image 的 smoke 测试，确认伴生
  *      进程可正常响应；任一失败即退出。
  *
- * Linux / macOS 用 externalBin 收集四个伴生 MCP。Windows 直接打包 Cargo
+ * Linux / macOS 用 externalBin 收集伴生 MCP。Windows 直接打包 Cargo
  * 的 [[bin]]，由 tauri.windows.conf.json 仅保留外部的 goose-acp，避免 WiX ICE30。
  */
 
@@ -56,7 +56,7 @@ run('node', [path.join(projectRoot, 'browser-agent', 'build.mjs'), '--check']);
 
 runLine('pnpm build');
 
-// CI 交叉编译（如 macOS 构建另一个架构）必须把两个伴生进程编到同一目标架构。
+// CI 交叉编译（如 macOS 构建另一个架构）必须把伴生进程编到同一目标架构。
 // 优先用 workflow 显式传入的 LIGHTR_TARGET_TRIPLE；Tauri 也会设置
 // TAURI_ENV_TARGET_TRIPLE，但原生构建时它等于宿主三元组，此时必须保持
 // cargo 默认的 target/release 目录（否则 Windows smoke 测试找不到产物）。
@@ -77,23 +77,19 @@ if (!triple) {
 const isWindows = triple ? triple.includes('windows') : process.platform === 'win32';
 const exeSuffix = isWindows ? '.exe' : '';
 
-const cargoArgs = [
-  'build',
-  '--release',
-  '--bin',
+const companionBins = [
   'lightr-ask-mcp',
-  '--bin',
   'lightr-browser-mcp',
-  '--bin',
   'lightr-kb-mcp',
-  '--bin',
   'lightr-office-mcp',
+  'lightr-image-mcp',
 ];
+const cargoArgs = ['build', '--release', ...companionBins.flatMap((name) => ['--bin', name])];
 if (triple) {
   cargoArgs.push('--target', triple);
 }
 // 编译伴生进程时，主 crate 的 tauri-build 也会校验 externalBin。
-// 此时四个伴生文件尚未复制到 binaries/，用临时配置只保留 goose-acp，
+// 此时伴生文件尚未复制到 binaries/，用临时配置只保留 goose-acp，
 // 避免「文件还没生成就要求文件存在」的鸡生蛋失败。
 const companionBuildConfig = JSON.stringify({
   bundle: { externalBin: ['binaries/goose-acp'] },
@@ -104,7 +100,6 @@ run('cargo', cargoArgs, {
 });
 
 const releaseDir = path.join(tauriDir, 'target', ...(triple ? [triple] : []), 'release');
-const companionBins = ['lightr-ask-mcp', 'lightr-browser-mcp', 'lightr-kb-mcp', 'lightr-office-mcp'];
 const targetTriple = triple || hostTriple();
 if (!targetTriple) {
   console.error('[prepare] 无法确定目标三元组，无法生成 externalBin 文件名');
@@ -131,6 +126,7 @@ for (const name of companionBins) {
 }
 
 if (process.platform === 'win32' && !triple) {
+  run('node', [path.join(projectRoot, 'scripts', 'smoke-lightr-image-mcp.mjs'), 'release']);
   const smokes = ['smoke-lightr-ask-mcp.ps1', 'smoke-lightr-browser-mcp.ps1'];
   for (const smoke of smokes) {
     run('powershell.exe', [

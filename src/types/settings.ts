@@ -41,4 +41,4 @@ export const DEFAULT_BROWSER_SETTINGS: BrowserSettings = {
 }
 
 /** 设置分区 id：只保留已实现的分区（与 SettingsMenu 条目一致）。 */
-export type SettingsSectionId = 'workspace' | 'appearance' | 'agent' | 'mcp' | 'skills' | 'browser' | 'knowledge'
+export type SettingsSectionId = 'workspace' | 'appearance' | 'agent' | 'mcp' | 'skills' | 'browser' | 'knowledge' | 'image'

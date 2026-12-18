@@ -23,6 +23,7 @@ pub enum CompanionKind {
     Knowledge,
     /// Office 文档：`office_get_document` / `office_apply_ops`。
     Office,
+    Image,
 }
 
 impl CompanionKind {
@@ -32,6 +33,7 @@ impl CompanionKind {
             Self::Browser => "browser",
             Self::Knowledge => "knowledge",
             Self::Office => "office",
+            Self::Image => "image",
         }
     }
 }
@@ -60,7 +62,9 @@ pub fn ensure_listener(app: &AppHandle) -> Result<SocketAddr, String> {
     if let Some(addr) = LISTENER.get() {
         return Ok(*addr);
     }
-    let _guard = INIT_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _guard = INIT_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some(addr) = LISTENER.get() {
         return Ok(*addr);
     }
@@ -125,28 +129,56 @@ fn token_in(map: &TokenMap, conn_id: &str, kind: CompanionKind) -> Option<String
 }
 
 fn unregister_from(map: &mut TokenMap, conn_id: &str) {
+    map.remove(&(conn_id.to_string(), CompanionKind::Image));
     map.remove(&(conn_id.to_string(), CompanionKind::Ask));
     map.remove(&(conn_id.to_string(), CompanionKind::Browser));
     map.remove(&(conn_id.to_string(), CompanionKind::Knowledge));
     map.remove(&(conn_id.to_string(), CompanionKind::Office));
 }
 
+fn revoke_images_from(map: &mut TokenMap) {
+    map.retain(|(_, kind), _| *kind != CompanionKind::Image);
+}
+
+/// 只有交互式会话能够申请付费工具。重建会话时旧令牌失效。
+pub fn register_image(conn_id: &str) -> String {
+    let token = uuid::Uuid::new_v4().to_string();
+    let mut map = tokens().lock().unwrap_or_else(|err| err.into_inner());
+    map.insert((conn_id.to_string(), CompanionKind::Image), token.clone());
+    token
+}
+
 /// 为会话登记 Ask 与 Browser 两个 token（spawn 时调用）。
 pub fn register_tokens(conn_id: &str) {
-    let mut map = tokens().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut map = tokens()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     register_into(&mut map, conn_id, token_salt());
 }
 
 /// 查询某会话某 kind 的 token（注入 args 时使用）。
 pub fn token_for(conn_id: &str, kind: CompanionKind) -> Option<String> {
-    let map = tokens().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let map = tokens()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     token_in(&map, conn_id, kind)
 }
 
 /// 会话结束/断连时移除两个 token。
 pub fn unregister_tokens(conn_id: &str) {
-    let mut map = tokens().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut map = tokens()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     unregister_from(&mut map, conn_id);
+    drop(map);
+    super::image_tools::revoke(conn_id);
+}
+
+pub fn revoke_images() {
+    let mut map = tokens()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    revoke_images_from(&mut map);
 }
 
 /// 鉴权通过后的路由目标。
@@ -160,6 +192,7 @@ enum Dispatch {
     Knowledge,
     /// Office 工具：交给 `office::call_tool` 分派。
     Office,
+    Image,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -171,16 +204,11 @@ enum Rejection {
 /// 线上 `kind`（伴生进程传来的工具名）→ (kind 归属, 路由)。
 fn classify(wire_kind: &str) -> Option<(CompanionKind, Dispatch)> {
     match wire_kind {
+        "image_generate" | "image_status" => Some((CompanionKind::Image, Dispatch::Image)),
         "ask" => Some((CompanionKind::Ask, Dispatch::Ask("ask"))),
-        "delegate" | "delegate_to_agent" => {
-            Some((CompanionKind::Ask, Dispatch::Ask("delegate")))
-        }
-        "status" | "get_delegation_status" => {
-            Some((CompanionKind::Ask, Dispatch::Ask("status")))
-        }
-        "cancel" | "cancel_delegation" => {
-            Some((CompanionKind::Ask, Dispatch::Ask("cancel")))
-        }
+        "delegate" | "delegate_to_agent" => Some((CompanionKind::Ask, Dispatch::Ask("delegate"))),
+        "status" | "get_delegation_status" => Some((CompanionKind::Ask, Dispatch::Ask("status"))),
+        "cancel" | "cancel_delegation" => Some((CompanionKind::Ask, Dispatch::Ask("cancel"))),
         "browser_list_tabs"
         | "browser_snapshot"
         | "browser_console_messages"
@@ -321,7 +349,9 @@ pub fn handle_connection(stream: TcpStream, app: &AppHandle) {
     let arguments = request.get("arguments").cloned().unwrap_or(Value::Null);
 
     let authorized = {
-        let map = tokens().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let map = tokens()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         authorize(&map, conn_id, wire_kind, token)
     };
 
@@ -338,6 +368,10 @@ pub fn handle_connection(stream: TcpStream, app: &AppHandle) {
         }
         Ok(Dispatch::Knowledge) => {
             let result = crate::knowledge::mcp::call_tool(wire_kind, &arguments);
+            write_line(&stream, &json!({ "ok": true, "result": result }));
+        }
+        Ok(Dispatch::Image) => {
+            let result = super::image_tools::call(app, conn_id, token, wire_kind, arguments);
             write_line(&stream, &json!({ "ok": true, "result": result }));
         }
         Ok(Dispatch::Office) => {
@@ -358,6 +392,30 @@ mod tests {
         let mut map = TokenMap::new();
         register_into(&mut map, "c1", SALT);
         map
+    }
+
+    #[test]
+    fn image_requires_explicit_interactive_registration() {
+        let mut map = token_map();
+        let key = ("c1".to_string(), CompanionKind::Image);
+        for tool in ["image_generate", "image_status"] {
+            assert_eq!(
+                authorize(&map, "c1", tool, "fresh"),
+                Err(Rejection::Unauthorized)
+            );
+            map.insert(key.clone(), "fresh".into());
+            assert_eq!(authorize(&map, "c1", tool, "fresh"), Ok(Dispatch::Image));
+            assert_eq!(
+                authorize(&map, "other", tool, "fresh"),
+                Err(Rejection::Unauthorized)
+            );
+            map.insert(key.clone(), "replacement".into());
+            assert_eq!(
+                authorize(&map, "c1", tool, "fresh"),
+                Err(Rejection::Unauthorized)
+            );
+            unregister_from(&mut map, "c1");
+        }
     }
 
     #[test]
@@ -404,6 +462,22 @@ mod tests {
         // 重复注销幂等
         unregister_from(&mut map, "c1");
         assert!(map.is_empty());
+    }
+
+    #[test]
+    fn revoke_images_keeps_non_paid_companions() {
+        let mut map = token_map();
+        for conn in ["c1", "c2"] {
+            map.insert(
+                (conn.to_string(), CompanionKind::Image),
+                format!("image-{conn}"),
+            );
+        }
+        revoke_images_from(&mut map);
+        assert_eq!(token_in(&map, "c1", CompanionKind::Image), None);
+        assert_eq!(token_in(&map, "c2", CompanionKind::Image), None);
+        assert!(token_in(&map, "c1", CompanionKind::Ask).is_some());
+        assert!(token_in(&map, "c1", CompanionKind::Browser).is_some());
     }
 
     #[test]
@@ -479,7 +553,8 @@ mod tests {
     }
 
     #[test]
-    fn authorize_rejects_cross_kind_token_use() {        let map = token_map();
+    fn authorize_rejects_cross_kind_token_use() {
+        let map = token_map();
         let ask = token_in(&map, "c1", CompanionKind::Ask).unwrap();
         let browser = token_in(&map, "c1", CompanionKind::Browser).unwrap();
         // Ask token 调浏览器工具

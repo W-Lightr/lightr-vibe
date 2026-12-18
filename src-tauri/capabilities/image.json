@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "image-window",
+  "description": "Capability for the standalone AI image studio window",
+  "windows": ["image-window"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-minimize",
+    "core:window:allow-close",
+    "opener:default",
+    "dialog:allow-open",
+    "dialog:allow-save"
+  ]
+}

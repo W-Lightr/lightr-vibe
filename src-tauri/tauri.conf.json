@@ -32,7 +32,8 @@
       "binaries/lightr-ask-mcp",
       "binaries/lightr-browser-mcp",
       "binaries/lightr-kb-mcp",
-      "binaries/lightr-office-mcp"
+      "binaries/lightr-office-mcp",
+      "binaries/lightr-image-mcp"
     ],
     "icon": [
       "icons/32x32.png",

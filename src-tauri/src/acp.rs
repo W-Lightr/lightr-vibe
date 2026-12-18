@@ -14,18 +14,27 @@ use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::acp_question::{
+    build_elicitation_result, classify_elicitation, ElicitationPlan, Question,
+};
 use crate::agent_type::AgentType;
-use crate::acp_question::{build_elicitation_result, classify_elicitation, ElicitationPlan, Question};
 use crate::engine::{self, AcpAgentMeta, ContextWindowSource};
 
 /// 伴生 MCP 回环桥（socket / token / 按工具名路由）；ask 业务语义仍在下方本模块。
 mod companion_bridge;
+mod image_tools;
+pub(crate) use image_tools::check_image_permission;
+
+pub(crate) fn revoke_image_tools() {
+    image_tools::revoke_all();
+    companion_bridge::revoke_images();
+}
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -161,7 +170,6 @@ mod timeout_semantics_tests {
     }
 }
 
-
 /// initialize 的 `clientCapabilities` 构造（纯函数，便于单测）。
 ///
 /// - 基线：不 host fs/terminal（D2，文件操作由 Lightr-vibe 自有文件面板承担）。
@@ -229,9 +237,10 @@ fn initialize_params(protocol: AcpProtocol) -> Value {
 
 /// 读取 initialize 响应里的 `protocolVersion`（容忍字符串数字；缺失 → None）。
 fn initialize_version(result: &Value) -> Option<u64> {
-    result
-        .get("protocolVersion")
-        .and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))
+    result.get("protocolVersion").and_then(|v| {
+        v.as_u64()
+            .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+    })
 }
 
 /// initialize 响应里的 agent 信息：v1 `agentInfo`，v2 `info`。
@@ -488,16 +497,22 @@ pub fn lightr_agent_conn_ids() -> Vec<String> {
         .lock()
         .unwrap()
         .iter()
-        .filter(|(_, conn)| conn.engine == AgentType::LightrAgent && !conn.dead.load(Ordering::SeqCst))
+        .filter(|(_, conn)| {
+            conn.engine == AgentType::LightrAgent && !conn.dead.load(Ordering::SeqCst)
+        })
         .map(|(id, _)| id.clone())
         .collect()
 }
 
 /// A native window can be destroyed without Vue unmounting its editor tabs.
 pub(crate) fn close_office_connections(app: &AppHandle) {
-    let ids: Vec<_> = conns().lock().unwrap().keys()
+    let ids: Vec<_> = conns()
+        .lock()
+        .unwrap()
+        .keys()
         .filter(|id| id.starts_with("office-agent:"))
-        .cloned().collect();
+        .cloned()
+        .collect();
     for id in ids {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
@@ -776,18 +791,19 @@ fn send_prompt_v2(conn: &AcpConn, session_id: &str, params: Value) -> Result<Pro
             Ok(outcome) => break outcome,
             Err(RecvTimeoutError::Disconnected) => {
                 conn.prompt_waiters.lock().unwrap().remove(session_id);
-                let reason = conn
-                    .dead_reason
-                    .lock()
-                    .unwrap()
-                    .clone()
-                    .unwrap_or_else(|| "subprocess exited while awaiting turn completion".into());
+                let reason =
+                    conn.dead_reason.lock().unwrap().clone().unwrap_or_else(|| {
+                        "subprocess exited while awaiting turn completion".into()
+                    });
                 return Err(format!("acp-dead: {}", reason));
             }
             Err(RecvTimeoutError::Timeout) => {
                 if conn.last_activity_at.lock().unwrap().elapsed() >= idle {
                     conn.prompt_waiters.lock().unwrap().remove(session_id);
-                    return Err(format!("timeout:{}s session/prompt", PROMPT_IDLE_TIMEOUT_SECS));
+                    return Err(format!(
+                        "timeout:{}s session/prompt",
+                        PROMPT_IDLE_TIMEOUT_SECS
+                    ));
                 }
             }
         }
@@ -910,13 +926,7 @@ fn pick_auto_approve_option(options: &[Value]) -> Option<String> {
     find_by_kind("allow_once").or_else(|| find_by_kind("allow_always"))
 }
 
-fn handle_client_request(
-    conn: &AcpConn,
-    id: Value,
-    method: &str,
-    msg: &Value,
-    app: &AppHandle,
-) {
+fn handle_client_request(conn: &AcpConn, id: Value, method: &str, msg: &Value, app: &AppHandle) {
     eprintln!("[acp] client request: {method} (connId={})", conn.conn_id);
     if method == "session/request_permission" {
         let params = msg.get("params");
@@ -937,7 +947,10 @@ fn handle_client_request(
                 "[acp] auto-approved permission for automation conn {} (option={:?})",
                 conn.conn_id, chosen
             );
-            let _ = send_line(conn, &json!({ "jsonrpc": "2.0", "id": id, "result": outcome }));
+            let _ = send_line(
+                conn,
+                &json!({ "jsonrpc": "2.0", "id": id, "result": outcome }),
+            );
             return;
         }
         let request_id = conn.perm_next.fetch_add(1, Ordering::SeqCst).to_string();
@@ -1098,9 +1111,14 @@ fn normalize_update(conn: &AcpConn, update: Value) -> Option<Value> {
     let kind = update.get("sessionUpdate").and_then(Value::as_str)?;
     match kind {
         // 已是前端可消费的形状（含 messageId 的消息分组）。
-        "agent_message_chunk" | "agent_thought_chunk" | "user_message_chunk"
-        | "tool_call_update" | "available_commands_update" | "usage_update"
-        | "session_info_update" | "notice" => {
+        "agent_message_chunk"
+        | "agent_thought_chunk"
+        | "user_message_chunk"
+        | "tool_call_update"
+        | "available_commands_update"
+        | "usage_update"
+        | "session_info_update"
+        | "notice" => {
             // chunk 到达时累积正文，供整消息 upsert 做前缀增量。
             accumulate_message_chunk(conn, &update);
             Some(update)
@@ -1283,7 +1301,9 @@ fn normalize_config_option(option: &mut Value) {
 fn config_model_value(config_options: &Value) -> Option<&str> {
     let items = config_options.as_array()?;
     for item in items {
-        let Some(obj) = item.as_object() else { continue };
+        let Some(obj) = item.as_object() else {
+            continue;
+        };
         let is_model = obj.get("id").and_then(Value::as_str) == Some("model")
             || obj.get("category").and_then(Value::as_str) == Some("model");
         if is_model {
@@ -1320,11 +1340,7 @@ fn sync_lightr_runtime_model(conn: &AcpConn, value: &Value) {
 }
 
 /// v2 权限请求归一化为前端现有 `acp://permission` 形状（toolCall + meta）。
-fn normalize_permission(
-    protocol: AcpProtocol,
-    params: &Value,
-    request_id: &str,
-) -> (Value, Value) {
+fn normalize_permission(protocol: AcpProtocol, params: &Value, request_id: &str) -> (Value, Value) {
     if protocol == AcpProtocol::V1 {
         return (
             params.get("toolCall").cloned().unwrap_or(Value::Null),
@@ -1410,9 +1426,7 @@ fn permission_meta(params: &Value, title: &str, description: Option<&str>) -> Va
     let Some(meta_obj) = meta.as_object_mut() else {
         return meta;
     };
-    let permission = meta_obj
-        .entry("permission")
-        .or_insert_with(|| json!({}));
+    let permission = meta_obj.entry("permission").or_insert_with(|| json!({}));
     if !permission.is_object() {
         *permission = json!({});
     }
@@ -1605,7 +1619,10 @@ fn agent_info_from(v: &Value, name_override: Option<&str>) -> Option<AgentInfo> 
 /// per-session 启动锁：同一 connId 并发 connect 时串行化，避免双 spawn（design §8.5）
 fn connect_lock(conn_id: &str) -> Arc<Mutex<()>> {
     static LOCKS: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
-    let mut map = LOCKS.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap();
+    let mut map = LOCKS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap();
     map.entry(conn_id.to_string())
         .or_insert_with(|| Arc::new(Mutex::new(())))
         .clone()
@@ -1808,8 +1825,16 @@ fn merge_mcp_servers(builtins: Vec<Value>, user: Vec<Value>) -> Value {
 /// 构造注入 `session/new`/`session/load` 的 `mcpServers` 数组：
 /// 内置 `lightr-ask`（可能缺席）+ 内置 `lightr-browser`（工具组开启且可定位时）
 /// + 用户 MCP（按引擎过滤，见 `mcp::servers_for_engine`）。
-fn mcp_servers_for(app: &AppHandle, conn_id: &str, engine: AgentType) -> Value {
+fn mcp_servers_for(app: &AppHandle, conn_id: &str, engine: AgentType, interactive: bool) -> Value {
     let mut builtins = Vec::new();
+    if interactive
+        && !conn_id.starts_with("office-agent:")
+        && crate::image_studio::agent_tools_enabled()
+    {
+        if let Some(image) = image_tools::server(app, conn_id) {
+            builtins.push(image);
+        }
+    }
     if let Some(ask) = builtin_ask_server(app, conn_id) {
         builtins.push(ask);
     }
@@ -1933,8 +1958,7 @@ fn builtin_office_server(app: &AppHandle, conn_id: &str) -> Option<Value> {
             return None;
         }
     };
-    let Some(token) =
-        companion_bridge::token_for(conn_id, companion_bridge::CompanionKind::Office)
+    let Some(token) = companion_bridge::token_for(conn_id, companion_bridge::CompanionKind::Office)
     else {
         eprintln!(
             "[acp] office token not registered for connection {conn_id}; office tools were not injected"
@@ -2015,27 +2039,62 @@ pub(crate) fn handle_ask_tool(
     if kind == "delegate" || kind == "status" || kind == "cancel" {
         let result: Result<Value, String> = match kind {
             "delegate" => {
-                let agent_type = arguments.get("agent_type").or_else(|| arguments.get("agentType")).and_then(Value::as_str).unwrap_or("").to_string();
-                let task = arguments.get("task").and_then(Value::as_str).unwrap_or("").to_string();
-                let cwd = arguments.get("working_dir").or_else(|| arguments.get("workingDir")).and_then(Value::as_str).map(str::to_string);
+                let agent_type = arguments
+                    .get("agent_type")
+                    .or_else(|| arguments.get("agentType"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let task = arguments
+                    .get("task")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let cwd = arguments
+                    .get("working_dir")
+                    .or_else(|| arguments.get("workingDir"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
                 conn.cwd
                     .lock()
                     .unwrap()
                     .clone()
                     .ok_or_else(|| "session-cwd-unavailable".to_string())
                     .and_then(|parent_cwd| {
-                        crate::delegation::delegate(app.clone(), conn_id.to_string(), parent_cwd, agent_type, task, cwd)
+                        crate::delegation::delegate(
+                            app.clone(),
+                            conn_id.to_string(),
+                            parent_cwd,
+                            agent_type,
+                            task,
+                            cwd,
+                        )
                     })
                     .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string()))
             }
             "status" => {
-                let ids = arguments.get("task_ids").or_else(|| arguments.get("taskIds")).and_then(Value::as_array)
-                    .map(|items| items.iter().filter_map(Value::as_str).map(str::to_string).collect::<Vec<_>>()).unwrap_or_default();
+                let ids = arguments
+                    .get("task_ids")
+                    .or_else(|| arguments.get("taskIds"))
+                    .and_then(Value::as_array)
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_string)
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
                 Ok(json!({ "tasks": crate::delegation::status_for_parent(conn_id, &ids) }))
             }
             _ => {
-                let task_id = arguments.get("task_id").or_else(|| arguments.get("taskId")).and_then(Value::as_str).unwrap_or("");
-                crate::delegation::cancel(app, conn_id, task_id).and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string()))
+                let task_id = arguments
+                    .get("task_id")
+                    .or_else(|| arguments.get("taskId"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                crate::delegation::cancel(app, conn_id, task_id)
+                    .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string()))
             }
         };
         return match result {
@@ -2052,10 +2111,10 @@ pub(crate) fn handle_ask_tool(
 
     let request_id = conn.q_next.fetch_add(1, Ordering::SeqCst).to_string();
     let (tx, rx) = mpsc::channel::<AskOutcome>();
-    conn.pending_question
-        .lock()
-        .unwrap()
-        .insert(request_id.clone(), (QuestionReply::Mcp(tx), questions.clone()));
+    conn.pending_question.lock().unwrap().insert(
+        request_id.clone(),
+        (QuestionReply::Mcp(tx), questions.clone()),
+    );
     // 注入的 ask MCP 与原生 elicitation 一样会阻塞 child；若这是委派子会话，
     // 先投影为等待回答，用户才能从父会话的委派卡知道需要打开子会话处理。
     crate::delegation::mark_child_waiting(app, conn_id, true);
@@ -2472,8 +2531,7 @@ fn probe_read_response(
         };
         // 只认「有 id 且无 method」的响应（同 reader_loop 的 Route 规则）；
         // notification（无 id）/ 其它 id / client request（有 method，即便 id 撞号）一律忽略
-        if msg.get("method").is_some()
-            || msg.get("id").and_then(Value::as_u64) != Some(expected_id)
+        if msg.get("method").is_some() || msg.get("id").and_then(Value::as_u64) != Some(expected_id)
         {
             continue;
         }
@@ -2613,7 +2671,11 @@ impl Drop for ProbeChild {
 
 /// 探针主体（阻塞，必须在 spawn_blocking 内跑）：
 /// resolve_spawn → initialize → session/new → 取 configOptions → 清理子进程。
-fn probe_options_inner(app: &AppHandle, cwd: Option<String>, engine: AgentType) -> Result<ProbeResult, String> {
+fn probe_options_inner(
+    app: &AppHandle,
+    cwd: Option<String>,
+    engine: AgentType,
+) -> Result<ProbeResult, String> {
     // cwd 必须为存在的绝对路径（协议 §9），否则 session/new 回 -32602
     let work_dir: PathBuf = match cwd {
         Some(dir) if !dir.trim().is_empty() => PathBuf::from(dir),
@@ -2634,9 +2696,11 @@ fn probe_options_inner(app: &AppHandle, cwd: Option<String>, engine: AgentType) 
     let stderr = child.stderr.take().ok_or("无法获取探针子进程 stderr")?;
 
     // stderr 独立线程 drain（防管道满死锁，tauri-bridge spec §4）；探针丢弃内容
-    std::thread::spawn(move || {
-        for _ in BufReader::new(stderr).lines().map_while(Result::ok) {}
-    });
+    std::thread::spawn(
+        move || {
+            for _ in BufReader::new(stderr).lines().map_while(Result::ok) {}
+        },
+    );
 
     // ProbeChild::drop 保证任何提前 return 都收尸；stdout 行经独立线程 + channel 转发，
     // 使 recv_timeout 成为真实超时（Agent 挂死时不再无限阻塞）
@@ -2776,9 +2840,11 @@ fn read_jsonc(path: &Path) -> Option<Value> {
 /// 从 `limit.context` 取值（int/float 均可，>0 才有效）
 fn context_from_limit(entry: &Value) -> Option<u64> {
     let v = entry.get("limit")?.get("context")?;
-    let n = v
-        .as_u64()
-        .or_else(|| v.as_f64().filter(|f| f.is_finite() && *f >= 1.0).map(|f| f as u64))?;
+    let n = v.as_u64().or_else(|| {
+        v.as_f64()
+            .filter(|f| f.is_finite() && *f >= 1.0)
+            .map(|f| f as u64)
+    })?;
     (n > 0).then_some(n)
 }
 
@@ -2839,7 +2905,10 @@ fn parse_model_capacity_suffix(model: &str) -> Option<u64> {
         'k' => 1_000f64,
         _ => return None,
     };
-    let num = inner[..inner.len() - unit.len_utf8()].trim().parse::<f64>().ok()?;
+    let num = inner[..inner.len() - unit.len_utf8()]
+        .trim()
+        .parse::<f64>()
+        .ok()?;
     if !num.is_finite() || num <= 0.0 {
         return None;
     }
@@ -2867,7 +2936,8 @@ fn infer_context_window_from_model(model: &str) -> Option<u64> {
         .trim()
         .to_ascii_lowercase();
     if normalized.starts_with("claude") {
-        if is_claude_one_million_id(&normalized) || is_claude_native_one_million_model(&normalized) {
+        if is_claude_one_million_id(&normalized) || is_claude_native_one_million_model(&normalized)
+        {
             return Some(1_000_000);
         }
         return Some(200_000);
@@ -2899,7 +2969,10 @@ fn is_claude_native_one_million_model(model: &str) -> bool {
         Some(r) => r,
         None => return false,
     };
-    let family: String = rest.chars().take_while(|c| c.is_ascii_alphabetic()).collect();
+    let family: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_alphabetic())
+        .collect();
     let after_family = &rest[family.len()..];
     let after_family = after_family.strip_prefix('-').unwrap_or(after_family);
     let major: u32 = after_family
@@ -2913,7 +2986,11 @@ fn is_claude_native_one_million_model(model: &str) -> bool {
     let minor: u32 = after_major
         .strip_prefix('.')
         .or_else(|| after_major.strip_prefix('-'))
-        .map(|s| s.chars().take_while(|c| c.is_ascii_digit()).collect::<String>())
+        .map(|s| {
+            s.chars()
+                .take_while(|c| c.is_ascii_digit())
+                .collect::<String>()
+        })
         .and_then(|s| s.parse().ok())
         .unwrap_or(0);
     match family.as_str() {
@@ -3067,14 +3144,19 @@ pub(crate) fn run_delegated_child(
     prompt: String,
 ) {
     let outcome = (|| -> Result<String, String> {
-        connect_inner(app.clone(), child_session_id.clone(), engine, ConnOwner::User)?;
+        connect_inner(
+            app.clone(),
+            child_session_id.clone(),
+            engine,
+            ConnOwner::User,
+        )?;
         let conn = require_conn(&child_session_id)?;
         std::fs::create_dir_all(&cwd).map_err(|e| format!("创建子会话目录失败: {e}"))?;
         *conn.cwd.lock().unwrap() = Some(cwd.clone());
         let new_params = session_new_params(
             conn.protocol(),
             cwd,
-            mcp_servers_for(&app, &child_session_id, engine),
+            mcp_servers_for(&app, &child_session_id, engine, false),
             engine,
         );
         let created = rpc_call(&conn, "session/new", new_params)?;
@@ -3088,11 +3170,25 @@ pub(crate) fn run_delegated_child(
             let summary = get_conn(&child_session_id)
                 .and_then(|c| c.last_assistant_text.lock().unwrap().clone())
                 .filter(|text| !text.trim().is_empty());
-            let (status, message, error_code) = delegated_stop_outcome(&stop_reason, summary.is_some());
-            crate::delegation::set_status(&app, &task_id, status, Some(message), summary, error_code);
+            let (status, message, error_code) =
+                delegated_stop_outcome(&stop_reason, summary.is_some());
+            crate::delegation::set_status(
+                &app,
+                &task_id,
+                status,
+                Some(message),
+                summary,
+                error_code,
+            );
         }
-        Err(error) => crate::delegation::set_status(&app, &task_id, crate::delegation::DelegationStatus::Failed,
-            Some(error.clone()), None, Some("subagent_error".into())),
+        Err(error) => crate::delegation::set_status(
+            &app,
+            &task_id,
+            crate::delegation::DelegationStatus::Failed,
+            Some(error.clone()),
+            None,
+            Some("subagent_error".into()),
+        ),
     }
 }
 
@@ -3105,11 +3201,7 @@ fn delegated_stop_outcome(
     use crate::delegation::DelegationStatus;
 
     match stop_reason {
-        "end_turn" if has_summary => (
-            DelegationStatus::Completed,
-            "子代理已完成".into(),
-            None,
-        ),
+        "end_turn" if has_summary => (DelegationStatus::Completed, "子代理已完成".into(), None),
         "end_turn" => (
             DelegationStatus::Failed,
             "子代理未返回可显示的结果".into(),
@@ -3147,7 +3239,10 @@ fn delegated_stop_outcome(
 pub(crate) fn cancel_delegated_child(app: &AppHandle, child_session_id: &str) {
     if let Some(conn) = get_conn(child_session_id) {
         if let Some(acp_session_id) = conn.acp_session_id.lock().unwrap().clone() {
-            let _ = send_line(&conn, &json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": acp_session_id } }));
+            let _ = send_line(
+                &conn,
+                &json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": acp_session_id } }),
+            );
         }
         disconnect_conn(app, child_session_id, &conn, "delegation-cancel");
     }
@@ -3163,9 +3258,11 @@ pub async fn acp_connect(
 ) -> Result<StartResult, String> {
     let engine = AgentType::from_wire(&engine_id)
         .ok_or_else(|| format!("acp:-32602 未知引擎: {}", engine_id))?;
-    tauri::async_runtime::spawn_blocking(move || connect_inner(app, session_id, engine, ConnOwner::User))
-        .await
-        .map_err(|e| format!("acp 任务执行失败: {}", e))?
+    tauri::async_runtime::spawn_blocking(move || {
+        connect_inner(app, session_id, engine, ConnOwner::User)
+    })
+    .await
+    .map_err(|e| format!("acp 任务执行失败: {}", e))?
 }
 
 /// 断开某会话连接（杀该会话进程）：关 stdin → 等 ≤2s → kill 兜底。
@@ -3219,8 +3316,9 @@ pub async fn acp_probe_options(
     engine_id: Option<String>,
 ) -> Result<ProbeResult, String> {
     let engine = match engine_id.as_deref() {
-        Some(id) => AgentType::from_wire(id)
-            .ok_or_else(|| format!("acp:-32602 未知引擎: {}", id))?,
+        Some(id) => {
+            AgentType::from_wire(id).ok_or_else(|| format!("acp:-32602 未知引擎: {}", id))?
+        }
         None => AgentType::OpenCode,
     };
     tauri::async_runtime::spawn_blocking(move || probe_options_inner(&app, cwd, engine))
@@ -3238,8 +3336,9 @@ pub async fn agent_model_context_window(
     hint: Option<String>,
 ) -> Result<Option<u64>, String> {
     let engine = match engine_id.as_deref() {
-        Some(id) => AgentType::from_wire(id)
-            .ok_or_else(|| format!("acp:-32602 未知引擎: {}", id))?,
+        Some(id) => {
+            AgentType::from_wire(id).ok_or_else(|| format!("acp:-32602 未知引擎: {}", id))?
+        }
         None => AgentType::OpenCode,
     };
     tauri::async_runtime::spawn_blocking(move || {
@@ -3292,7 +3391,10 @@ fn session_load_params(
     with_session_meta(params, engine)
 }
 
-fn parse_session_result(result: &Value, fallback_id: Option<String>) -> Result<SessionResult, String> {
+fn parse_session_result(
+    result: &Value,
+    fallback_id: Option<String>,
+) -> Result<SessionResult, String> {
     let session_id = result
         .get("sessionId")
         .and_then(Value::as_str)
@@ -3312,7 +3414,11 @@ fn parse_session_result(result: &Value, fallback_id: Option<String>) -> Result<S
 /// 新建 ACP 会话（首调 7.6-8.9s → 30s 超时；mcpServers 为必填字段，传 []）。
 /// conn_id = 本地会话 id（定位该会话进程）；返回 agent-side sessionId。
 #[tauri::command]
-pub async fn acp_session_new(app: AppHandle, conn_id: String, cwd: String) -> Result<SessionResult, String> {
+pub async fn acp_session_new(
+    app: AppHandle,
+    conn_id: String,
+    cwd: String,
+) -> Result<SessionResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let conn = require_conn(&conn_id)?;
         // cwd 必须存在（协议 §9 绝对路径）；tmpsession 目录首次使用时自动创建
@@ -3322,7 +3428,7 @@ pub async fn acp_session_new(app: AppHandle, conn_id: String, cwd: String) -> Re
         let params = session_new_params(
             conn.protocol(),
             cwd,
-            mcp_servers_for(&app, &conn_id, conn.engine),
+            mcp_servers_for(&app, &conn_id, conn.engine, conn.owner == ConnOwner::User),
             conn.engine,
         );
         let result = rpc_call(&conn, "session/new", params)?;
@@ -3354,7 +3460,7 @@ pub async fn acp_session_load(
             conn.protocol(),
             acp_session_id,
             cwd,
-            mcp_servers_for(&app, &conn_id, conn.engine),
+            mcp_servers_for(&app, &conn_id, conn.engine, conn.owner == ConnOwner::User),
             conn.engine,
         );
         let result = rpc_call(&conn, method, params)?;
@@ -3383,12 +3489,7 @@ pub async fn acp_prompt(
     tauri::async_runtime::spawn_blocking(move || {
         let conn = require_conn(&conn_id)?;
         touch_activity(&conn);
-        let result = send_prompt(
-            &conn,
-            &session_id,
-            &text,
-            images.as_deref().unwrap_or(&[]),
-        )?;
+        let result = send_prompt(&conn, &session_id, &text, images.as_deref().unwrap_or(&[]))?;
         touch_activity(&conn);
         Ok(result)
     })
@@ -3401,6 +3502,7 @@ pub async fn acp_prompt(
 #[tauri::command]
 pub fn acp_cancel(app: AppHandle, conn_id: String, session_id: String) -> Result<(), String> {
     let conn = require_conn(&conn_id)?;
+    image_tools::revoke(&conn_id);
     // “停止”父会话的当前轮次也必须止住直属 child；仅在断连时取消会留下
     // 后台子代理继续改动文件，违背父会话取消的生命周期契约。
     crate::delegation::cancel_children(&app, &conn_id);
@@ -3566,8 +3668,13 @@ pub fn acp_respond_permission(
 ) -> Result<(), String> {
     let conn = require_conn(&conn_id)?;
     touch_activity(&conn);
+    if request_id.starts_with("image:") {
+        return image_tools::respond(&conn_id, &request_id, option_id.as_deref());
+    }
     let result = respond_permission_inner(&conn, &request_id, option_id.as_deref());
-    if result.is_ok() { crate::delegation::mark_child_running(&app, &conn_id); }
+    if result.is_ok() {
+        crate::delegation::mark_child_running(&app, &conn_id);
+    }
     result
 }
 
@@ -3578,16 +3685,16 @@ fn respond_permission_inner(
 ) -> Result<(), String> {
     let entry = conn.pending_perm.lock().unwrap().remove(request_id);
     let Some((rpc_id, _session_id)) = entry else {
-        return Err(format!(
-            "acp:-32002 权限请求不存在或已答复: {}",
-            request_id
-        ));
+        return Err(format!("acp:-32002 权限请求不存在或已答复: {}", request_id));
     };
     let outcome = match option_id {
         Some(o) => json!({ "outcome": { "outcome": "selected", "optionId": o } }),
         None => json!({ "outcome": { "outcome": "cancelled" } }),
     };
-    eprintln!("[acp] respond permission requestId={request_id} optionId={:?}", option_id);
+    eprintln!(
+        "[acp] respond permission requestId={request_id} optionId={:?}",
+        option_id
+    );
     send_line(
         conn,
         &json!({ "jsonrpc": "2.0", "id": rpc_id, "result": outcome }),
@@ -3650,7 +3757,9 @@ pub fn acp_answer_elicitation(
             Ok(())
         }
     };
-    if result.is_ok() { crate::delegation::mark_child_running(&app, &conn_id); }
+    if result.is_ok() {
+        crate::delegation::mark_child_running(&app, &conn_id);
+    }
     result
 }
 
@@ -3806,7 +3915,7 @@ fn run_headless_turn(
     connect_inner(app.clone(), conn_id.clone(), engine, ConnOwner::Automation)?;
     let conn = require_conn(&conn_id)?;
     let mcp_servers = match mcp_mode {
-        HeadlessMcp::Automation => mcp_servers_for(&app, &conn_id, engine),
+        HeadlessMcp::Automation => mcp_servers_for(&app, &conn_id, engine, false),
         HeadlessMcp::Knowledge => mcp_servers_for_knowledge(&app, &conn_id, engine),
     };
 
@@ -3821,7 +3930,8 @@ fn run_headless_turn(
     // 否则 prd R7 的「用 acp_session_load 回放」无从谈起（settle 时才写太晚）。
     // 失败不影响这轮运行，只丢一条可回放线索。
     if let Some(run_id) = attach_run_id {
-        if let Err(e) = crate::automation::service::attach_run_session(run_id, &session.session_id) {
+        if let Err(e) = crate::automation::service::attach_run_session(run_id, &session.session_id)
+        {
             eprintln!("[acp] automation run {} 登记 sessionId 失败: {}", run_id, e);
         }
     }
@@ -3829,7 +3939,8 @@ fn run_headless_turn(
     // 模型 / 思考强度：best-effort，agent 不认就保持默认，不阻断这轮运行
     let protocol = conn.protocol();
     if let Some(model) = model_id.filter(|m| !m.trim().is_empty()) {
-        if let Ok(params) = set_config_params(protocol, &session.session_id, "model", &json!(model)) {
+        if let Ok(params) = set_config_params(protocol, &session.session_id, "model", &json!(model))
+        {
             let _ = rpc_call(&conn, "session/set_config_option", params);
         }
     }
@@ -3941,7 +4052,10 @@ mod tests {
     fn initialize_version_parse() {
         assert_eq!(initialize_version(&json!({"protocolVersion": 2})), Some(2));
         assert_eq!(initialize_version(&json!({"protocolVersion": 1})), Some(1));
-        assert_eq!(initialize_version(&json!({"protocolVersion": "2"})), Some(2));
+        assert_eq!(
+            initialize_version(&json!({"protocolVersion": "2"})),
+            Some(2)
+        );
         assert_eq!(initialize_version(&json!({})), None);
     }
 
@@ -4076,8 +4190,7 @@ mod tests {
     fn normalize_agent_message_delta_dedupes_by_message_id() {
         let mut store: HashMap<String, String> = HashMap::new();
         let first = text_blocks(&["hello"]);
-        let out = agent_upsert_delta(&mut store, "agent", "m1", Some(&first))
-            .expect("首次全文");
+        let out = agent_upsert_delta(&mut store, "agent", "m1", Some(&first)).expect("首次全文");
         assert_eq!(
             out.get("sessionUpdate").and_then(Value::as_str),
             Some("agent_message_chunk")
@@ -4091,8 +4204,8 @@ mod tests {
 
         // 前缀扩展 → 只发后缀
         let second = text_blocks(&["hello", " world"]);
-        let out = agent_upsert_delta(&mut store, "agent", "m1", Some(&second))
-            .expect("前缀只发增量");
+        let out =
+            agent_upsert_delta(&mut store, "agent", "m1", Some(&second)).expect("前缀只发增量");
         assert_eq!(
             out.get("content")
                 .and_then(|c| c.get("text"))
@@ -4155,7 +4268,10 @@ mod tests {
         assert_eq!(tool_call.get("toolCallId"), Some(&json!("perm-9")));
         assert_eq!(tool_call.get("kind"), Some(&json!("execute")));
         assert_eq!(tool_call.get("status"), Some(&json!("pending")));
-        assert_eq!(tool_call.pointer("/rawInput/command"), Some(&json!("ls -la")));
+        assert_eq!(
+            tool_call.pointer("/rawInput/command"),
+            Some(&json!("ls -la"))
+        );
         assert_eq!(tool_call.pointer("/rawInput/cwd"), Some(&json!("/tmp")));
 
         // 无 subject → title 合成
@@ -4210,8 +4326,14 @@ mod tests {
 
     #[test]
     fn capacity_suffix_parses_units() {
-        assert_eq!(parse_model_capacity_suffix("qwen3.8-max-0902[1M]"), Some(1_000_000));
-        assert_eq!(parse_model_capacity_suffix("deepseek-v4.1-flash[1m]"), Some(1_000_000));
+        assert_eq!(
+            parse_model_capacity_suffix("qwen3.8-max-0902[1M]"),
+            Some(1_000_000)
+        );
+        assert_eq!(
+            parse_model_capacity_suffix("deepseek-v4.1-flash[1m]"),
+            Some(1_000_000)
+        );
         assert_eq!(parse_model_capacity_suffix("foo[500k]"), Some(500_000));
         assert_eq!(parse_model_capacity_suffix("foo[1.5m]"), Some(1_500_000));
         assert_eq!(parse_model_capacity_suffix("foo[1M] "), Some(1_000_000));
@@ -4226,12 +4348,30 @@ mod tests {
             infer_context_window_from_model("deepseek-v4.1-flash[1M]"),
             Some(1_000_000)
         );
-        assert_eq!(infer_context_window_from_model("claude-fable-1"), Some(1_000_000));
-        assert_eq!(infer_context_window_from_model("claude-opus-4-7"), Some(1_000_000));
-        assert_eq!(infer_context_window_from_model("claude-opus-4-6-1m"), Some(1_000_000));
-        assert_eq!(infer_context_window_from_model("claude-sonnet-5"), Some(1_000_000));
-        assert_eq!(infer_context_window_from_model("claude-sonnet-4-6"), Some(200_000));
-        assert_eq!(infer_context_window_from_model("claude-opus-4-6"), Some(200_000));
+        assert_eq!(
+            infer_context_window_from_model("claude-fable-1"),
+            Some(1_000_000)
+        );
+        assert_eq!(
+            infer_context_window_from_model("claude-opus-4-7"),
+            Some(1_000_000)
+        );
+        assert_eq!(
+            infer_context_window_from_model("claude-opus-4-6-1m"),
+            Some(1_000_000)
+        );
+        assert_eq!(
+            infer_context_window_from_model("claude-sonnet-5"),
+            Some(1_000_000)
+        );
+        assert_eq!(
+            infer_context_window_from_model("claude-sonnet-4-6"),
+            Some(200_000)
+        );
+        assert_eq!(
+            infer_context_window_from_model("claude-opus-4-6"),
+            Some(200_000)
+        );
         assert_eq!(
             infer_context_window_from_model("claude-opus-4-6-10m-preview"),
             Some(200_000)
@@ -4241,9 +4381,15 @@ mod tests {
 
     #[test]
     fn context_hint_text_sniffs_capacity() {
-        assert_eq!(parse_context_hint_text("Custom Opus model (1M context)"), Some(1_000_000));
+        assert_eq!(
+            parse_context_hint_text("Custom Opus model (1M context)"),
+            Some(1_000_000)
+        );
         assert_eq!(parse_context_hint_text("foo [500k]"), Some(500_000));
-        assert_eq!(parse_context_hint_text("window 1,000,000 tokens"), Some(1_000_000));
+        assert_eq!(
+            parse_context_hint_text("window 1,000,000 tokens"),
+            Some(1_000_000)
+        );
         assert_eq!(parse_context_hint_text("128000 ctx"), Some(128_000));
         assert_eq!(parse_context_hint_text("Custom Haiku model"), None);
         assert_eq!(parse_context_hint_text("qwen3.8-max-0902"), None);
@@ -4291,7 +4437,10 @@ mod tests {
             ),
             Some(1_000_000)
         );
-        assert_eq!(model_context_window_inner("", "m", AgentType::ClaudeCode, None), None);
+        assert_eq!(
+            model_context_window_inner("", "m", AgentType::ClaudeCode, None),
+            None
+        );
     }
 
     #[test]
@@ -4335,7 +4484,8 @@ mod tests {
         let text = render_answer_text(&qs, &[("answer".to_string(), vec!["prod".to_string()])]);
         assert_eq!(text, "部署到哪个环境？：prod");
         // 多选顿号连接
-        let multi = render_answer_text(&qs, &[("answer".to_string(), vec!["a".into(), "b".into()])]);
+        let multi =
+            render_answer_text(&qs, &[("answer".to_string(), vec!["a".into(), "b".into()])]);
         assert_eq!(multi, "部署到哪个环境？：a、b");
         // 空答案
         assert_eq!(
@@ -4350,7 +4500,10 @@ mod tests {
         assert_eq!(inject_raw_input_start_line(&Value::Null), Value::Null);
         assert_eq!(inject_raw_input_start_line(&json!(42)), json!(42));
         assert_eq!(inject_raw_input_start_line(&json!(true)), json!(true));
-        assert_eq!(inject_raw_input_start_line(&json!("plain text")), json!("plain text"));
+        assert_eq!(
+            inject_raw_input_start_line(&json!("plain text")),
+            json!("plain text")
+        );
         assert_eq!(inject_raw_input_start_line(&json!([1, 2])), json!([1, 2]));
     }
 
@@ -4412,17 +4565,24 @@ mod tests {
         );
         // agent→client request：两者都有
         assert_eq!(
-            classify(&json!({"jsonrpc":"2.0","id":3,"method":"session/request_permission","params":{}})),
+            classify(
+                &json!({"jsonrpc":"2.0","id":3,"method":"session/request_permission","params":{}})
+            ),
             Route::Request(json!(3), "session/request_permission".into())
         );
         // 字符串 id 的 request 也必须原样保留（响应回显）
         assert_eq!(
-            classify(&json!({"jsonrpc":"2.0","id":"abc","method":"session/request_permission","params":{}})),
+            classify(
+                &json!({"jsonrpc":"2.0","id":"abc","method":"session/request_permission","params":{}})
+            ),
             Route::Request(json!("abc"), "session/request_permission".into())
         );
         assert_eq!(classify(&json!({"jsonrpc":"2.0"})), Route::Unknown);
         // id:null 的异常消息按 Unknown 丢弃，不误路由为 response
-        assert_eq!(classify(&json!({"jsonrpc":"2.0","id":null,"result":{}})), Route::Unknown);
+        assert_eq!(
+            classify(&json!({"jsonrpc":"2.0","id":null,"result":{}})),
+            Route::Unknown
+        );
     }
 
     #[test]
@@ -4575,7 +4735,11 @@ mod tests {
             "",
         )
         .expect_err("NotInstalled 应返回 Err");
-        assert!(err.contains("npm i -g @agentclientprotocol/codex-acp"), "err={}", err);
+        assert!(
+            err.contains("npm i -g @agentclientprotocol/codex-acp"),
+            "err={}",
+            err
+        );
     }
 
     #[test]
@@ -4602,7 +4766,10 @@ mod tests {
                 { "id": "model", "currentValue": "opencode/gpt" }
             ]
         });
-        assert_eq!(detect_config_rejection(&result, "model", "opencode/gpt"), None);
+        assert_eq!(
+            detect_config_rejection(&result, "model", "opencode/gpt"),
+            None
+        );
     }
 
     #[test]
