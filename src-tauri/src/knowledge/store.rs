@@ -223,6 +223,102 @@ pub(crate) fn scan_wiki_pages(root: &Path) -> WikiScanResult {    let base = wik
     result
 }
 
+/// wiki 全文检索的一行命中。
+#[derive(Debug, Clone)]
+pub(crate) struct WikiSearchHit {
+    /// 相对 wiki/ 的路径（posix 分隔）。
+    pub path: String,
+    /// 1 起始的行号（按文件原样计数，含 frontmatter 行）。
+    pub line: usize,
+    pub text: String,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct WikiSearch {
+    pub hits: Vec<WikiSearchHit>,
+    /// 已统计到的命中行数；`partial` 为 true 时只是下界。
+    pub total: usize,
+    /// 命中足够后提前结束扫描（页数很多时避免每次检索都读完整库）。
+    pub partial: bool,
+    /// 实际参与检索的页数（已排除 orphan 与读取失败）。
+    pub files: usize,
+}
+
+/// 单条命中展示的最大字符数。
+const HIT_TEXT_CHARS: usize = 240;
+
+/// 在 `wiki/**/*.md` 里按子串检索（默认忽略大小写）。
+///
+/// 只返回从 `offset` 开始的 `limit` 条命中，`total` 是命中行数；凑够
+/// `offset + limit + 1` 条后停止扫描并把 `total` 标成下界（`partial`）。
+pub(crate) fn search_wiki(
+    root: &Path,
+    query: &str,
+    limit: usize,
+    offset: usize,
+    case_sensitive: bool,
+) -> WikiSearch {
+    let base = wiki_dir(root);
+    let needle = if case_sensitive {
+        query.to_string()
+    } else {
+        query.to_lowercase()
+    };
+    let mut result = WikiSearch::default();
+    'files: for file in walk_files(&base) {
+        if file.extension().and_then(|ext| ext.to_str()) != Some("md") {
+            continue;
+        }
+        let Ok(relative) = file.strip_prefix(&base) else {
+            continue;
+        };
+        let path = to_posix(relative);
+        let Ok(content) = fs::read_to_string(&file) else {
+            continue;
+        };
+        // orphan 页不参与检索（与 kb_filter_by_tags 保持一致）。
+        if let Ok((frontmatter, _)) = parse_page(&content) {
+            if frontmatter.orphaned_at.is_some() {
+                continue;
+            }
+        }
+        result.files += 1;
+        for (index, line) in content.lines().enumerate() {
+            let matched = if case_sensitive {
+                line.contains(&needle)
+            } else {
+                line.to_lowercase().contains(&needle)
+            };
+            if !matched {
+                continue;
+            }
+            result.total += 1;
+            if result.total > offset && result.hits.len() < limit {
+                result.hits.push(WikiSearchHit {
+                    path: path.clone(),
+                    line: index + 1,
+                    text: truncate_chars(line.trim(), HIT_TEXT_CHARS),
+                });
+            }
+            if result.hits.len() >= limit && result.total > offset + limit {
+                result.partial = true;
+                break 'files;
+            }
+        }
+    }
+    result
+}
+
+/// 截到 `max` 个字符（超出补省略号）。
+fn truncate_chars(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let mut out: String = text.chars().take(max).collect();
+    out.push('…');
+    out
+}
+
 // ---------- wiki 写删 ----------
 
 pub(crate) fn write_wiki_page(
@@ -549,6 +645,61 @@ mod tests {
         let scan = scan_wiki_pages(&root);
         assert!(scan.pages.is_empty());
         assert_eq!(scan.errors.len(), 1);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn search_wiki_matches_lines_and_skips_orphans() {
+        let root = tmp_root("search");
+        ensure_dirs(&root).unwrap();
+        let body = "第一行\nJWT 刷新令牌\n第三行";
+        write_wiki_page(&root, "认证/JWT.md", &fm("p1", "default_kb/a.md"), body).unwrap();
+        write_wiki_page(
+            &root,
+            "归档/旧页.md",
+            &fm("p2", "default_kb/b.md"),
+            "普通内容",
+        )
+        .unwrap();
+        let mut orphan = fm("p3", "default_kb/c.md");
+        orphan.orphaned_at = Some("t1".into());
+        write_wiki_page(&root, "归档/孤立.md", &orphan, "jwt 孤立页").unwrap();
+
+        let found = search_wiki(&root, "jwt", 20, 0, false);
+        assert_eq!(found.total, 1, "orphan page must be skipped");
+        assert_eq!(found.files, 2);
+        assert!(!found.partial);
+        assert_eq!(found.hits[0].path, "认证/JWT.md");
+        let content = read_wiki_page(&root, "认证/JWT.md").unwrap();
+        let expected_line = content
+            .lines()
+            .position(|line| line.contains("JWT 刷新令牌"))
+            .unwrap()
+            + 1;
+        assert_eq!(found.hits[0].line, expected_line);
+        assert!(found.hits[0].text.contains("刷新令牌"));
+
+        // 大小写敏感时不命中大写 JWT。
+        assert_eq!(search_wiki(&root, "jwt", 20, 0, true).total, 0);
+        assert_eq!(search_wiki(&root, "JWT", 20, 0, true).total, 1);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn search_wiki_pages_hits_and_reports_partial_total() {
+        let root = tmp_root("search-window");
+        ensure_dirs(&root).unwrap();
+        let body = (1..=5)
+            .map(|n| format!("命中 line {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        write_wiki_page(&root, "a.md", &fm("p1", "default_kb/a.md"), &body).unwrap();
+
+        let page = search_wiki(&root, "命中", 2, 1, false);
+        assert_eq!(page.hits.len(), 2);
+        assert_eq!(page.hits[0].text, "命中 line 2");
+        assert!(page.partial, "more hits exist beyond the window");
+        assert_eq!(page.total, 4);
         let _ = fs::remove_dir_all(&root);
     }
 

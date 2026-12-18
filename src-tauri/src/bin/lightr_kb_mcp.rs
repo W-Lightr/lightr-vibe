@@ -1,6 +1,7 @@
 //! `lightr-kb-mcp` — 伴生 stdio MCP server（知识库加工会话专用）。
 //!
-//! 只暴露三个工具：`kb_write_page` / `kb_filter_by_tags` / `kb_list_available_tags`。
+//! 只暴露检索与写页工具：`kb_write_page`（仅加工会话）/ `kb_read_source` /
+//! `kb_read_page` / `kb_search` / `kb_filter_by_tags` / `kb_list_available_tags`。
 //! 本进程只做透传：MCP 握手 + 回环 socket 往返，不依赖主 crate 类型（std-only）。
 //!
 //! 用法（由主进程注入 `session/new.mcpServers` 的 args）：
@@ -96,7 +97,11 @@ fn handle_line(message: &serde_json::Value, args: &Args) -> Option<serde_json::V
             let name = params.get("name").and_then(|value| value.as_str()).unwrap_or("");
             let allowed = matches!(
                 name,
-                "kb_read_source" | "kb_filter_by_tags" | "kb_list_available_tags"
+                "kb_read_source"
+                    | "kb_read_page"
+                    | "kb_search"
+                    | "kb_filter_by_tags"
+                    | "kb_list_available_tags"
             ) || (args.write_tools && name == "kb_write_page");
             if !allowed {
                 return Some(err(&id, -32602, &format!("unknown tool: {name}")));
@@ -205,14 +210,43 @@ fn tool_defs(write_tools: bool) -> Vec<serde_json::Value> {
         }
     }));
     tools.push(serde_json::json!({
+        "name": "kb_read_page",
+        "description": "Read one wiki page (path relative to wiki/, e.g. \"产品/计费.md\"), including its frontmatter. Text is returned in character slices; use offset/length to page through long pages instead of reading them whole. Check `has_more` before continuing.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["path"],
+            "properties": {
+                "path": { "type": "string", "description": "Wiki page path relative to wiki/, with .md extension." },
+                "offset": { "type": "integer", "minimum": 0, "description": "Starting character offset (default 0)." },
+                "length": { "type": "integer", "minimum": 1, "maximum": 50000, "description": "Maximum characters to return (default 20000, max 50000)." }
+            }
+        }
+    }));
+    tools.push(serde_json::json!({
+        "name": "kb_search",
+        "description": "Full-text search over wiki page content (case-insensitive by default). Returns `absolute-path:line — text` for each hit, paged with limit/offset. Use this when you know a keyword but not the tags, or when the knowledge base has many pages; then call kb_read_page to read the whole page.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["query"],
+            "properties": {
+                "query": { "type": "string", "description": "Substring to look for, e.g. \"refresh token\"." },
+                "limit": { "type": "integer", "minimum": 1, "maximum": 200, "description": "Maximum hits to return (default 20)." },
+                "offset": { "type": "integer", "minimum": 0, "description": "Hits to skip, for paging (default 0)." },
+                "case_sensitive": { "type": "boolean", "description": "Match case exactly (default false)." }
+            }
+        }
+    }));
+    tools.push(serde_json::json!({
         "name": "kb_filter_by_tags",
-        "description": "Filter knowledge base wiki pages by tags using set algebra. all = must contain ALL (AND); any = must contain AT LEAST ONE (OR); none = must contain NONE (NOT). The three clauses combine with AND. Orphaned pages are excluded. Returns each matched page's id, absolute path, title and summary so you can read it directly. This is a shortcut, not the only retrieval path: also read indexes/INDEX.md, grep wiki/ full text, or follow [[page-id]] links.",
+        "description": "Filter knowledge base wiki pages by tags using set algebra. all = must contain ALL (AND); any = must contain AT LEAST ONE (OR); none = must contain NONE (NOT). The three clauses combine with AND. Orphaned pages are excluded. Returns each matched page's id, absolute path, title and summary so you can read it directly; results are paged with limit/offset, and the total matched count is reported. This is a shortcut, not the only retrieval path: also use kb_search for full text, read indexes/INDEX.md, or follow [[page-id]] links.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "all": { "type": "array", "items": { "type": "string" }, "description": "Intersection: page must contain ALL of these tags." },
                 "any": { "type": "array", "items": { "type": "string" }, "description": "Union: page must contain AT LEAST ONE of these tags." },
-                "none": { "type": "array", "items": { "type": "string" }, "description": "Complement: page must contain NONE of these tags." }
+                "none": { "type": "array", "items": { "type": "string" }, "description": "Complement: page must contain NONE of these tags." },
+                "limit": { "type": "integer", "minimum": 1, "maximum": 200, "description": "Maximum pages to list (default 20)." },
+                "offset": { "type": "integer", "minimum": 0, "description": "Pages to skip, for paging (default 0)." }
             }
         }
     }));

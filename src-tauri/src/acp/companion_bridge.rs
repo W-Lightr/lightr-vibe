@@ -19,7 +19,8 @@ use tauri::AppHandle;
 pub enum CompanionKind {
     Ask,
     Browser,
-    /// 知识库加工会话：`kb_write_page` / `kb_filter_by_tags` / `kb_list_available_tags`。
+    /// 知识库加工/检索会话：`kb_write_page` / `kb_read_source` / `kb_read_page` /
+    /// `kb_search` / `kb_filter_by_tags` / `kb_list_available_tags`。
     Knowledge,
     /// Office 文档：`office_get_document` / `office_apply_ops`。
     Office,
@@ -222,9 +223,12 @@ fn classify(wire_kind: &str) -> Option<(CompanionKind, Dispatch)> {
         | "browser_press_key"
         | "browser_select_option"
         | "browser_eval" => Some((CompanionKind::Browser, Dispatch::Browser)),
-        "kb_write_page" | "kb_read_source" | "kb_filter_by_tags" | "kb_list_available_tags" => {
-            Some((CompanionKind::Knowledge, Dispatch::Knowledge))
-        }
+        "kb_write_page"
+        | "kb_read_source"
+        | "kb_read_page"
+        | "kb_search"
+        | "kb_filter_by_tags"
+        | "kb_list_available_tags" => Some((CompanionKind::Knowledge, Dispatch::Knowledge)),
         "office_get_document"
         | "office_apply_ops"
         | "slide_get"
