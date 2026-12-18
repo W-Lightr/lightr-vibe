@@ -22,7 +22,7 @@ export interface WorkbenchTool {
 // Give a tool a navigation target when its workspace is ready. Both views use this list.
 export const tools: WorkbenchTool[] = [
   { id: 'office', name: '文档创作', summary: '文档、表格与演示', category: '效率', icon: FileText, color: '#326ac4', artwork: officeArt, target: 'office' },
-  { id: 'image', name: 'AI 生图', summary: '文字生成插画与海报', category: '图像', icon: Image, color: '#7856b5', artwork: imageArt },
+  { id: 'image', name: 'AI 生图', summary: '文生图、参考图编辑与生图广场', category: '图像', icon: Image, color: '#7856b5', artwork: imageArt, target: 'image' },
   { id: 'video', name: 'AI 生视频', summary: '文字或图片生成视频', category: '视频', icon: Video, color: '#bb486f', artwork: videoArt },
   { id: 'tts', name: '语音合成', summary: 'TTS 文本转语音与配音', category: '声音', icon: AudioLines, color: '#187d76' },
   { id: 'stt', name: '语音转文字', summary: '录音转写与会议记录', category: '声音', icon: Mic, color: '#aa5b33' },

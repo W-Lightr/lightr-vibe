@@ -28,6 +28,8 @@ export const ANSWER_PART_TYPES: ReadonlySet<ContentPart['type']> = new Set<Answe
 
 /** 该分区是否属于「回答」（尾部可见），否则属于「过程」（可折叠） */
 export function isAnswerPart(part: ContentPart): boolean {
+  if (part.type === 'tool-call') return Boolean(part.artworks?.length)
+  if (part.type === 'tool-group') return part.items.some((item) => item.artworks?.length)
   return ANSWER_PART_TYPES.has(part.type)
 }
 
@@ -107,6 +109,7 @@ function toToolPart(tc: NonNullable<Message['toolCalls']>[number]): ToolCallPart
     result: tc.result,
     status: tc.status,
     paths: tc.paths,
+    artworks: tc.artworks,
   }
 }
 

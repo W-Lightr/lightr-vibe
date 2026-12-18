@@ -47,6 +47,14 @@ const router = createRouter({
       component: () => import('../views/ToolsView.vue'),
     },
     {
+      path: '/image', name: 'image',
+      component: () => import('../views/image/ImageView.vue').then((m) => m.default),
+    },
+    {
+      path: '/image-window', name: 'image-window',
+      component: () => import('../views/image/ImageView.vue').then((m) => m.default),
+    },
+    {
       path: '/todo',
       component: () => import('../layouts/WorkspaceShell.vue'),
       children: [{ path: '', name: 'todo', component: () => import('../views/todo/WorklogView.vue') }],

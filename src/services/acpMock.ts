@@ -12,8 +12,9 @@ import type {
   AcpStatusEvent,
 } from '../types/acp'
 import { createId } from '../utils/id'
-import { dispatchPermission, dispatchUpdate } from './acpEvents'
+import { dispatchImageResult, dispatchPermission, dispatchUpdate } from './acpEvents'
 import { conversationService } from './conversationService'
+import { createAgentDemoArtwork } from './imageStudioMock'
 
 /** mock 会话级配置项（对应 probe §2 实测形态：model + mode select） */
 function mockConfigOptions(): AcpConfigOption[] {
@@ -177,6 +178,7 @@ export const acpMock = {
     activeControllers.set(connId, controller)
     let outputTokens = 0
     let permissionTriggered = false
+    const isImage = /image/i.test(text)
     const isWrite = text.includes('写')
     // 只贴图不打字时给 mock 一个可读的回复种子（真实引擎拿到的是纯图片块）
     const replySeed = text.trim() || (images?.length ? '（图片消息）' : '')
@@ -303,6 +305,32 @@ export const acpMock = {
               break
             }
             case 'tool-end':
+              if (isImage) {
+                const art = createAgentDemoArtwork(replySeed)
+                const receipt = {
+                  taskId: `image:${event.toolCallId}`,
+                  jobId: art.id,
+                  status: 'succeeded',
+                  model: 'mock-image',
+                  prompt: replySeed,
+                  images: [{ id: art.id, path: art.path }],
+                }
+                dispatchUpdate({
+                  connId,
+                  sessionId,
+                  update: {
+                    sessionUpdate: 'tool_call_update',
+                    toolCallId: event.toolCallId,
+                    title: 'lightr-image: image_generate',
+                    kind: 'other',
+                    rawInput: { prompt: replySeed },
+                    status: 'completed',
+                    content: [{ type: 'content', content: { type: 'text', text: JSON.stringify(receipt) } }],
+                  },
+                })
+                dispatchImageResult({ connId, ...receipt })
+                break
+              }
               dispatchUpdate({
                 connId,
                 sessionId,

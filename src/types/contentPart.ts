@@ -8,6 +8,8 @@
 // delegation / goal / background / plan / compaction 等十几种，本仓库没有那些
 // 子系统，搬过来只会是死代码。
 
+import type { ArtworkRef } from './imageStudio'
+
 /** 回答类分区：这些出现在尾部时构成「最终回答」，永远可见 */
 export type AnswerPartType = 'text' | 'turn-error'
 
@@ -40,6 +42,8 @@ export interface ToolCallPartData {
   status: 'running' | 'done' | 'error'
   /** 涉及的文件路径（ACP locations） */
   paths?: string[]
+  /** 生图工具产出的本地作品引用 */
+  artworks?: ArtworkRef[]
 }
 
 export interface TurnErrorPart {

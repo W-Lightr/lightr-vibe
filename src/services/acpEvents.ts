@@ -4,6 +4,7 @@
 
 import type {
   AcpConfigRejectedEvent,
+  AcpImageResultEvent,
   AcpPermissionEvent,
   AcpQuestionEvent,
   AcpStatusEvent,
@@ -16,6 +17,7 @@ type PermissionHandler = (event: AcpPermissionEvent) => void
 type QuestionHandler = (event: AcpQuestionEvent) => void
 type StatusHandler = (event: AcpStatusEvent) => void
 type ConfigRejectedHandler = (event: AcpConfigRejectedEvent) => void
+type ImageResultHandler = (event: AcpImageResultEvent) => void
 type DelegationStartedHandler = (event: DelegationStartedEvent) => void
 type DelegationUpdatedHandler = (event: DelegationRecord) => void
 
@@ -24,6 +26,7 @@ const permissionHandlers = new Set<PermissionHandler>()
 const questionHandlers = new Set<QuestionHandler>()
 const statusHandlers = new Set<StatusHandler>()
 const configRejectedHandlers = new Set<ConfigRejectedHandler>()
+const imageResultHandlers = new Set<ImageResultHandler>()
 const delegationStartedHandlers = new Set<DelegationStartedHandler>()
 const delegationUpdatedHandlers = new Set<DelegationUpdatedHandler>()
 
@@ -47,6 +50,10 @@ export function dispatchStatus(event: AcpStatusEvent): void {
 /** 分发「配置被 agent 调整」事件（Rust 比对产生，非 wire 种类） */
 export function dispatchConfigRejected(event: AcpConfigRejectedEvent): void {
   for (const h of configRejectedHandlers) h(event)
+}
+
+export function dispatchImageResult(event: AcpImageResultEvent): void {
+  for (const h of imageResultHandlers) h(event)
 }
 
 export function dispatchDelegationStarted(event: DelegationStartedEvent): void {
@@ -85,6 +92,11 @@ export function onStatus(handler: StatusHandler): () => void {
 export function onConfigRejected(handler: ConfigRejectedHandler): () => void {
   configRejectedHandlers.add(handler)
   return () => configRejectedHandlers.delete(handler)
+}
+
+export function onImageResult(handler: ImageResultHandler): () => void {
+  imageResultHandlers.add(handler)
+  return () => imageResultHandlers.delete(handler)
 }
 
 export function onDelegationStarted(handler: DelegationStartedHandler): () => void {

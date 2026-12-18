@@ -10,6 +10,7 @@ import { ref } from 'vue'
 import type {
   AcpConfigOption,
   AcpConfigRejectedEvent,
+  AcpImageResultEvent,
   AcpPlanEntry,
   AcpProcessStatus,
   AcpToolCallEvent,
@@ -21,8 +22,9 @@ import type {
 import type { ExecutionMode, MessageErrorKind, MessageImage, MessageReference, ToolCall } from '../types/session'
 import type { EngineWire } from '../types/engine'
 import { DEFAULT_ENGINE_WIRE } from '../types/engine'
+import type { ArtworkRef } from '../types/imageStudio'
 import { acpService } from '../services/acpService'
-import { onUpdate, onStatus, onConfigRejected } from '../services/acpEvents'
+import { onConfigRejected, onImageResult, onStatus, onUpdate } from '../services/acpEvents'
 import { lightrAgentService } from '../services/lightrAgentService'
 import { useSessionStore } from '../stores/session'
 import { useWorkspaceStore } from '../stores/workspace'
@@ -50,10 +52,118 @@ const replayingAcpSessions = new Set<string>()
  * 键含 connId：每会话独立进程（design §8.1），若两个会话的 agent 偶发相同 toolCallId，
  * 也不会跨会话改写彼此的宿主消息（严格按 connId 路由，invariant 1）。 */
 const toolCallHosts = new Map<string, { sessionId: string; hostId: string }>()
+const pendingImageResults = new Map<string, AcpImageResultEvent[]>()
 
 /** toolCallHosts 的复合键：connId（本地会话 id）+ agent 侧 toolCallId */
 function toolHostKey(sessionId: string, toolCallId: string): string {
   return `${sessionId}:${toolCallId}`
+}
+
+function isImageGenerateTool(name: string): boolean {
+  return /(?:^|[:_\s.-])image_generate(?:$|[\s·:.-])/i.test(name)
+}
+
+function artworkRefs(images: { id: string }[] | undefined): ArtworkRef[] {
+  const seen = new Set<string>()
+  const refs: ArtworkRef[] = []
+  for (const image of images ?? []) {
+    const id = image.id?.trim()
+    if (!id || id.length > 128 || seen.has(id)) continue
+    seen.add(id)
+    refs.push({ id })
+  }
+  return refs
+}
+
+function mergeArtworks(current: ArtworkRef[] | undefined, incoming: ArtworkRef[]): ArtworkRef[] {
+  return artworkRefs([...(current ?? []), ...incoming])
+}
+
+function imageArtworksFromResult(result: string | undefined): ArtworkRef[] {
+  if (!result?.trim()) return []
+  try {
+    let value: unknown = JSON.parse(result)
+    for (let depth = 0; depth < 3; depth += 1) {
+      if (!value || typeof value !== 'object') break
+      const record = value as Record<string, unknown>
+      if (Array.isArray(record.images)) {
+        return artworkRefs(record.images.flatMap((item) => {
+          if (!item || typeof item !== 'object') return []
+          const id = (item as Record<string, unknown>).id
+          return typeof id === 'string' ? [{ id }] : []
+        }))
+      }
+      value = record.structuredContent ?? record.result
+      if (typeof value === 'string') {
+        try {
+          value = JSON.parse(value)
+        } catch {
+          break
+        }
+      }
+    }
+  } catch {
+    return []
+  }
+  return []
+}
+
+function promptFromToolInput(input: string): string {
+  try {
+    const value: unknown = JSON.parse(input)
+    if (value && typeof value === 'object') {
+      const prompt = (value as Record<string, unknown>).prompt
+      return typeof prompt === 'string' ? prompt : ''
+    }
+  } catch {
+    // MCP 回执和参数摘要不保证总是 JSON。
+  }
+  return ''
+}
+
+function bindPendingImageResults(sessionId: string): void {
+  const pending = pendingImageResults.get(sessionId)
+  if (!pending?.length) return
+  const sessionStore = useSessionStore()
+  const remaining: AcpImageResultEvent[] = []
+  for (const event of pending) {
+    if (!bindImageResult(event, sessionStore)) remaining.push(event)
+  }
+  if (remaining.length) pendingImageResults.set(sessionId, remaining)
+  else pendingImageResults.delete(sessionId)
+}
+
+function bindImageResult(
+  event: AcpImageResultEvent,
+  sessionStore = useSessionStore(),
+): boolean {
+  const images = artworkRefs(event.images)
+  if (!images.length) return true
+  const session = sessionStore.get(event.connId)
+  if (!session) return false
+  const tools = session.messages
+    .flatMap((message) => (message.toolCalls ?? []).map((tool) => ({ message, tool })))
+    .reverse()
+    .filter(({ tool }) => isImageGenerateTool(tool.name) && !tool.artworks?.length)
+  const target = tools.find(({ tool }) => promptFromToolInput(tool.input) === event.prompt)
+    ?? tools.find(({ tool }) => tool.status === 'running')
+    ?? tools[0]
+  if (!target) return false
+  sessionStore.patchToolCall(event.connId, target.message.id, target.tool.id, {
+    artworks: images,
+  })
+  return true
+}
+
+function applyImageResult(event: AcpImageResultEvent): void {
+  if (!event.connId || !artworkRefs(event.images).length) return
+  const sessionStore = useSessionStore()
+  if (bindImageResult(event, sessionStore)) return
+  const existing = pendingImageResults.get(event.connId) ?? []
+  pendingImageResults.set(event.connId, [
+    ...existing.filter((item) => item.taskId !== event.taskId),
+    event,
+  ])
 }
 
 /** 当前 turn 的会话级状态（turnId 用于消息分组与停止标记） */
@@ -434,6 +544,7 @@ function ensureSubscribed(): void {
   updateSubscribed = true
 
   onUpdate((event: AcpUpdateEvent) => applyUpdate(event))
+  onImageResult((event: AcpImageResultEvent) => applyImageResult(event))
 
   onStatus((event) => {
     // 状态变更反映到该会话的健康条目（每会话独立，design §8.3）
@@ -656,6 +767,8 @@ function applyToolCall(sessionId: string, update: AcpToolCallEvent, turnId: stri
     }
     const result = flattenToolContent(update.content)
     if (result) tc.result = result
+    const artworks = imageArtworksFromResult(result)
+    if (artworks.length) tc.artworks = artworks
     const created = sessionStore.pushMessage(sessionId, {
       role: 'assistant',
       type: 'text',
@@ -665,16 +778,24 @@ function applyToolCall(sessionId: string, update: AcpToolCallEvent, turnId: stri
       toolCalls: [tc],
     })
     toolCallHosts.set(key, { sessionId, hostId: created.id })
+    bindPendingImageResults(sessionId)
     return
   }
 
   // tool_call_update：累积替换（probe §3：content 每次带全量，覆盖不 append）
   const patch: Partial<ToolCall> = {}
   if (update.title !== undefined) patch.name = update.title
+  if (update.kind !== undefined) patch.kind = update.kind
   if (update.rawInput !== undefined) patch.input = summarizeRawInput(update.rawInput)
   if (update.status !== undefined) patch.status = mapToolStatus(update.status)
   const content = flattenToolContent(update.content)
   if (content) patch.result = content
+  const incoming = imageArtworksFromResult(content)
+  if (incoming.length) {
+    const current = sessionStore.messageById(host.sessionId, host.hostId)
+      ?.toolCalls?.find((tool) => tool.id === toolCallId)?.artworks
+    patch.artworks = mergeArtworks(current, incoming)
+  }
   sessionStore.patchToolCall(host.sessionId, host.hostId, toolCallId, patch)
 }
 
@@ -1338,6 +1459,7 @@ export function useConversation() {
       closingConnections.delete(sessionId)
       // 连接已断，排队中的消息再也发不出去：连同在途 flush 定时器一并丢弃，
       // 否则定时器醒来会对一个已断开的会话反复重试退避。
+      pendingImageResults.delete(sessionId)
       clearQueue(sessionId)
     }
   }

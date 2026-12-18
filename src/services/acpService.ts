@@ -9,6 +9,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import type {
   AcpConfigOption,
   AcpConfigRejectedEvent,
+  AcpImageResultEvent,
   AcpPermissionEvent,
   AcpPromptImage,
   AcpPromptResult,
@@ -24,6 +25,7 @@ import {
   dispatchConfigRejected,
   dispatchDelegationStarted,
   dispatchDelegationUpdated,
+  dispatchImageResult,
   dispatchPermission,
   dispatchQuestion,
   dispatchStatus,
@@ -46,12 +48,12 @@ function extractConfigOptions(raw: unknown): AcpConfigOption[] | null {
   return null
 }
 
-/** 初始化三事件订阅（模块单例，App 启动后调用；浏览器通道无 Tauri 事件，mock 直接 dispatch） */
+/** 初始化 ACP、委派与生图结果事件订阅（模块单例；mock 直接 dispatch）。 */
 export function initAcpListeners(): Promise<void> {
   if (!isTauri()) return Promise.resolve()
   if (!initPromise) {
     initPromise = (async () => {
-      const [u1, u2, u3, u4, u5, u6, u7] = await Promise.all([
+      const [u1, u2, u3, u4, u5, u6, u7, u8] = await Promise.all([
         listen<AcpUpdateEvent>('acp://update', (e) => dispatchUpdate(e.payload)),
         listen<AcpPermissionEvent>('acp://permission', (e) => {
           console.debug('[acp-listener] acp://permission', e.payload?.connId, e.payload?.toolCall?.kind)
@@ -67,8 +69,9 @@ export function initAcpListeners(): Promise<void> {
         ),
         listen<DelegationStartedEvent>('delegation://started', (e) => dispatchDelegationStarted(e.payload)),
         listen<DelegationRecord>('delegation://updated', (e) => dispatchDelegationUpdated(e.payload)),
+        listen<AcpImageResultEvent>('acp://image-result', (e) => dispatchImageResult(e.payload)),
       ])
-      unlistenAll = [u1, u2, u3, u4, u5, u6, u7]
+      unlistenAll = [u1, u2, u3, u4, u5, u6, u7, u8]
       console.debug('[acp-listener] listeners ready')
     })()
     void initPromise.catch((err) => {

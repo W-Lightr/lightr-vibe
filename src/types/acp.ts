@@ -244,6 +244,18 @@ export interface AcpSessionResult {
   configOptions: AcpConfigOption[] | null
 }
 
+/** 生图服务完成后的受控结果事件，按 connId 绑定到对应工具卡。 */
+export interface AcpImageResultEvent {
+  connId: string
+  taskId: string
+  jobId: string
+  status: string
+  model: string
+  prompt: string
+  size?: string
+  images: { id: string; path: string }[]
+}
+
 /** prompt 里的一张图片（ACP ContentBlock `{type:'image'}`）：data 为纯 base64，不含 data: 前缀 */
 export interface AcpPromptImage {
   mimeType: string

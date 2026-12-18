@@ -12,6 +12,9 @@ import { onPermission, onStatus } from '../services/acpEvents'
 import { useSessionStore } from '../stores/session'
 import { useWorkspaceStore } from '../stores/workspace'
 import { getAppWindowLabel } from '../utils/window'
+import {
+  forgetImageApproval, imagePermission, isImageRequest, rememberImageApproval,
+} from '../utils/imagePermission'
 
 /** plan 模式只读白名单：工具名/kind 命中即放行（PRD R2） */
 const READONLY_TOOL_HINTS = ['read', 'glob', 'grep', 'list', 'search', 'webfetch', 'fetch']
@@ -63,6 +66,14 @@ function firstReject(event: AcpPermissionEvent): AcpPermissionOption | undefined
 async function autoRespond(event: AcpPermissionEvent): Promise<boolean> {
   const workspace = useWorkspaceStore()
   const mode = workspace.executionMode
+  if (isImageRequest(event)) {
+    // The engine may not ask for approval. Never inherit a title-based grant
+    // from a different tool, and always honor plan mode.
+    const decision = imagePermission(event, mode)
+    if (decision === 'ask') return false
+    await acpService.respondPermission(event.connId, event.requestId, decision)
+    return true
+  }
   const toolName = toolNameOf(event)
   const allowed = alwaysAllowed.get(event.connId)?.has(toolName)
 
@@ -81,6 +92,12 @@ async function autoRespond(event: AcpPermissionEvent): Promise<boolean> {
 /** 人工答复（PermissionCard 按钮调用）；always=true 记入总是允许 map */
 async function respond(event: AcpPermissionEvent, optionId: string | null, always: boolean): Promise<void> {
   queue.value = queue.value.filter((e) => e.requestId !== event.requestId)
+  const mode = useWorkspaceStore().executionMode
+  if (isImageRequest(event)) {
+    if (mode !== 'confirm' && mode !== 'auto') optionId = null
+  } else if (mode === 'confirm' && event.options.some((o) => o.optionId === optionId && o.kind?.startsWith('allow_'))) {
+    rememberImageApproval(event)
+  }
   if (always && optionId) {
     const toolName = toolNameOf(event)
     let set = alwaysAllowed.get(event.connId)
@@ -92,11 +109,14 @@ async function respond(event: AcpPermissionEvent, optionId: string | null, alway
   }
   // 进程已死/请求已被 cancel 收敛时答复会失败：请求已出队，失败静默
   // （错误卡由 send() 的 catch 统一呈现），不向组件抛未处理 rejection
-  await acpService.respondPermission(event.connId, event.requestId, optionId).catch(() => undefined)
+  await acpService.respondPermission(event.connId, event.requestId, optionId).catch(() => {
+    forgetImageApproval(event.connId)
+  })
 }
 
 /** 会话级取消：把该会话排队中的请求全部回 cancelled（协议 §5 client 义务） */
 function cancelQueued(connId: string): void {
+  forgetImageApproval(connId)
   const doomed = queue.value.filter((e) => e.connId === connId)
   queue.value = queue.value.filter((e) => e.connId !== connId)
   for (const e of doomed) {
@@ -113,6 +133,7 @@ function ensureSubscribed(): void {
   // 会话进程死亡/断连：Rust 已清 pending_perm，该会话排队中的审批卡直接失效，清出队列
   onStatus((event) => {
     if (event.status === 'dead' || event.status === 'stopped') {
+      forgetImageApproval(event.connId)
       queue.value = queue.value.filter((e) => e.connId !== event.connId)
     }
   })
@@ -136,9 +157,17 @@ function ensureSubscribed(): void {
       try {
         if (await autoRespond(event)) return
       } catch {
+        if (isImageRequest(event)) return
         // 自动答复失败（进程 dead 等）：仍入队让用户看到，避免请求悬挂
       }
       queue.value.push(event)
+      if (isImageRequest(event)) {
+        // Mirror the host timeout. An expired approval must not leave a stale card.
+        const { requestId } = event
+        window.setTimeout(() => {
+          queue.value = queue.value.filter((entry) => entry.requestId !== requestId)
+        }, 120_000)
+      }
     })()
   })
 }

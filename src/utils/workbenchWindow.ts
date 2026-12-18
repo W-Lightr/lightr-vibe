@@ -3,6 +3,7 @@ import { onBeforeUnmount, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { getAppWindow } from './window'
 import { OFFICE_OPEN_EVENT, OFFICE_WINDOW_LABEL, openOfficeWindow } from './officeWindow'
+import { openImageWindow } from './imageWindow'
 import { SECTION_EVENT, SETTINGS_WINDOW_LABEL, openSettingsWindow, type SettingsTarget } from './settingsWindow'
 import { satelliteWindow } from './satelliteWindow'
 
@@ -19,6 +20,7 @@ const openKnowledgeWindow = satelliteWindow({
 
 export type WorkbenchTarget = 'home' | 'coding' | 'office' | 'knowledge' | 'knowledge-window'
   | 'tasks' | 'todo' | 'settings' | 'agent' | 'knowledge-settings' | 'tools' | 'automations'
+  | 'image' | 'image-window' | 'image-settings'
 
 interface NavigationRequest {
   target: WorkbenchTarget
@@ -45,14 +47,19 @@ export function useWorkbenchNavigation() {
       }
       return
     }
-    if (target === 'settings' || target === 'agent' || target === 'knowledge-settings') {
-      const section = target === 'agent' ? 'agent' : target === 'knowledge-settings' ? 'knowledge' : undefined
+    if (target === 'settings' || target === 'agent' || target === 'knowledge-settings' || target === 'image-settings') {
+      const section = target === 'image-settings' ? 'image'
+        : target === 'agent' ? 'agent' : target === 'knowledge-settings' ? 'knowledge' : undefined
       if (await openSettingsWindow(section)) return
       await router.push({ name: 'settings', query: { section } })
       return
     }
+    if ((target === 'image' || target === 'image-window') && await openImageWindow()) return
     if (target === 'knowledge-window' && await openKnowledgeWindow()) return
-    await router.push({ name: target === 'knowledge-window' ? 'knowledge' : target })
+    const routeName = target === 'knowledge-window' ? 'knowledge'
+      : target === 'image-window' ? 'image'
+        : target
+    await router.push({ name: routeName })
     if (current) {
       await current.show()
       await current.unminimize()

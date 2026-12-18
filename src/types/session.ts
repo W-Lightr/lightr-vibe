@@ -2,6 +2,7 @@
 
 import type { AcpAvailableCommand, AcpConfigOption, AcpPlanEntry } from './acp'
 import type { EngineWire } from './engine'
+import type { ArtworkRef } from './imageStudio'
 import type { SkillReference } from './skills'
 
 export type MessageReference =
@@ -40,6 +41,8 @@ export interface ToolCall {
   kind?: string
   /** 工具涉及的文件路径（ACP `locations[].path`），用于「文件变更」卡片 */
   paths?: string[]
+  /** 生图工具产出的本地作品引用；不保存任意 URL 或文件路径 */
+  artworks?: ArtworkRef[]
 }
 
 export interface TokenUsage {

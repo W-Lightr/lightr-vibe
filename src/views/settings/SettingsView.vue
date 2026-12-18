@@ -3,7 +3,7 @@
 // 同一 SFC 服务两种形态（PRD R1/R2）：
 // - /settings-window：独立设置窗口（关闭按钮 = 关窗口）
 // - /settings：浏览器 dev / 页内回退（返回上一页）
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Settings } from 'lucide-vue-next'
 import AppearanceView from './components/AppearanceView.vue'
@@ -19,6 +19,7 @@ import WindowControls from '../coding/components/WindowControls.vue'
 import { getAppWindow } from '../../utils/window'
 import type { SettingsSectionId } from '../../types/settings'
 
+const ImageChannelsView = defineAsyncComponent(() => import('./components/ImageChannelsView.vue').then(m => m.default))
 const route = useRoute()
 const router = useRouter()
 // 浏览器 dev 环境为 null：隐藏窗口三键（AC7）
@@ -29,7 +30,7 @@ const isStandalone = computed(() => route.name === 'settings-window')
 
 const activeSection = ref<SettingsSectionId>('workspace')
 function selectSection(section: unknown) {
-  if (section === 'appearance' || section === 'agent' || section === 'knowledge') activeSection.value = section
+  if (section === 'appearance' || section === 'agent' || section === 'knowledge' || section === 'image') activeSection.value = section
 }
 watch(() => route.query.section, selectSection, { immediate: true })
 function onSection(event: Event) { if (event instanceof CustomEvent) selectSection(event.detail) }
@@ -87,6 +88,7 @@ function goBack() {
         <McpManageView v-else-if="activeSection === 'mcp'" />
         <BrowserSettingsView v-else-if="activeSection === 'browser'" />
         <KnowledgeSettingsView v-else-if="activeSection === 'knowledge'" />
+        <ImageChannelsView v-else-if="activeSection === 'image'" />
       </main>
     </div>
   </div>

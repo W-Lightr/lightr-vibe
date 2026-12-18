@@ -17,7 +17,9 @@ import {
   ChevronRight,
   FilePen,
   FileText,
+  Image as ImageIcon,
   LoaderCircle,
+  Maximize2,
   Search,
   SquareTerminal,
   Wrench,
@@ -26,6 +28,7 @@ import {
 import type { ToolCallPartData } from '../../../types/contentPart'
 import { parseCodexCollabInput } from '../../../utils/codexCollab'
 import DelegationCard from './DelegationCard.vue'
+import LocalPicture from '../../image/LocalPicture.vue'
 
 const props = defineProps<{ part: ToolCallPartData }>()
 
@@ -35,6 +38,7 @@ const isDelegation = computed(() => /(?:^|[_-])(delegate_to_agent|get_delegation
 const nativeCodexCollab = computed(() => parseCodexCollabInput(props.part.input))
 
 const expanded = ref(false)
+const previewId = ref('')
 
 /**
  * `kind` → 图标。
@@ -88,7 +92,13 @@ const summary = computed(() => {
   return raw.replace(/\s+/g, ' ')
 })
 
-const hasDetail = computed(() => Boolean(props.part.input || props.part.result))
+const hasDetail = computed(() => Boolean(
+  props.part.input || props.part.result || props.part.artworks?.length,
+))
+const artworkAlt = computed(() => {
+  const text = (props.part.input || props.part.result || 'Agent 生成图片').replace(/\s+/g, ' ').trim()
+  return text.length > 80 ? `${text.slice(0, 80)}…` : text
+})
 
 /** 类别动词（图3 胶囊里的「等待 / 运行」位） */
 const kindLabel = computed(() => {
@@ -163,8 +173,9 @@ const capsuleTitle = computed(() => {
 </script>
 
 <template>
-  <DelegationCard v-if="isDelegation || nativeCodexCollab" :part="part" :native-collab="nativeCodexCollab" />
-  <div v-else class="max-w-full overflow-hidden rounded-md">
+  <div class="min-w-0 max-w-full">
+    <DelegationCard v-if="isDelegation || nativeCodexCollab" :part="part" :native-collab="nativeCodexCollab" />
+    <div v-else class="max-w-full overflow-hidden rounded-md">
     <button
       class="flex w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left text-body-sm transition-colors hover:bg-surface-hover/70"
       :class="hasDetail ? 'cursor-pointer' : 'cursor-default'"
@@ -219,7 +230,31 @@ const capsuleTitle = computed(() => {
       <ChevronRight v-else-if="hasDetail" class="h-3.5 w-3.5 shrink-0 text-neutral-300" />
     </button>
 
+    <div
+      v-if="part.artworks?.length"
+      class="mb-1 mt-1 grid gap-1.5 px-1.5"
+      :class="part.artworks.length === 1 ? 'mx-auto max-w-[420px] grid-cols-1' : 'grid-cols-2'"
+      aria-label="生成图片"
+    >
+      <button
+        v-for="art in part.artworks"
+        :key="art.id"
+        class="group relative aspect-square overflow-hidden rounded-lg border border-line bg-surface-panel"
+        :aria-label="`查看生成图片 ${art.id}`"
+        :title="`查看生成图片 ${art.id}`"
+        @click.stop="previewId = art.id"
+      >
+        <LocalPicture :id="art.id" thumbnail class="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]" :alt="artworkAlt" />
+        <span class="absolute bottom-1.5 right-1.5 grid size-7 place-items-center rounded-md bg-neutral-900/75 text-white opacity-0 transition-opacity group-hover:opacity-100">
+          <Maximize2 class="size-3.5" />
+        </span>
+      </button>
+    </div>
+
     <div v-if="expanded && hasDetail" class="mt-1 px-1.5 pb-1">
+      <p v-if="part.artworks?.length" class="mb-1 flex items-center gap-1 text-micro font-medium text-neutral-500">
+        <ImageIcon class="size-3" />{{ part.artworks.length }} 张本地作品
+      </p>
       <template v-if="part.input">
         <p class="text-micro font-medium text-neutral-500">参数</p>
         <pre
@@ -234,5 +269,23 @@ const capsuleTitle = computed(() => {
         >{{ part.result }}</pre>
       </template>
     </div>
+    </div>
+
+    <Teleport to="body">
+      <div
+        v-if="previewId"
+        class="fixed inset-0 z-[100] grid bg-black/75 p-6 backdrop-blur-sm"
+        role="dialog"
+        aria-modal="true"
+        aria-label="生成图片预览"
+        @click.self="previewId = ''"
+        @keydown.esc="previewId = ''"
+      >
+        <button class="absolute right-5 top-5 z-10 grid size-10 place-items-center rounded-lg bg-white/12 text-white hover:bg-white/20" title="关闭预览" aria-label="关闭预览" @click="previewId = ''">
+          <X class="size-5" />
+        </button>
+        <LocalPicture :id="previewId" class="m-auto max-h-full max-w-full object-contain" :alt="artworkAlt" />
+      </div>
+    </Teleport>
   </div>
 </template>

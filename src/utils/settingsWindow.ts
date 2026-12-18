@@ -3,7 +3,7 @@ import { satelliteWindow } from './satelliteWindow'
 
 export const SETTINGS_WINDOW_LABEL = 'settings-window'
 export const SECTION_EVENT = 'workbench:settings-section'
-export type SettingsTarget = 'agent' | 'knowledge'
+export type SettingsTarget = 'agent' | 'knowledge' | 'image'
 
 const open = satelliteWindow({
   label: SETTINGS_WINDOW_LABEL,

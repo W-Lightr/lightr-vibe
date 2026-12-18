@@ -6,6 +6,7 @@ import type { DropdownDividerOption, DropdownOption } from 'naive-ui'
 import {
   PanelLeftClose,
   FileText,
+  Image as ImageIcon,
   ArrowUpRight,
   BookOpen,
   Search,
@@ -166,7 +167,7 @@ function onFolderMenuSelect(key: string | number) {
 }
 
 // 侧栏内导航选中项（chat 之外的菜单为占位状态）
-type NavKey = 'chat' | 'automation' | 'todos' | 'knowledge' | 'todo'
+type NavKey = 'chat' | 'image' | 'automation' | 'todos' | 'knowledge' | 'todo'
 const activeNav = ref<NavKey>('chat')
 
 /**
@@ -195,6 +196,7 @@ async function openSettings(): Promise<void> {
 }
 
 function navKeyForPath(path: string): NavKey {
+  if (path === '/image' || path === '/image-window') return 'image'
   if (path.startsWith('/knowledge')) return 'knowledge'
   if (path.startsWith('/automations')) return 'automation'
   if (path.startsWith('/tasks')) return 'todos'
@@ -507,6 +509,15 @@ function activateProject(projectId: string) {
       </button>
       <button class="flex h-[34px] w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 text-body-lg text-neutral-700 hover:bg-surface-hover" @click="go('office')">
         <FileText class="size-4 text-neutral-500" />文档创作<ArrowUpRight v-if="pickAvailable" class="ml-auto size-3.5 text-neutral-400" />
+      </button>
+      <button
+        class="flex h-[34px] w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 text-body-lg transition-colors"
+        :class="activeNav === 'image' ? 'bg-surface-active font-medium text-neutral-900' : 'text-neutral-700 hover:bg-surface-hover'"
+        @click="go('image')"
+      >
+        <ImageIcon class="h-4 w-4 text-neutral-500" />
+        AI 生图
+        <ArrowUpRight class="ml-auto size-3.5 text-neutral-400" />
       </button>
       <button
         v-for="item in navItems"
