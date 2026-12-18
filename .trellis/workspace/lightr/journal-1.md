@@ -436,3 +436,49 @@
 ### Status
 
 [OK] **Completed**
+
+
+## Session 19: AI 生图工作台、渠道与 Agent 工具
+<!-- trellis-session: v=2 fp=d362a97ed7dc8f97 -->
+
+**Date**: 2026-12-18
+**Task**: AI 生图工作台、渠道与 Agent 工具
+**Branch**: `feature/lightr-agent-confirm-mode`
+
+### Summary
+
+实现 OpenAI Images 兼容渠道、本地生图工作台和生图广场，并让 Agent 工具结果直接显示在对话卡片中。
+
+### Main Changes
+
+- 新增多渠道路由、API Key 安全存储、OpenAI Images 生成与参考图编辑、本地作品和缩略图持久化。
+- 新增独立 AI 生图窗口、工作台、2K/4K/自定义尺寸、预览缩放、历史筛选与参数复用。
+- 新增 Agent image_generate/image_status MCP 工具、会话权限联动、时间与尺寸校验以及对话内图片大图预览。
+- 补充 Tauri 跨层规格、MCP 握手、权限、Rust 和浏览器回归测试。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `683bc9a` | feat(image): add OpenAI-compatible image service and channels |
+| `d3928d1` | feat(image): add studio gallery and agent image cards |
+| `83712e2` | test(image): verify channels sizing permissions and agent rendering |
+| `30a9ece` | feat(image): add image studio state store |
+
+### Testing
+
+- [OK] pnpm build
+- [OK] cargo test --manifest-path src-tauri/Cargo.toml --lib：426 passed，1 ignored
+- [OK] cargo check --manifest-path src-tauri/Cargo.toml --all-targets（隔离 target/codex-check）
+- [OK] node --test tests/imagePermission.test.mjs
+- [OK] node tests/imageStudioBrowser.mjs 1420
+- [OK] node scripts/smoke-lightr-image-mcp.mjs debug/release
+- [OK] git diff --check
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 配置真实 OpenAI Images 或兼容渠道后进行付费生成、编辑与额度人工验收。
