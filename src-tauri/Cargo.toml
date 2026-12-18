@@ -65,8 +65,9 @@ tauri-plugin-dialog = "2"
 # 知识库（task 12-08-knowledge-base）：frontmatter 的 YAML 解析/序列化 + 原始文件内容 hash。
 yaml-rust2 = "0.13.2"
 sha2 = "0.11.3"
-# PDF 文本层提取：加工会话通过 kb_read_source 读文本，避免模型不支持 PDF 输入。
-pdf-extract = "0.12.1"
+# PDF 文本层提取（版面感知、逐页 Markdown、标注缺文本页）：加工会话通过
+# kb_read_source 读文本，避免模型不支持 PDF 输入。anydoc 的 PDF 通道用的也是它。
+pdf-inspector = "1.27.2"
 # Office / OpenDocument / RTF / EPUB / CSV → Markdown（纯 Rust，无外部运行时）。
 anydoc = "0.2.5"
 # 侧栏终端：跨平台 PTY（Windows 走 ConPTY，非 Windows 走 openpty）。

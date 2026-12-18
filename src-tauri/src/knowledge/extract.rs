@@ -1,8 +1,9 @@
-// 原始文件文本提取：PDF（文本层）与纯文本。
+// 原始文件文本提取：PDF（文本层，pdf-inspector）、Office（anydoc）与纯文本。
 //
 // 背景：不少模型不支持 PDF 输入（read 会报 `this model does not support pdf input`）。
 // 加工会话通过 `kb_read_source` 调到这里，由宿主提取文本，模型只读文本。
-// 扫描件/图片没有文本层，当前不内置 OCR，明确返回错误让 agent 建元信息页。
+// 扫描件/图片没有文本层，当前不内置 OCR；逐页标出缺文本的页，整篇都没有文本时
+// 明确报错，让 agent 建元信息页。
 
 use std::collections::HashMap;
 use std::fs;
@@ -20,7 +21,7 @@ pub(crate) struct ExtractedText {
 }
 
 /// 交给 anydoc 转 Markdown 的 Office / OpenDocument / RTF / EPUB / CSV 扩展名。
-/// PDF 仍走 pdf-extract（保留页标记）；纯文本仍直接读。
+/// PDF 走 pdf-inspector（逐页 Markdown + 缺文本页标记）；纯文本仍直接读。
 const ANYDOC_EXTENSIONS: &[&str] = &[
     "doc", "docx", "docm", "dot", "dotx", "dotm", "ppt", "pptx", "pptm", "pps", "ppsx", "ppsm",
     "pot", "potx", "potm", "xls", "xlsx", "xlsm", "xlsb", "odt", "ods", "odp", "rtf", "epub",
@@ -161,18 +162,16 @@ fn extract_pdf(path: &Path) -> Result<ExtractedText, String> {
         }
     }
 
-    // pdf-extract 对损坏文件可能 panic；隔离掉，避免拖垮整个加工会话。
+    let bytes = fs::read(path)
+        .map_err(|error| format!("读取 PDF 失败（{}）: {error}", path.display()))?;
+
+    // pdf-inspector 对损坏文件可能 panic；隔离掉，避免拖垮整个加工会话。
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        pdf_extract::extract_text_by_pages(path)
+        pdf_inspector::extract_pages_markdown_mem(&bytes, None)
     }));
-    let pages = match result {
-        Ok(Ok(pages)) => pages,
-        Ok(Err(error)) => {
-            return Err(format!(
-                "PDF 解析失败（{}）: {error}；请建一页只记录元信息的 wiki 页",
-                path.display()
-            ))
-        }
+    let extraction = match result {
+        Ok(Ok(extraction)) => extraction,
+        Ok(Err(error)) => return Err(describe_pdf_error(path, error)),
         Err(_) => {
             return Err(format!(
                 "PDF 解析崩溃（{}）；请建一页只记录元信息的 wiki 页",
@@ -181,24 +180,18 @@ fn extract_pdf(path: &Path) -> Result<ExtractedText, String> {
         }
     };
 
-    let page_count = pages.len();
-    let non_empty = pages.iter().any(|page| !page.trim().is_empty());
-    if !non_empty {
-        return Err(format!(
-            "PDF 没有可提取的文本层（可能是扫描件）: {}；当前版本不支持 OCR，请建一页只记录元信息的 wiki 页",
-            path.display()
+    let page_count = extraction.pages.len();
+    let (mut text, ocr_pages) = merge_pages(&extraction.pages);
+
+    if text.trim().is_empty() {
+        return Err(describe_pdf_without_text(path, page_count, &ocr_pages));
+    }
+    if !ocr_pages.is_empty() {
+        text.push_str(&format!(
+            "\n\n[注意：第 {} 页为扫描件/图片或文本不可靠，本页内容可能缺失或乱码；如需原文请先 OCR]",
+            join_page_numbers(&ocr_pages)
         ));
     }
-
-    let text = if page_count <= 1 {
-        pages.first().cloned().unwrap_or_default()
-    } else {
-        pages
-            .iter()
-            .enumerate()
-            .map(|(index, page)| format!("\n\n--- 第 {} 页 ---\n\n{}", index + 1, page.trim()))
-            .collect::<String>()
-    };
 
     let mut guard = cache().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     guard.insert(
@@ -213,6 +206,79 @@ fn extract_pdf(path: &Path) -> Result<ExtractedText, String> {
         text,
         pages: Some(page_count),
     })
+}
+
+/// 逐页 Markdown 合并成带页标记的全文；返回 `(全文, 需要 OCR 的页码)`。
+///
+/// 没有正文的页（扫描页/空白页）不写页标记，但页码仍按原 PDF 计数，避免后续
+/// “第 N 页”错位；这些页统一在全文末尾提示。
+fn merge_pages(pages: &[pdf_inspector::PageMarkdown]) -> (String, Vec<usize>) {
+    let multi_page = pages.len() > 1;
+    let mut text = String::new();
+    for page in pages {
+        let body = page.markdown.trim();
+        if body.is_empty() {
+            continue;
+        }
+        if multi_page {
+            text.push_str(&format!("\n\n--- 第 {} 页 ---\n\n", page.page + 1));
+        }
+        text.push_str(body);
+    }
+    let ocr_pages = pages
+        .iter()
+        .filter(|page| page.needs_ocr)
+        .map(|page| page.page as usize + 1)
+        .collect();
+    (text, ocr_pages)
+}
+
+/// 页码列举：超过 20 页时只列前 20 个，避免错误信息过长。
+fn join_page_numbers(pages: &[usize]) -> String {
+    const LIMIT: usize = 20;
+    let mut listing: String = pages
+        .iter()
+        .take(LIMIT)
+        .map(|page| page.to_string())
+        .collect::<Vec<_>>()
+        .join("、");
+    if pages.len() > LIMIT {
+        listing.push_str(&format!(" 等 {} 页", pages.len()));
+    }
+    listing
+}
+
+fn describe_pdf_without_text(path: &Path, page_count: usize, ocr_pages: &[usize]) -> String {
+    let name = path.display();
+    if ocr_pages.is_empty() {
+        format!(
+            "PDF 没有可提取的文本层（{name}，共 {page_count} 页）；请建一页只记录元信息的 wiki 页"
+        )
+    } else {
+        format!(
+            "PDF 没有可提取的文本层，{page_count} 页中第 {} 页需要 OCR（{name}）；当前版本不支持 OCR，请建一页只记录元信息的 wiki 页",
+            join_page_numbers(ocr_pages)
+        )
+    }
+}
+
+fn describe_pdf_error(path: &Path, error: pdf_inspector::PdfError) -> String {
+    let name = path.display();
+    match error {
+        pdf_inspector::PdfError::Encrypted => {
+            format!("PDF 已加密/受密码保护（{name}）；请建一页只记录元信息的 wiki 页")
+        }
+        pdf_inspector::PdfError::NotAPdf(detail) => {
+            format!("不是有效的 PDF（{name}: {detail}）；请建一页只记录元信息的 wiki 页")
+        }
+        pdf_inspector::PdfError::InvalidStructure => {
+            format!("PDF 结构损坏（{name}）；请建一页只记录元信息的 wiki 页")
+        }
+        pdf_inspector::PdfError::Parse(detail) => {
+            format!("PDF 解析失败（{name}）: {detail}；请建一页只记录元信息的 wiki 页")
+        }
+        pdf_inspector::PdfError::Io(error) => format!("读取 PDF 失败（{name}）: {error}"),
+    }
 }
 
 /// 按字符切一段文本；返回 `(片段, 总字符数, 是否有更多)`。
@@ -268,5 +334,45 @@ mod tests {
         let (chunk, _, more) = slice(text, 5, 10);
         assert_eq!(chunk, "六");
         assert!(!more);
+    }
+
+    fn page(number: u32, body: &str, needs_ocr: bool) -> pdf_inspector::PageMarkdown {
+        pdf_inspector::PageMarkdown {
+            page: number,
+            markdown: body.to_string(),
+            needs_ocr,
+            ocr_reason: None,
+        }
+    }
+
+    #[test]
+    fn merge_pages_keeps_page_numbers_and_lists_ocr_pages() {
+        let pages = vec![
+            page(0, "# 第一页\n", false),
+            page(1, "", true),
+            page(2, "第三页", true),
+        ];
+        let (text, ocr_pages) = merge_pages(&pages);
+        assert!(text.contains("--- 第 1 页 ---"), "actual: {text}");
+        assert!(!text.contains("--- 第 2 页 ---"), "actual: {text}");
+        assert!(text.contains("--- 第 3 页 ---"), "actual: {text}");
+        assert!(text.contains("第三页"), "actual: {text}");
+        assert_eq!(ocr_pages, vec![2, 3]);
+    }
+
+    #[test]
+    fn merge_pages_single_page_has_no_page_marker() {
+        let (text, ocr_pages) = merge_pages(&[page(0, "只有一页", false)]);
+        assert_eq!(text, "只有一页");
+        assert!(ocr_pages.is_empty());
+    }
+
+    #[test]
+    fn join_page_numbers_caps_long_lists() {
+        let pages: Vec<usize> = (1..=25).collect();
+        let listing = join_page_numbers(&pages);
+        assert!(listing.starts_with("1、2、3"));
+        assert!(listing.ends_with("等 25 页"), "actual: {listing}");
+        assert_eq!(join_page_numbers(&[2, 3]), "2、3");
     }
 }
