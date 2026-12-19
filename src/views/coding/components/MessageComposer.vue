@@ -28,6 +28,7 @@ import { useEngineStore } from '../../../stores/engine'
 import { useProjectStore } from '../../../stores/project'
 import { useAcpPermission } from '../../../composables/useAcpPermission'
 import { useAcpQuestion } from '../../../composables/useAcpQuestion'
+import VoiceButton from './VoiceButton.vue'
 import { enqueue, getQueueLength, requestFlush } from '../../../composables/useMessageQueue'
 import { lightrAgentService } from '../../../services/lightrAgentService'
 import { shouldQueueDirectSend } from '../../../utils/queueFlush'
@@ -102,7 +103,13 @@ const fileInputEl = ref<HTMLInputElement | null>(null)
 
 const generating = computed(() => workspace.isGenerating(props.sessionId))
 // 生成中也能点：发送会落到队列（design §5）。草稿与图片都为空时才禁用。
-const canSend = computed(() => !!(draft.value.trim() || images.value.length || references.value.length))
+const voiceActive = ref(false)
+function insertVoice(text: string) {
+  draft.value += text
+  nextTick(() => textareaEl.value?.focus())
+}
+const canSend = computed(() => !voiceActive.value
+  && !!(draft.value.trim() || images.value.length || references.value.length))
 const session = computed(() => sessionStore.get(props.sessionId))
 
 /** 模型配置项（session/new configOptions）——无则用 MODELS 静态兜底 */
@@ -477,7 +484,7 @@ onMounted(() => {
 })
 
 async function submit() {
-  if (props.passive) return
+  if (props.passive || voiceActive.value) return
   menu.value?.close()
   const text = draft.value.trim()
   const pendingImages = images.value
@@ -915,6 +922,8 @@ function pickFiles(e: Event) {
               </template>
             </div>
           </NPopover>
+
+          <VoiceButton :context="sessionId" @active="voiceActive = $event" @insert="insertVoice" />
 
           <!-- 发送 / 停止 -->
           <button

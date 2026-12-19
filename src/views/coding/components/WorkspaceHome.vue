@@ -8,7 +8,7 @@
 //
 // 提交时走与「新建会话」弹窗相同的链路：createDraft（延迟入列）→ startHomeSession →
 // send。发送 = 首条消息，会话在此刻正式入列表（PRD R4）。
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   ArrowUp,
   LayoutGrid,
@@ -25,6 +25,7 @@ import {
 import { MODELS, useWorkspaceStore } from '../../../stores/workspace'
 import appLogo from '../../../../src-tauri/icons/icon.png'
 import ToolGrid from '../../tools/ToolGrid.vue'
+import VoiceButton from './VoiceButton.vue'
 import ComposerMenu from './ComposerMenu.vue'
 import { homeApps } from '../../tools/catalog'
 import { useSessionStore } from '../../../stores/session'
@@ -270,7 +271,15 @@ const textareaEl = ref<HTMLTextAreaElement | null>(null)
 const menu = ref<InstanceType<typeof ComposerMenu> | null>(null)
 const sending = ref(false)
 
-const canSend = computed(() => !!(draft.value.trim() || references.value.length) && !sending.value)
+const voiceActive = ref(false)
+function insertVoice(text: string) {
+  draft.value += text
+  nextTick(() => {
+    autoResize()
+    textareaEl.value?.focus()
+  })
+}
+const canSend = computed(() => !voiceActive.value && !!(draft.value.trim() || references.value.length) && !sending.value)
 
 /** 项目 / 引擎 / 模型下拉互斥展开 */
 const openMenu = ref<null | 'project' | 'engine' | 'model'>(null)
@@ -684,6 +693,10 @@ async function submit() {
               </template>
             </div>
           </div>
+          <VoiceButton
+            :context="[projectId, engineId].join(':')" :disabled="sending"
+            @active="voiceActive = $event" @insert="insertVoice"
+          />
           <button
             type="button"
             class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors"
