@@ -3,7 +3,7 @@
 // POC 阶段直接建立独立 ACP 会话，通过 lightr-office MCP 读写当前文档 JSON。
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useMessage } from 'naive-ui'
-import { Brain, ChevronRight, LoaderCircle, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Send, Sparkles, Undo2, Wrench } from 'lucide-vue-next'
+import { Brain, ChevronRight, FileText, LoaderCircle, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Send, Sparkles, Undo2, Wrench } from 'lucide-vue-next'
 import appLogo from '../../../../src-tauri/icons/icon.png'
 import { useOfficeAgent, type OfficeAgentMessage } from '../../../composables/useOfficeAgent'
 import type { OfficeReference } from '../../../services/officeReferences'
@@ -23,6 +23,7 @@ import {
 import { isTauri } from '../../../utils/isTauri'
 import { formatDuration } from '../../../utils/time'
 import { selectionPrompt, type SelectionEditRequest } from './selectionEdit'
+import ImitationWizard from './ImitationWizard.vue'
 import { lightrAgentService } from '../../../services/lightrAgentService'
 import SlideWizard, { type SlideWizardResult } from './SlideWizard.vue'
 import { planDeckForBrief } from './deckPlan'
@@ -394,6 +395,17 @@ async function runPanelAction(instruction: string, display?: string | null): Pro
 const runSheetAction = runPanelAction
 const runSlideAction = runPanelAction
 
+/** 仿写向导：选参考文档 → 确认结构 → 填主题，然后交给 Agent 写。 */
+const imitationOpen = ref(false)
+function openImitation(): void {
+  if (collapsed.value) collapsed.value = false
+  imitationOpen.value = true
+}
+async function submitImitation(payload: { prompt: string; display: string }): Promise<void> {
+  imitationOpen.value = false
+  await runPanelAction(payload.prompt, payload.display)
+}
+
 /** 点击功能区「Lightr AI」：展开面板并聚焦输入框 */
 function focusPrompt(): void {
   if (collapsed.value) collapsed.value = false
@@ -653,6 +665,14 @@ watch(
           >
             {{ pill }}
           </button>
+          <button
+            v-if="mode === 'doc'"
+            class="mt-1 flex cursor-pointer items-center gap-1.5 rounded-[30px] border border-dashed border-line px-4 py-2 text-[13px] leading-[1.4] text-neutral-600 transition-colors hover:border-line-strong hover:bg-surface-hover hover:text-neutral-900"
+            @click="openImitation"
+          >
+            <FileText class="h-3.5 w-3.5" />
+            仿照旧文档写作
+          </button>
         </div>
         <p v-if="!isDesktop" class="mt-4 text-micro text-neutral-400">
           浏览器预览不启动 Agent；请在桌面端使用。
@@ -825,6 +845,16 @@ watch(
           @keydown.enter.exact.prevent="submit"
         />
         <div class="flex items-center gap-2 px-2.5 pt-1 pb-2">
+          <button
+            v-if="mode === 'doc'"
+            class="flex shrink-0 cursor-pointer items-center gap-1 rounded-md bg-surface-hover px-1.5 py-1 text-caption text-neutral-600 transition-colors hover:text-neutral-900 disabled:cursor-not-allowed disabled:opacity-50"
+            :disabled="busy"
+            title="选一份旧文档，仿照它的结构与风格写新内容"
+            @click="openImitation"
+          >
+            <FileText class="h-3 w-3" />
+            仿写
+          </button>
           <label
             class="flex min-w-0 items-center gap-1 rounded-md bg-surface-hover px-1.5 py-1 text-caption text-neutral-600"
           >
@@ -859,6 +889,8 @@ watch(
     </div>
     </div>
   </aside>
+
+  <ImitationWizard :open="imitationOpen" @close="imitationOpen = false" @submit="submitImitation" />
 </template>
 
 <style scoped>
