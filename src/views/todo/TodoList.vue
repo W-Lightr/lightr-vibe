@@ -6,6 +6,13 @@ import { useWorklogStore } from '../../stores/worklog'
 import type { Todo } from '../../types/worklog'
 import { createId } from '../../utils/id'
 import { dateKey } from './report'
+import AppSelect from '../../components/AppSelect.vue'
+
+const statusOptions = [
+  { label: '待办', value: 'todo' },
+  { label: '进行中', value: 'doing' },
+  { label: '已完成', value: 'done' },
+]
 
 const props = defineProps<{ date: string; title: string }>()
 const store = useWorklogStore()
@@ -82,9 +89,16 @@ function save(item: Todo) {
             @change="item.status = item.status === 'done' ? 'todo' : 'done'"
           />
           <span class="min-w-0 flex-1 wrap-anywhere" :class="{ 'text-neutral-500 line-through': item.status === 'done' }">{{ item.text }}</span>
-          <select v-model="item.status" aria-label="待办状态" class="h-7 cursor-pointer rounded-md bg-surface-panel px-1 text-caption">
-            <option value="todo">待办</option><option value="doing">进行中</option><option value="done">已完成</option>
-          </select>
+          <div class="w-20 shrink-0">
+            <AppSelect
+              size="sm"
+              block
+              :model-value="item.status"
+              :options="statusOptions"
+              aria-label="待办状态"
+              @update:model-value="(value: string | number) => (item.status = value as Todo['status'])"
+            />
+          </div>
           <button v-if="item.status !== 'done'" class="control" aria-label="延期" title="延期" @click="editor = { id: item.id, mode: 'defer', value: tomorrow }"><CalendarClock :size="15" /></button>
           <button class="control" aria-label="编辑" title="编辑" @click="editor = { id: item.id, mode: 'edit', value: item.text }"><Pencil :size="14" /></button>
           <NPopconfirm positive-text="删除" negative-text="取消" @positive-click="items.splice(index, 1)">

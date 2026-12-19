@@ -1,7 +1,10 @@
 <script setup lang="ts">
-import { onMounted } from 'vue'
+import { computed, onMounted } from 'vue'
 import { codingDefault, officeDefault } from '../../../services/workspacePreferences'
 import { useEngineStore } from '../../../stores/engine'
+import type { EngineWire } from '../../../types/engine'
+import AppSelect from '../../../components/AppSelect.vue'
+import type { AppSelectOption } from '../../../components/appSelect'
 
 defineEmits<{ manage: [] }>()
 const engines = useEngineStore()
@@ -9,6 +12,25 @@ const workspaces = [
   { label: '编码', preference: codingDefault },
   { label: '文档', preference: officeDefault },
 ]
+const agentOptions = computed<AppSelectOption[]>(() => [
+  {
+    label: `跟随全局（${engines.agentName(engines.defaultEngineId)}）`,
+    value: '',
+  },
+  ...engines.agents.map((agent) => ({
+    label: agent.name,
+    value: agent.agentType,
+    disabled: !agent.available,
+    hint: agent.available ? undefined : '不可用',
+  })),
+])
+
+function pick(
+  preference: typeof codingDefault,
+  value: string | number,
+): void {
+  preference.value = value === '' ? null : (value as EngineWire)
+}
 onMounted(() => void engines.load())
 </script>
 
@@ -24,20 +46,15 @@ onMounted(() => void engines.load())
           class="flex flex-wrap items-center justify-between gap-3 py-4 text-body text-neutral-800"
         >
           <span class="font-medium">{{ workspace.label }} 默认 Agent</span>
-          <select
-            v-model="workspace.preference.value"
-            class="w-60 max-w-full cursor-pointer rounded-lg border border-line bg-white px-2 py-1.5"
-          >
-            <option :value="null">跟随全局（{{ engines.agentName(engines.defaultEngineId) }}）</option>
-            <option
-              v-for="agent in engines.agents"
-              :key="agent.agentType"
-              :value="agent.agentType"
-              :disabled="!agent.available"
-            >
-              {{ agent.name }}{{ agent.available ? '' : '（不可用）' }}
-            </option>
-          </select>
+          <div class="w-60 max-w-full">
+            <AppSelect
+              block
+              :model-value="workspace.preference.value ?? ''"
+              :options="agentOptions"
+              :aria-label="`${workspace.label} 默认 Agent`"
+              @update:model-value="(value: string | number) => pick(workspace.preference, value)"
+            />
+          </div>
         </label>
       </div>
       <button class="mt-4 cursor-pointer text-body text-neutral-700 underline underline-offset-4" @click="$emit('manage')">

@@ -24,6 +24,8 @@ import { isTauri } from '../../../utils/isTauri'
 import { formatDuration } from '../../../utils/time'
 import { selectionPrompt, type SelectionEditRequest } from './selectionEdit'
 import ImitationWizard from './ImitationWizard.vue'
+import AppSelect from '../../../components/AppSelect.vue'
+import type { AppSelectOption } from '../../../components/appSelect'
 import { lightrAgentService } from '../../../services/lightrAgentService'
 import SlideWizard, { type SlideWizardResult } from './SlideWizard.vue'
 import { planDeckForBrief } from './deckPlan'
@@ -81,6 +83,25 @@ watch(engine, () => {
   slideIntakeDone.value = mode !== 'slide'
 }, { flush: 'sync' })
 const canEdit = computed(() => engine.value === 'lightr_agent')
+
+/** Agent 下拉（Codex 风格）：空值代表「Office 默认」。 */
+const engineSelectOptions = computed<AppSelectOption[]>(() => [
+  {
+    label: override.value ? 'Office 默认' : `Office 默认 · ${agentName.value}`,
+    value: '',
+    hint: override.value ? agentName.value : undefined,
+  },
+  ...engines.value.map((item) => ({
+    label: item.name,
+    value: item.agentType,
+    disabled: !item.enabled || !item.available,
+    hint: !item.enabled || !item.available ? '不可用' : undefined,
+  })),
+])
+
+function onEnginePick(value: string | number): void {
+  override.value = value === '' ? null : (value as NonNullable<typeof override.value>)
+}
 
 /**
  * 过程区（思考 + 工具）折叠态：显式点过就用用户选择；
@@ -855,17 +876,18 @@ watch(
             <FileText class="h-3 w-3" />
             仿写
           </button>
-          <label
-            class="flex min-w-0 items-center gap-1 rounded-md bg-surface-hover px-1.5 py-1 text-caption text-neutral-600"
-          >
-            <Sparkles class="h-3 w-3" />
-            <select v-model="override" class="min-w-0 max-w-44 cursor-pointer bg-transparent" :disabled="busy" aria-label="当前文件 Agent" title="切换 Agent 将开启独立会话，不影响其他文件">
-              <option :value="null">Office 默认{{ !override ? ` · ${agentName}` : '' }}</option>
-              <option v-for="item in engines" :key="item.agentType" :value="item.agentType" :disabled="!item.enabled || !item.available">
-                {{ item.name }}{{ !item.enabled || !item.available ? '（不可用）' : '' }}
-              </option>
-            </select>
-          </label>
+          <span class="flex min-w-0 items-center gap-1 text-caption text-neutral-600">
+            <Sparkles class="h-3 w-3 shrink-0" />
+            <AppSelect
+              size="sm"
+              block
+              :model-value="override ?? ''"
+              :options="engineSelectOptions"
+              :disabled="busy"
+              aria-label="当前文件 Agent"
+              @update:model-value="onEnginePick"
+            />
+          </span>
           <span class="truncate text-micro text-neutral-400">Enter 发送</span>
           <button
             v-if="selectionPending || status === 'generating'"

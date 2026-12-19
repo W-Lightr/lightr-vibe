@@ -4,6 +4,7 @@ import { ChevronLeft, ChevronRight, Heart, Images, Search } from 'lucide-vue-nex
 import { useImageStudioStore } from '../../stores/imageStudio'
 import type { Artwork } from '../../types/imageStudio'
 import LocalPicture from './LocalPicture.vue'
+import AppSelect from '../../components/AppSelect.vue'
 
 defineEmits<{ open: [id: string]; favorite: [art: Artwork] }>()
 const studio = useImageStudioStore()
@@ -24,12 +25,18 @@ watch(page, () => list.value?.scrollTo(0, 0))
       <label class="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-line px-3 py-1.5 focus-within:border-line-strong">
         <Search class="size-4 text-neutral-500" /><input v-model="studio.search" type="search" class="min-w-0 flex-1 outline-none" placeholder="搜索提示词、模型或渠道" />
       </label>
-      <select v-model="studio.source" aria-label="来源">
-        <option value="">全部来源</option><option value="studio">工作台</option><option value="agent">Agent</option>
-      </select>
-      <select v-model="studio.modelFilter" aria-label="模型筛选">
-        <option value="">全部模型</option><option v-for="item in models" :key="item" :value="item">{{ item }}</option>
-      </select>
+      <AppSelect
+        :model-value="studio.source"
+        :options="[{ label: '全部来源', value: '' }, { label: '工作台', value: 'studio' }, { label: 'Agent', value: 'agent' }]"
+        aria-label="来源"
+        @update:model-value="(value: string | number) => (studio.source = String(value) as typeof studio.source)"
+      />
+      <AppSelect
+        :model-value="studio.modelFilter"
+        :options="[{ label: '全部模型', value: '' }, ...models.map(item => ({ label: item, value: item }))]"
+        aria-label="模型筛选"
+        @update:model-value="(value: string | number) => (studio.modelFilter = String(value))"
+      />
       <button class="action border border-line" :aria-pressed="studio.favorites" @click="studio.favorites = !studio.favorites">
         <Heart class="size-4" :class="{ 'fill-current': studio.favorites }" />收藏
       </button>

@@ -25,6 +25,7 @@ import type {
 import type { EngineWire } from '../../../types/engine'
 import { CRON_PRESETS, scheduleLabel } from '../scheduleLabel'
 import CronBuilderDialog from './CronBuilderDialog.vue'
+import AppSelect from '../../../components/AppSelect.vue'
 
 const props = defineProps<{
   open: boolean
@@ -43,6 +44,13 @@ const engineStore = useEngineStore()
 const name = ref('')
 const prompt = ref('')
 const projectId = ref<string | null>(null)
+const projectOptions = computed(() =>
+  projectStore.projects.map((p) => ({ label: p.name, value: p.id })),
+)
+
+function setProject(value: string | number): void {
+  projectId.value = String(value)
+}
 const engineId = ref<EngineWire>(engineStore.preselectedEngineId)
 const action = ref<AutomationAction>('launch_session')
 const triggerKind = ref<TriggerKind>('schedule')
@@ -286,20 +294,17 @@ async function submit() {
       <!-- 运行目标 -->
       <p class="mt-3.5 text-caption text-neutral-500">运行目标</p>
       <div class="mt-1.5 flex flex-wrap items-center gap-3">
-        <div
-          class="flex h-8 items-center gap-1.5 rounded-lg border border-line px-2.5 text-body-sm"
-        >
-          <FolderClosed class="h-3.5 w-3.5 text-neutral-500" />
-          <select
-            v-model="projectId"
-            class="max-w-[180px] cursor-pointer border-0 bg-transparent text-body-sm text-neutral-700 outline-none"
-          >
-            <option :value="null" disabled>选择项目</option>
-            <option v-for="p in projectStore.projects" :key="p.id" :value="p.id">
-              {{ p.name }}
-            </option>
-          </select>
-        </div>
+        <span class="flex h-8 items-center gap-1.5">
+          <FolderClosed class="h-3.5 w-3.5 shrink-0 text-neutral-500" />
+          <AppSelect
+            size="sm"
+            :model-value="projectId"
+            :options="projectOptions"
+            placeholder="选择项目"
+            aria-label="运行目标项目"
+            @update:model-value="setProject"
+          />
+        </span>
 
         <label class="flex cursor-pointer items-center gap-1.5 text-body-sm text-neutral-700">
           <input v-model="useWorktree" type="checkbox" class="accent-neutral-900" />

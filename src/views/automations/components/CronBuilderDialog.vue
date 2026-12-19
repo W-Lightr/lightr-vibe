@@ -8,6 +8,7 @@ import { computed, ref, watch } from 'vue'
 import { X } from 'lucide-vue-next'
 import { formatDateTime } from '../../../utils/time'
 import { scheduleLabel } from '../scheduleLabel'
+import AppSelect from '../../../components/AppSelect.vue'
 import type { NextRunPreview } from '../../../types/automation'
 
 const props = defineProps<{
@@ -38,6 +39,23 @@ const frequency = ref<Frequency>('weekday')
 const weekday = ref(1)
 /** 「每月」用的日 */
 const monthDay = ref(1)
+
+const monthDayOptions = Array.from({ length: 28 }, (_, index) => ({
+  label: `${index + 1} 日`,
+  value: index + 1,
+}))
+
+function setFrequency(value: string | number): void {
+  frequency.value = value as Frequency
+}
+
+function setWeekday(value: string | number): void {
+  weekday.value = Number(value)
+}
+
+function setMonthDay(value: string | number): void {
+  monthDay.value = Number(value)
+}
 const hour = ref(9)
 const minute = ref(0)
 const custom = ref('')
@@ -156,51 +174,28 @@ function apply() {
       <!-- 频率 -->
       <p class="mt-4 text-caption text-neutral-500">频率</p>
       <div class="mt-1.5 flex items-center gap-1.5">
-        <div class="relative">
-          <select
-            v-model="frequency"
-            class="field-focus h-9 cursor-pointer appearance-none rounded-lg border border-line bg-surface-panel pr-7 pl-3.5 text-body-sm text-neutral-700 outline-none"
-          >
-            <option v-for="f in FREQUENCIES" :key="f.value" :value="f.value">
-              {{ f.label }}
-            </option>
-          </select>
-          <span
-            class="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-micro text-neutral-500"
-          >
-            ▾
-          </span>
-        </div>
+        <AppSelect
+          :model-value="frequency"
+          :options="FREQUENCIES.map(f => ({ label: f.label, value: f.value }))"
+          aria-label="触发频率"
+          @update:model-value="setFrequency"
+        />
 
         <!-- 每周 / 每月 的附加选择 -->
-        <div v-if="frequency === 'week'" class="relative">
-          <select
-            v-model="weekday"
-            class="field-focus h-9 cursor-pointer appearance-none rounded-lg border border-line bg-surface-panel pr-7 pl-3.5 text-body-sm text-neutral-700 outline-none"
-          >
-            <option v-for="d in WEEKDAY_OPTIONS" :key="d.value" :value="d.value">
-              {{ d.label }}
-            </option>
-          </select>
-          <span
-            class="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-micro text-neutral-500"
-          >
-            ▾
-          </span>
-        </div>
-        <div v-if="frequency === 'month'" class="relative">
-          <select
-            v-model="monthDay"
-            class="field-focus h-9 cursor-pointer appearance-none rounded-lg border border-line bg-surface-panel pr-7 pl-3.5 text-body-sm text-neutral-700 outline-none"
-          >
-            <option v-for="d in 28" :key="d" :value="d">{{ d }} 日</option>
-          </select>
-          <span
-            class="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-micro text-neutral-500"
-          >
-            ▾
-          </span>
-        </div>
+        <AppSelect
+          v-if="frequency === 'week'"
+          :model-value="weekday"
+          :options="WEEKDAY_OPTIONS.map(d => ({ label: d.label, value: d.value }))"
+          aria-label="星期"
+          @update:model-value="setWeekday"
+        />
+        <AppSelect
+          v-if="frequency === 'month'"
+          :model-value="monthDay"
+          :options="monthDayOptions"
+          aria-label="每月几日"
+          @update:model-value="setMonthDay"
+        />
       </div>
 
       <!-- 时间 -->

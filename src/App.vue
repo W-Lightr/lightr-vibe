@@ -118,6 +118,26 @@ const themeOverrides: GlobalThemeOverrides = {
     boxShadow:
       '0 4px 12px -2px rgba(16, 24, 40, 0.08), 0 2px 4px -2px rgba(16, 24, 40, 0.04)',
   },
+  // 下拉菜单统一成 Codex 风格：圆角、浅阴影、32px 行高、hover 灰底、选中黑字。
+  Select: {
+    menuBoxShadow:
+      '0 16px 40px -12px rgba(16, 24, 40, 0.18), 0 6px 16px -8px rgba(16, 24, 40, 0.10)',
+  },
+  InternalSelectMenu: {
+    borderRadius: '10px',
+    color: '#ffffff',
+    optionHeightMedium: '32px',
+    optionHeightSmall: '28px',
+    optionFontSizeMedium: '14px',
+    optionFontSizeSmall: '13px',
+    optionTextColor: '#404040',
+    optionTextColorPressed: '#171717',
+    optionTextColorActive: '#171717',
+    optionCheckColor: '#171717',
+    optionColorPending: 'rgba(17, 24, 39, 0.045)',
+    optionColorActive: 'rgba(17, 24, 39, 0.075)',
+    optionColorActivePending: 'rgba(17, 24, 39, 0.075)',
+  },
   Dropdown: {
     borderRadius: '10px',
     color: '#ffffff',

@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { Check, X } from 'lucide-vue-next'
 import { imageStudio } from '../../../services/imageStudio'
+import AppSelect from '../../../components/AppSelect.vue'
 import type { Channel } from '../../../types/imageStudio'
 
 const props = defineProps<{ channel: Channel | null, needsDefault: boolean }>()
@@ -123,7 +124,13 @@ async function save() {
           <input v-model="ids" class="field font-mono" placeholder="多个模型用逗号分隔" spellcheck="false" />
         </label>
         <label v-if="models.length > 1" class="block">默认模型
-          <select v-model="draft.model" class="field"><option v-for="model in models" :key="model">{{ model }}</option></select>
+          <AppSelect
+            block
+            :model-value="draft.model"
+            :options="models.map(model => ({ label: model, value: model }))"
+            aria-label="默认模型"
+            @update:model-value="(value: string | number) => (draft.model = String(value))"
+          />
         </label>
         <div>
           <p class="mb-2">可用功能 <span class="ml-1 text-caption text-neutral-500">仅勾选所列模型都支持的功能</span></p>

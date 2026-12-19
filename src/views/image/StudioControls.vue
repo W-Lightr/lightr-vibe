@@ -6,6 +6,7 @@ import { useImageStudioStore } from '../../stores/imageStudio'
 import { imageStudio } from '../../services/imageStudio'
 import { imageFilesFromClipboard } from '../../utils/imageAttachments'
 import { useWorkbenchNavigation } from '../../utils/workbenchWindow'
+import AppSelect from '../../components/AppSelect.vue'
 import {
   alignImageEdge,
   dimensionsForRatio,
@@ -207,20 +208,31 @@ onBeforeUnmount(() => {
     @dragover.prevent @drop.prevent="attach($event.dataTransfer?.files[0])" @paste="paste">
     <section class="grid gap-2">
       <div class="flex items-center justify-between">
-        <label class="font-medium text-neutral-900" for="image-channel">渠道与模型</label>
+        <span class="font-medium text-neutral-900">渠道与模型</span>
         <button class="flex items-center gap-1 text-caption text-neutral-500 hover:text-neutral-900"
           @click="go('image-settings')"><Plus class="size-3.5" />添加渠道</button>
       </div>
-      <select v-if="studio.channels.length" id="image-channel" :value="studio.channelId"
-        @change="studio.selectChannel(($event.target as HTMLSelectElement).value)">
-        <option value="" disabled>请选择渠道</option>
-        <option v-for="item in studio.channels" :key="item.id" :value="item.id">{{ item.name }}</option>
-      </select>
+      <AppSelect
+        v-if="studio.channels.length"
+        block
+        :model-value="studio.channelId"
+        :options="[
+          { label: '请选择渠道', value: '', disabled: true },
+          ...studio.channels.map(item => ({ label: item.name, value: item.id })),
+        ]"
+        aria-label="渠道"
+        @update:model-value="(value: string | number) => studio.selectChannel(String(value))"
+      />
       <button v-else class="rounded-lg border border-dashed border-line-strong p-3 text-left text-neutral-500 hover:bg-surface-hover"
         @click="go('image-settings')">配置渠道后即可开始生成</button>
-      <select v-if="studio.channel" v-model="studio.model" aria-label="生图模型">
-        <option v-for="item in studio.channel.models" :key="item" :value="item">{{ item }}</option>
-      </select>
+      <AppSelect
+        v-if="studio.channel"
+        block
+        :model-value="studio.model"
+        :options="studio.channel.models.map(item => ({ label: item, value: item }))"
+        aria-label="生图模型"
+        @update:model-value="(value: string | number) => (studio.model = String(value))"
+      />
       <p v-if="studio.warning" class="text-neutral-600" role="alert">{{ studio.warning }}</p>
     </section>
 
@@ -387,9 +399,14 @@ onBeforeUnmount(() => {
       <div class="grid gap-2 border-t border-line-subtle pt-3">
         <div class="grid grid-cols-[1fr_auto] gap-2">
           <label class="grid gap-1 text-caption text-neutral-500">输出格式
-            <select v-model="studio.format" :disabled="!studio.supports('output_format')" @change="studio.transparent = false">
-              <option value="png">PNG</option><option value="jpeg">JPEG</option><option value="webp">WebP</option>
-            </select>
+            <AppSelect
+              block
+              :model-value="studio.format"
+              :options="[{ label: 'PNG', value: 'png' }, { label: 'JPEG', value: 'jpeg' }, { label: 'WebP', value: 'webp' }]"
+              :disabled="!studio.supports('output_format')"
+              aria-label="输出格式"
+              @update:model-value="(value: string | number) => { studio.format = String(value) as typeof studio.format; studio.transparent = false }"
+            />
           </label>
           <label
             class="choice flex h-[34px] cursor-pointer items-center gap-2 self-end px-3"

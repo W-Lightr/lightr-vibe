@@ -13,8 +13,17 @@ import { languageByPath } from '../../../utils/file'
 import { defineDiffThemes, useGitDiff } from '../useGitDiff'
 import WindowControls from './WindowControls.vue'
 import { getAppWindow } from '../../../utils/window'
+import AppSelect from '../../../components/AppSelect.vue'
 
 const theme = ref('git-words')
+
+function setIgnoreTrim(value: string | number): void {
+  ignoreTrim.value = value === 'true'
+}
+
+function setTheme(value: string | number): void {
+  theme.value = String(value)
+}
 
 const query = new URLSearchParams(location.search)
 const root = query.get('root') ?? ''
@@ -139,27 +148,34 @@ onUnmounted(() => {
         <button title="上一处差异 (Shift+F7)" :disabled="!hunks?.length" @click="jump(index - 1)"><ArrowUp /></button>
         <button title="下一处差异 (F7)" :disabled="!hunks?.length" @click="jump(index + 1)"><ArrowDown /></button>
         <button title="上一个文件 (Alt+←)" :disabled="busy || fileIndex <= 0" @click="moveFile(-1)"><ArrowLeft /></button>
-        <label class="relative px-1 tabular-nums" data-no-drag>
-          {{ fileIndex + 1 }}/{{ files.length }} 个文件
-          <select class="absolute inset-0 w-full cursor-pointer opacity-0" aria-label="切换变更文件" :title="path"
-            :value="path" :disabled="busy" @change="load(($event.target as HTMLSelectElement).value)">
-            <option v-if="!file" :value="path" disabled>{{ path }}</option>
-            <option v-for="f in files" :key="f.status + f.path" :value="f.path">{{ f.status.trim() }} · {{ f.path }}</option>
-          </select>
-        </label>
+        <AppSelect
+          size="sm"
+          :model-value="path"
+          :trigger-label="`${fileIndex + 1}/${files.length} 个文件`"
+          :options="files.map(f => ({ label: `${f.status.trim()} · ${f.path}`, value: f.path }))"
+          :disabled="busy"
+          aria-label="切换变更文件"
+          @update:model-value="(value: string | number) => load(String(value))"
+        />
         <button title="下一个文件 (Alt+→)" :disabled="busy || fileIndex + 1 >= files.length" @click="moveFile(1)"><ArrowRight /></button>
         <i />
         <button title="并排对比" :aria-pressed="split" @click="split = true"><Columns2 /></button>
         <button title="行内对比" :aria-pressed="!split" @click="split = false"><List /></button>
         <i />
-        <select v-model="ignoreTrim" aria-label="空白处理">
-          <option :value="false">不忽略</option>
-          <option :value="true">忽略首尾空白</option>
-        </select>
-        <select v-model="theme" aria-label="差异高亮">
-          <option value="git-words">高亮单词</option>
-          <option value="git-lines">高亮行</option>
-        </select>
+        <AppSelect
+          size="sm"
+          :model-value="String(ignoreTrim)"
+          :options="[{ label: '不忽略', value: 'false' }, { label: '忽略首尾空白', value: 'true' }]"
+          aria-label="空白处理"
+          @update:model-value="setIgnoreTrim"
+        />
+        <AppSelect
+          size="sm"
+          :model-value="theme"
+          :options="[{ label: '高亮单词', value: 'git-words' }, { label: '高亮行', value: 'git-lines' }]"
+          aria-label="差异高亮"
+          @update:model-value="setTheme"
+        />
         <button title="折叠未更改区域" :aria-pressed="collapse" @click="collapse = !collapse"><ChevronsDownUp /></button>
         <button title="显示空格与制表符" :aria-pressed="whitespace" @click="whitespace = !whitespace"><Space /></button>
         <button title="自动换行" :aria-pressed="wrap" @click="wrap = !wrap"><WrapText /></button>

@@ -7,6 +7,7 @@ import { lightrAgentService } from '../../services/lightrAgentService'
 import { isWorklogDate } from '../../services/worklogStorage'
 import { useWorklogStore } from '../../stores/worklog'
 import { createId } from '../../utils/id'
+import AppSelect from '../../components/AppSelect.vue'
 import { fields, presets, rangeFor, summarize, type Period } from './report'
 
 const props = defineProps<{ date: string }>()
@@ -142,9 +143,14 @@ async function output(action: 'copy' | 'export') {
             删除此模板？
           </NPopconfirm>
         </div>
-        <select v-model="templateId" aria-label="总结模板" :disabled="editing">
-          <option v-for="item in options" :key="item.id" :value="item.id">{{ item.name }}</option>
-        </select>
+        <AppSelect
+          block
+          :model-value="templateId"
+          :options="options.map(item => ({ label: item.name, value: item.id }))"
+          :disabled="editing"
+          aria-label="总结模板"
+          @update:model-value="(value: string | number) => (templateId = String(value))"
+        />
         <template v-if="editing">
           <input v-model="name" aria-label="模板名称" placeholder="模板名称" />
           <textarea ref="editor" v-model="body" aria-label="模板内容" rows="10" class="resize-y font-mono" />
