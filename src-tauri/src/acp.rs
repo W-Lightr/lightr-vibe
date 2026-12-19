@@ -1829,29 +1829,37 @@ fn mcp_servers_for(app: &AppHandle, conn_id: &str, engine: AgentType, interactiv
     let mut builtins = Vec::new();
     if interactive
         && !conn_id.starts_with("office-agent:")
+        && crate::builtin_tools::is_enabled(crate::builtin_tools::ID_IMAGE)
         && crate::image_studio::agent_tools_enabled()
     {
         if let Some(image) = image_tools::server(app, conn_id) {
             builtins.push(image);
         }
     }
-    if let Some(ask) = builtin_ask_server(app, conn_id) {
-        builtins.push(ask);
+    // 内置技能开关（设置 → 内置技能）：关闭后新会话不再注入对应工具组。
+    if crate::builtin_tools::is_enabled(crate::builtin_tools::ID_ASK) {
+        if let Some(ask) = builtin_ask_server(app, conn_id) {
+            builtins.push(ask);
+        }
     }
-    if browser_tools_enabled() {
+    if crate::builtin_tools::is_enabled(crate::builtin_tools::ID_BROWSER) && browser_tools_enabled() {
         if let Some(browser) = builtin_browser_server(app, conn_id) {
             builtins.push(browser);
         }
     }
     // 知识库启用且已有 wiki 页时，给普通会话注入只读检索工具（不含 kb_write_page）。
     // 文档会话只注入用户明选的摘录，不隐式开放整个知识库。
-    if !conn_id.starts_with("office-agent:") && crate::knowledge::read_tools_enabled() {
+    if !conn_id.starts_with("office-agent:")
+        && crate::builtin_tools::is_enabled(crate::builtin_tools::ID_KNOWLEDGE)
+        && crate::knowledge::read_tools_enabled()
+    {
         if let Some(kb) = builtin_kb_server(app, conn_id, false) {
             builtins.push(kb);
         }
     }
     // Office 窗口注册了当前文档/幻灯片时，只给内置 Lightr Agent 注入 office 工具。
     if engine == AgentType::LightrAgent
+        && crate::builtin_tools::is_enabled(crate::builtin_tools::ID_OFFICE)
         && (crate::office::has_active_document()
             || crate::office::has_active_slide_deck()
             || crate::office::has_active_sheet())

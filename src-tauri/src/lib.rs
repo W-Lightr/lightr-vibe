@@ -6,6 +6,7 @@ mod agent_type;
 mod automation;
 #[cfg(target_os = "windows")]
 mod browser;
+mod builtin_tools;
 mod delegation;
 mod engine;
 mod fonts;
@@ -254,6 +255,12 @@ pub fn run() {
             delegation::delegation_get_settings,
             delegation::delegation_set_settings,
             delegation::delegation_list,
+            // 内置技能（内置 MCP 工具组）开关 + 关于页调试信息
+            builtin_tools::builtin_tools_list,
+            builtin_tools::builtin_tools_set_enabled,
+            builtin_tools::app_debug_info,
+            builtin_tools::app_debug_mode_get,
+            builtin_tools::app_debug_mode_set,
             // 自动化（task 10-26-automation-scheduler）：CRUD + 调度引擎
             automation::automation_list,
             automation::automation_get,

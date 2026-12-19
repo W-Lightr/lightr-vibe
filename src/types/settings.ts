@@ -40,5 +40,18 @@ export const DEFAULT_BROWSER_SETTINGS: BrowserSettings = {
   snapshotMaxChars: 40000,
 }
 
-/** 设置分区 id：只保留已实现的分区（与 SettingsMenu 条目一致）。 */
-export type SettingsSectionId = 'workspace' | 'appearance' | 'agent' | 'mcp' | 'skills' | 'browser' | 'knowledge' | 'image'
+/**
+ * 设置分区 id：只保留已实现的分区（与 SettingsMenu 条目一致）。
+ * `debug` 是隐藏分区：关于页版本号连点 5 次解锁后才出现在菜单里。
+ */
+export type SettingsSectionId =
+  | 'workspace'
+  | 'appearance'
+  | 'agent'
+  | 'mcp'
+  | 'skills'
+  | 'browser'
+  | 'knowledge'
+  | 'image'
+  | 'about'
+  | 'debug'
