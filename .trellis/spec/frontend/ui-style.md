@@ -156,14 +156,57 @@ Text roles:
 
 ---
 
+## Dropdowns (Codex style)
+
+All dropdowns share one look and one component. Native `<select>` is
+**forbidden** — its menu is rendered by the OS and cannot be themed.
+
+- **`src/components/AppSelect.vue` is the default dropdown** for every
+  single-select in the app (settings, composer, toolbars, dialogs, list rows).
+  Its option type lives in `src/components/appSelect.ts`.
+- Trigger:
+  - `size="md"` → `h-8 px-2.5 text-body-sm`; `size="sm"` → `h-7 px-2 text-caption`.
+  - `rounded-lg border border-line bg-white`, hover `border-line-strong`
+    (+ `surface-hover/40`), disabled `opacity-50`.
+  - Value `neutral-800`, placeholder `neutral-400`; long text truncates with
+    `min-w-0 flex-1 truncate`. `block` fills the parent; `triggerLabel`
+    overrides the display text without changing the value (e.g. `3/7 个文件`).
+- Menu (Teleported to `body`, `position: fixed`, `z-index: 2000`):
+  - `rounded-xl border border-line bg-white p-1`, one-off low-opacity shadow
+    (same recipe as `shadow-elev-3`), `max-height: 320px`, scrolls inside.
+  - Opens below the trigger; flips above when there is less than 200px of
+    viewport space. Closes on outside mousedown, wheel/scroll and resize.
+  - Option row `h-8 rounded-md px-2 text-body-sm` (sm: `h-7 text-caption`),
+    hover `surface-hover`, selected item `font-medium` + `Check` icon on the
+    right, disabled item `neutral-400` with a `hint` such as `不可用`.
+- Keyboard: `↑/↓`, `Home/End`, `Enter/Space`, `Esc`, `Tab` closes; the trigger
+  is `div[role=combobox]` (not `<button>`) so page-level button styles never
+  leak in. Always pass `aria-label` when there is no visible label.
+- Value contract: `string | number`; `null`/`undefined` shows the placeholder.
+  Boolean/union values are mapped at the call site (e.g. `value === 'true'`),
+  and "follow default" options use `''` rather than `null`.
+
+**naive-ui `NSelect`** stays allowed only when the widget needs behavior that
+`AppSelect` does not model (filterable/async/multiple/grouped options). Its
+visual skin is centralized: `App.vue` `themeOverrides.Select.menuBoxShadow`
+and `themeOverrides.InternalSelectMenu` (menu radius 10, row 32/28, hover
+`rgba(17,24,39,.045)`, selected check `#171717`, text `#404040`). Do not skin
+individual `NSelect` instances.
+
+---
+
 ## Component-library boundary
 
-- naive-ui is used for behavior-heavy widgets (NSelect, NPopconfirm,
+- naive-ui is used for behavior-heavy widgets (complex NSelect, NPopconfirm,
   NDropdown, dialogs). Visual chrome is hand-built with Tailwind.
 - **`App.vue` owns global naive-ui theming** via `themeOverrides`
-  (`common`, `Input`, `InternalSelection`, `Popover`, `Dropdown`, `Tooltip`,
-  `Dialog`, `Button`, `Message`). Keep radius (8/10/12), heights (34/30),
-  font size (14/13), borders and shadows centralized there.
+  (`common`, `Input`, `InternalSelection`, `Select`, `InternalSelectMenu`,
+  `Popover`, `Dropdown`, `Tooltip`, `Dialog`, `Button`, `Message`). Keep radius
+  (8/10/12), heights (34/30), font size (14/13), borders, shadows and dropdown
+  menu metrics centralized there.
+- Dropdowns: single-select uses `AppSelect.vue`; native `<select>` is not
+  allowed. Only filterable/async/multiple selects may use globally themed
+  `NSelect`.
 - Do **not** add per-component `:deep(.n-*)` skinning unless the override is
   layout-specific. Do not introduce a second component library.
 - Monaco editor: light `vs` theme. xterm: `{ background: '#171717',
@@ -188,9 +231,11 @@ and Latin/number (`共 3 个任务`), use full-width punctuation, no italics.
 3. Grays for hierarchy, black only for active/generating/focus, red only for
    destructive/close. `neutral-400` never carries information.
 4. Inputs: `rounded-lg`, `border-line`, `bg-surface-raised`, `.field-focus`.
-5. Buttons/rows: `rounded-lg`, hover `surface-hover`, selected
+5. Dropdowns: `AppSelect` (never `<select>`); menus `rounded-xl` + hairline +
+   low shadow, 32px rows, `Check` on the selected row.
+6. Buttons/rows: `rounded-lg`, hover `surface-hover`, selected
    `surface-active` + `font-medium`.
-6. Dialogs/popovers: `rounded-xl`, `line-subtle`, `shadow-elev-2/3`.
-7. lucide icon 16/14/12, matching adjacent text color.
-8. Inside the drag region, add `data-no-drag` to anything interactive.
-9. Chinese copy; numbers use `.tnum`; keep density, no giant whitespace.
+7. Dialogs/popovers: `rounded-xl`, `line-subtle`, `shadow-elev-2/3`.
+8. lucide icon 16/14/12, matching adjacent text color.
+9. Inside the drag region, add `data-no-drag` to anything interactive.
+10. Chinese copy; numbers use `.tnum`; keep density, no giant whitespace.

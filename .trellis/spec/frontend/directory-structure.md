@@ -19,6 +19,7 @@ is mocked in the frontend for now).
 src/
 ├── main.ts                 # App bootstrap: Monaco workers, Pinia, Router
 ├── App.vue                 # Root: frameless-window drag, NConfigProvider/NMessageProvider
+├── components/             # Shared UI primitives used by 2+ features (AppSelect, FileTypeIcon, ...)
 ├── assets/
 │   └── main.css            # Tailwind v4 entry (@import "tailwindcss") + global tweaks
 ├── composables/            # useXxx() functions (e.g. useConversation, useConversationScroll)
@@ -48,8 +49,11 @@ src/
   `src/views/<feature>/components/`. Everything the coding workspace needs is
   in `src/views/coding/components/` (e.g. `SessionItem.vue`, `MessageComposer.vue`).
 - **Cross-feature pages** stay directly in `src/views/` (`ToolsView.vue`).
-- A component used by only one feature must NOT be promoted to a global
-  `components/` dir — there is no global components directory in this project.
+- **Genuinely shared UI primitives** live in `src/components/` — only when two or
+  more features use them (`AppSelect.vue` + `appSelect.ts`, `FileTypeIcon.vue`,
+  `GlobalHeader.vue`, `KnowledgeReferences.vue`, `WorkbenchMenu.vue`). A
+  component used by only one feature stays in that feature's `components/`
+  directory; do not promote single-use components.
 - **Shared pure logic** goes to `src/utils/` (no Vue imports): ID generation
   (`id.ts`), time formatting (`time.ts`), file-type mapping (`file.ts`),
   app data dir resolution (`appData.ts`).

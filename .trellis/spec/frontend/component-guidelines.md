@@ -109,6 +109,12 @@ const emit = defineEmits<{
   never globally registered. App-level providers (`NConfigProvider`,
   `NMessageProvider`) live in `App.vue` only. Used for popconfirm/select-style
   widgets; most chrome is hand-built with Tailwind.
+- **Dropdowns**: single-select UI uses the shared `src/components/AppSelect.vue`
+  (`role=combobox` trigger + teleported menu; option type in
+  `src/components/appSelect.ts`). Native `<select>` is not allowed. Only
+  filterable/async/multiple selects may use `NSelect`, and their skin comes from
+  the global `themeOverrides` in `App.vue` — never per-instance styling.
+  Visual contract lives in `ui-style.md` → *Dropdowns (Codex style)*.
 - **lucide-vue-next**: icon source, named imports per icon
   (`import { Pencil, Trash2 } from 'lucide-vue-next'`).
 - **@xterm/xterm** + addon-fit: sidebar terminal (`TerminalView.vue`); its CSS is
