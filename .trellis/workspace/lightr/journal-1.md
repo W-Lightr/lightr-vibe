@@ -482,3 +482,26 @@
 ### Next Steps
 
 - 配置真实 OpenAI Images 或兼容渠道后进行付费生成、编辑与额度人工验收。
+
+
+## Session 20: 在线语音输入与 v0.1.5
+<!-- trellis-session: v=2 fp=a9f6a94abb51d3df -->
+
+**Date**: 2026-12-19
+**Task**: 在线语音输入与 v0.1.5
+**Branch**: `feature/lightr-agent-confirm-mode`
+
+### Summary
+
+首页与会话共用在线语音输入，静音两秒结束，回填草稿。语音模拟测试、前端构建和 Rust 检查通过，创建本地 v0.1.5 标签。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `2ac3cb5` | feat(chat): 首页和会话支持在线语音输入，静音两秒自动结束 |
+| `c47164f` | chore: 升级版本到 0.1.5 |
+
+### Status
+
+[OK] **Completed**
