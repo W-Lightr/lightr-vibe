@@ -99,6 +99,16 @@
 | Kimi Code | `npm i -g @moonshot-ai/kimi-code`（`kimi acp`） |
 | Pi | `npm i -g pi-acp`（`pi-acp`） |
 | Grok | `npm i -g @xai-official/grok`（`grok agent stdio`） |
+| OpenClaw | `npm i -g openclaw`（`openclaw acp`；不接受会话级 MCP） |
+| Qoder | `npm i -g @qoder-ai/qodercli`（`qoder --acp`） |
+| DeepSeek Harness | `npm i -g deepseek-acp`（`deepseek-acp`） |
+| Command Code | `npm i -g command-code`（`command-code acp`） |
+| ZCode | `npm i -g zcode-acp-server` + 官方 ZCode（`zcode-acp-server server`） |
+| Kiro CLI | Kiro 官方安装器（`kiro-cli acp`） |
+| TRAE CLI | TRAE 官方安装器（`traecli acp serve`） |
+| MiniMax Code | MiniMax 官方安装器（`mcode acp`） |
+
+Google Antigravity 暂不接入（codeg 采用自动下载二进制，本项目不做下载器）。
 
 外部引擎统一走 ACP：应用只解析命令并启动，不下载、不覆盖厂商 CLI；首次使用请在终端完成登录。
 不同 Agent 的具体能力以其自身实现为准；应用会在缺失或不可用时给出提示。

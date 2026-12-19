@@ -15,6 +15,14 @@ export type EngineWire =
   | 'kimi_code'
   | 'pi'
   | 'grok'
+  | 'open_claw'
+  | 'qoder'
+  | 'deepseek'
+  | 'command_code'
+  | 'zcode'
+  | 'kiro'
+  | 'trae'
+  | 'minimax_code'
 
 export interface AgentNpmStatus {
   node: string | null
@@ -37,6 +45,14 @@ export const BUILTIN_ENGINE_WIRES: EngineWire[] = [
   'kimi_code',
   'pi',
   'grok',
+  'open_claw',
+  'qoder',
+  'deepseek',
+  'command_code',
+  'zcode',
+  'kiro',
+  'trae',
+  'minimax_code',
 ]
 
 /** 默认引擎 wire（设置页不可用时的兜底）。 */
@@ -56,6 +72,14 @@ export const ENGINE_LABELS: Record<EngineWire, string> = {
   kimi_code: 'Kimi Code',
   pi: 'Pi',
   grok: 'Grok',
+  open_claw: 'OpenClaw',
+  qoder: 'Qoder',
+  deepseek: 'DeepSeek Harness',
+  command_code: 'Command Code',
+  zcode: 'ZCode',
+  kiro: 'Kiro CLI',
+  trae: 'TRAE CLI',
+  minimax_code: 'MiniMax Code',
 }
 
 /** 可分配引擎的通用视图（AgentAssignPicker 用，技能 / MCP 共用）。 */

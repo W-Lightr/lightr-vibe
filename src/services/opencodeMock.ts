@@ -67,6 +67,14 @@ const MOCK_NOT_INSTALLED = new Set([
   'kimi_code',
   'pi',
   'grok',
+  'open_claw',
+  'qoder',
+  'deepseek',
+  'command_code',
+  'zcode',
+  'kiro',
+  'trae',
+  'minimax_code',
 ])
 
 /** mock 检测：opencode 恒通过；claude/codex 复现「外部适配器未安装」语义；

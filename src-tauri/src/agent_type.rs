@@ -34,6 +34,22 @@ pub enum AgentType {
     Pi,
     /// xAI Grok（原生 ACP：`grok agent stdio`）。
     Grok,
+    /// OpenClaw 自托管助手（原生 ACP：`openclaw acp`；不接受 session MCP）。
+    OpenClaw,
+    /// Alibaba Qoder（原生 ACP：`qoder --acp`）。
+    Qoder,
+    /// DeepSeek Harness（`deepseek-acp` 适配器）。
+    DeepSeek,
+    /// Command Code（原生 ACP：`command-code acp`）。
+    CommandCode,
+    /// ZCode（社区 ACP 桥：`zcode-acp-server server`，需官方 ZCode）。
+    ZCode,
+    /// Amazon Kiro CLI（厂商 CLI：`kiro-cli acp`）。
+    Kiro,
+    /// ByteDance TRAE CLI（厂商 CLI：`traecli acp serve`）。
+    Trae,
+    /// MiniMax Code（厂商 CLI：`mcode acp`）。
+    MiniMaxCode,
 }
 
 /// 所有内置变体（供单测遍历穷尽性）。
@@ -50,6 +66,14 @@ pub const BUILTIN_AGENT_TYPES: &[AgentType] = &[
     AgentType::KimiCode,
     AgentType::Pi,
     AgentType::Grok,
+    AgentType::OpenClaw,
+    AgentType::Qoder,
+    AgentType::DeepSeek,
+    AgentType::CommandCode,
+    AgentType::ZCode,
+    AgentType::Kiro,
+    AgentType::Trae,
+    AgentType::MiniMaxCode,
 ];
 
 impl AgentType {
@@ -70,6 +94,14 @@ impl AgentType {
             AgentType::KimiCode => "kimi_code",
             AgentType::Pi => "pi",
             AgentType::Grok => "grok",
+            AgentType::OpenClaw => "open_claw",
+            AgentType::Qoder => "qoder",
+            AgentType::DeepSeek => "deepseek",
+            AgentType::CommandCode => "command_code",
+            AgentType::ZCode => "zcode",
+            AgentType::Kiro => "kiro",
+            AgentType::Trae => "trae",
+            AgentType::MiniMaxCode => "minimax_code",
         }
     }
 
@@ -88,6 +120,14 @@ impl AgentType {
             "kimi_code" => Some(AgentType::KimiCode),
             "pi" => Some(AgentType::Pi),
             "grok" => Some(AgentType::Grok),
+            "open_claw" => Some(AgentType::OpenClaw),
+            "qoder" => Some(AgentType::Qoder),
+            "deepseek" => Some(AgentType::DeepSeek),
+            "command_code" => Some(AgentType::CommandCode),
+            "zcode" => Some(AgentType::ZCode),
+            "kiro" => Some(AgentType::Kiro),
+            "trae" => Some(AgentType::Trae),
+            "minimax_code" => Some(AgentType::MiniMaxCode),
             _ => None,
         }
     }
@@ -140,7 +180,7 @@ mod tests {
     /// BUILTIN 枚举全部变体（新增变体忘补 BUILTIN 时此测失败）。
     #[test]
     fn builtin_covers_all_variants() {
-        assert_eq!(BUILTIN_AGENT_TYPES.len(), 12);
+        assert_eq!(BUILTIN_AGENT_TYPES.len(), 20);
         for agent in [
             AgentType::OpenCode,
             AgentType::ClaudeCode,
@@ -154,6 +194,14 @@ mod tests {
             AgentType::KimiCode,
             AgentType::Pi,
             AgentType::Grok,
+            AgentType::OpenClaw,
+            AgentType::Qoder,
+            AgentType::DeepSeek,
+            AgentType::CommandCode,
+            AgentType::ZCode,
+            AgentType::Kiro,
+            AgentType::Trae,
+            AgentType::MiniMaxCode,
         ] {
             assert!(BUILTIN_AGENT_TYPES.contains(&agent), "missing {agent}");
         }
@@ -170,6 +218,14 @@ mod tests {
         assert_eq!(AgentType::KimiCode.as_wire(), "kimi_code");
         assert_eq!(AgentType::Pi.as_wire(), "pi");
         assert_eq!(AgentType::Grok.as_wire(), "grok");
+        assert_eq!(AgentType::OpenClaw.as_wire(), "open_claw");
+        assert_eq!(AgentType::Qoder.as_wire(), "qoder");
+        assert_eq!(AgentType::DeepSeek.as_wire(), "deepseek");
+        assert_eq!(AgentType::CommandCode.as_wire(), "command_code");
+        assert_eq!(AgentType::ZCode.as_wire(), "zcode");
+        assert_eq!(AgentType::Kiro.as_wire(), "kiro");
+        assert_eq!(AgentType::Trae.as_wire(), "trae");
+        assert_eq!(AgentType::MiniMaxCode.as_wire(), "minimax_code");
     }
 
     /// 内置引擎的 wire 往返（新增 `lightr_agent` 必须可稳定落盘/读回）。

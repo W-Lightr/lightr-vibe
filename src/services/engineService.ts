@@ -24,6 +24,14 @@ const MOCK_AGENTS: Array<[EngineWire, string, number, boolean]> = [
   ['kimi_code', 'Moonshot AI 的 CLI 编码助手（原生 ACP）', 8, false],
   ['pi', '可自我扩展的编码 Agent（pi-acp 适配器）', 9, false],
   ['grok', 'xAI 的编码 Agent 与 CLI（原生 ACP）', 10, false],
+  ['open_claw', '自托管个人 AI 助手（原生 ACP；不接受会话级 MCP）', 11, false],
+  ['qoder', '阿里 Qoder 编码 Agent（原生 ACP）', 12, false],
+  ['deepseek', 'DeepSeek Harness（deepseek-acp 适配器）', 13, false],
+  ['command_code', 'Command Code 终端编码 Agent（原生 ACP）', 14, false],
+  ['zcode', 'Z.ai ZCode（zcode-acp-server 桥，需先装官方 ZCode）', 15, false],
+  ['kiro', 'Amazon Kiro CLI（原生 ACP）', 16, false],
+  ['trae', '字节 TRAE CLI（原生 ACP）', 17, false],
+  ['minimax_code', 'MiniMax Code 终端 Agent（原生 ACP）', 18, false],
 ]
 
 function mockList(): AcpAgentInfo[] {

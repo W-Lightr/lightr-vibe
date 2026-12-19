@@ -14,6 +14,14 @@ import codebuddyIcon from '@lobehub/icons-static-svg/icons/codebuddy-color.svg?r
 import kimiIcon from '@lobehub/icons-static-svg/icons/kimi-color.svg?raw'
 import piIcon from '@lobehub/icons-static-svg/icons/pi.svg?raw'
 import grokIcon from '@lobehub/icons-static-svg/icons/grok.svg?raw'
+import openclawIcon from '@lobehub/icons-static-svg/icons/openclaw-color.svg?raw'
+import qoderIcon from '@lobehub/icons-static-svg/icons/qoder-color.svg?raw'
+import deepseekIcon from '@lobehub/icons-static-svg/icons/deepseek-color.svg?raw'
+import kiroIcon from '@lobehub/icons-static-svg/icons/kiro-color.svg?raw'
+import traeIcon from '@lobehub/icons-static-svg/icons/trae-color.svg?raw'
+import commandCodeIcon from '@lobehub/icons-static-svg/icons/commandcode.svg?raw'
+import minimaxIcon from '@lobehub/icons-static-svg/icons/minimax-color.svg?raw'
+import zcodeIcon from '../assets/agents-zcode.svg?raw'
 
 /** wire → 图标 SVG 文本（未知引擎空串占位）。 */
 export const ENGINE_ICONS: Record<string, string> = {
@@ -29,6 +37,14 @@ export const ENGINE_ICONS: Record<string, string> = {
   kimi_code: kimiIcon,
   pi: piIcon,
   grok: grokIcon,
+  open_claw: openclawIcon,
+  qoder: qoderIcon,
+  deepseek: deepseekIcon,
+  kiro: kiroIcon,
+  trae: traeIcon,
+  command_code: commandCodeIcon,
+  minimax_code: minimaxIcon,
+  zcode: zcodeIcon,
 }
 
 /** 取引擎图标 SVG；未命中返回空串（调用方可回退通用图标）。 */

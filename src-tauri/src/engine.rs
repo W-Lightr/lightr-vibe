@@ -41,6 +41,9 @@ pub struct AcpAgentMeta {
     /// 显示名（UI 文案）
     pub name: &'static str,
     pub description: &'static str,
+    /// 是否向 session/new 注入 MCP 服务器。OpenClaw 会拒绝任何服务器条目，
+    /// 置 false 时整组不转发（含内置伴生 MCP 与用户 MCP）。
+    pub supports_mcp: bool,
     /// UI 排序权重（小的在前；前端按 sortOrder + name 排序）。既有引擎恒 0，
     /// 内置 Lightr Agent 用 -1 置顶。
     pub sort_order: i32,
@@ -96,6 +99,7 @@ const OPENCODE_META: AcpAgentMeta = AcpAgentMeta {
     agent_type: AgentType::OpenCode,
     name: "OpenCode",
     description: "支持 ACP（Agent Client Protocol）的开源编码 Agent",
+    supports_mcp: true,
     sort_order: 0,
     launch: LaunchSpec {
         // Windows 需覆盖 version-fox 的 .cmd/.bat shim；类 Unix 只有裸名
@@ -127,6 +131,7 @@ const CLAUDE_CODE_META: AcpAgentMeta = AcpAgentMeta {
     agent_type: AgentType::ClaudeCode,
     name: "Claude Code",
     description: "Anthropic Claude 的 ACP 适配器（claude-agent-acp）",
+    supports_mcp: true,
     sort_order: 0,
     launch: LaunchSpec {
         // npm 全局装的适配器命令在 Windows 上是 .cmd/.ps1 shim（无裸名/无 .exe）
@@ -159,6 +164,7 @@ const CODEX_META: AcpAgentMeta = AcpAgentMeta {
     agent_type: AgentType::Codex,
     name: "Codex CLI",
     description: "OpenAI Codex 的 ACP 适配器（codex-acp）",
+    supports_mcp: true,
     sort_order: 0,
     launch: LaunchSpec {
         bin_candidates: if cfg!(windows) {
@@ -191,6 +197,7 @@ const LIGHTR_AGENT_META: AcpAgentMeta = AcpAgentMeta {
     agent_type: AgentType::LightrAgent,
     name: "Lightr Agent",
     description: "内置编码 Agent，无需安装",
+    supports_mcp: true,
     sort_order: -1, // UI 列表置顶
     launch: LaunchSpec {
         // Bundled 不使用 PATH 扫描；保留裸名供 `bare_bin_name` / 诊断文案复用
@@ -224,6 +231,7 @@ macro_rules! external_acp_meta {
             agent_type: AgentType::$variant,
             name: $name,
             description: $desc,
+            supports_mcp: true,
             sort_order: 0,
             launch: LaunchSpec {
                 bin_candidates: if cfg!(windows) {
@@ -339,6 +347,112 @@ const GROK_META: AcpAgentMeta = external_acp_meta!(
     &[]
 );
 
+/// OpenClaw：接受 ACP 但拒绝 session 级 MCP，故 supports_mcp=false。
+const OPENCLAW_META: AcpAgentMeta = AcpAgentMeta {
+    agent_type: AgentType::OpenClaw,
+    name: "OpenClaw",
+    description: "自托管个人 AI 助手（原生 ACP；不接受会话级 MCP）",
+    supports_mcp: false,
+    sort_order: 11,
+    launch: LaunchSpec {
+        bin_candidates: if cfg!(windows) {
+            &["openclaw.cmd", "openclaw.exe", "openclaw.bat", "openclaw"]
+        } else {
+            &["openclaw"]
+        },
+        acp_args: &["acp"],
+        extra_env: &[],
+        env_strip: &[],
+        detect_args: &["--version"],
+        acp_probe_args: &["--version"],
+        config_path: None,
+        context_window: ContextWindowSource::None,
+        kind: LaunchKind::ExternalAdapter,
+        install_hint: Some("openclaw"),
+        env_profile: EngineEnvProfile::None,
+    },
+};
+
+/// Qoder：原生 ACP；暴露 token 用量，跨会话子代理交给前台会话。
+const QODER_META: AcpAgentMeta = external_acp_meta!(
+    Qoder,
+    "Qoder",
+    "阿里 Qoder 编码 Agent（原生 ACP）",
+    "qoder",
+    &["--acp"],
+    Some("@qoder-ai/qodercli"),
+    &[
+        ("QODER_EXPOSE_TOKEN_USAGE", "1"),
+        ("QODER_ENABLE_AGENT_SESSIONS", "0"),
+    ]
+);
+
+/// DeepSeek Harness：通过 `deepseek-acp` 适配器。
+const DEEPSEEK_META: AcpAgentMeta = external_acp_meta!(
+    DeepSeek,
+    "DeepSeek Harness",
+    "DeepSeek Harness（deepseek-acp 适配器）",
+    "deepseek-acp",
+    &[],
+    Some("deepseek-acp"),
+    &[]
+);
+
+/// Command Code：原生 ACP。
+const COMMAND_CODE_META: AcpAgentMeta = external_acp_meta!(
+    CommandCode,
+    "Command Code",
+    "Command Code 终端编码 Agent（原生 ACP）",
+    "command-code",
+    &["acp"],
+    Some("command-code"),
+    &[]
+);
+
+/// ZCode：npm 包只是桥，需要另装官方 ZCode（Node 22+ 且带 node:sqlite）。
+const ZCODE_META: AcpAgentMeta = external_acp_meta!(
+    ZCode,
+    "ZCode",
+    "Z.ai ZCode（zcode-acp-server 桥，需先装官方 ZCode）",
+    "zcode-acp-server",
+    &["server"],
+    Some("zcode-acp-server"),
+    &[]
+);
+
+/// Kiro CLI：厂商安装器提供的 CLI（不走 npm）。
+const KIRO_META: AcpAgentMeta = external_acp_meta!(
+    Kiro,
+    "Kiro CLI",
+    "Amazon Kiro CLI（原生 ACP）",
+    "kiro-cli",
+    &["acp"],
+    None,
+    &[]
+);
+
+/// TRAE CLI：厂商安装器提供的 CLI（不走 npm）。
+const TRAE_META: AcpAgentMeta = external_acp_meta!(
+    Trae,
+    "TRAE CLI",
+    "字节 TRAE CLI（原生 ACP）",
+    "traecli",
+    &["acp", "serve"],
+    None,
+    &[]
+);
+
+/// MiniMax Code：厂商安装器提供的 CLI（不走 npm）。
+const MINIMAX_CODE_META: AcpAgentMeta = external_acp_meta!(
+    MiniMaxCode,
+    "MiniMax Code",
+    "MiniMax Code 终端 Agent（原生 ACP）",
+    "mcode",
+    &["acp"],
+    None,
+    &[]
+);
+
 /// 静态查表（infallible；枚举穷尽 match）。
 pub fn get_agent_meta(agent_type: AgentType) -> AcpAgentMeta {
     match agent_type {
@@ -354,6 +468,14 @@ pub fn get_agent_meta(agent_type: AgentType) -> AcpAgentMeta {
         AgentType::KimiCode => KIMI_CODE_META,
         AgentType::Pi => PI_META,
         AgentType::Grok => GROK_META,
+        AgentType::OpenClaw => OPENCLAW_META,
+        AgentType::Qoder => QODER_META,
+        AgentType::DeepSeek => DEEPSEEK_META,
+        AgentType::CommandCode => COMMAND_CODE_META,
+        AgentType::ZCode => ZCODE_META,
+        AgentType::Kiro => KIRO_META,
+        AgentType::Trae => TRAE_META,
+        AgentType::MiniMaxCode => MINIMAX_CODE_META,
     }
 }
 
@@ -969,11 +1091,45 @@ mod tests {
             AgentType::KimiCode,
             AgentType::Pi,
             AgentType::Grok,
+            AgentType::OpenClaw,
+            AgentType::Qoder,
+            AgentType::DeepSeek,
+            AgentType::CommandCode,
+            AgentType::ZCode,
+            AgentType::Kiro,
+            AgentType::Trae,
+            AgentType::MiniMaxCode,
         ] {
             let meta = get_agent_meta(agent);
             assert!(!meta.launch.bin_candidates.is_empty(), "{agent}");
             assert!(!meta.launch.acp_probe_args.is_empty(), "{agent}");
             assert_eq!(meta.launch.kind, LaunchKind::ExternalAdapter, "{agent}");
+        }
+    }
+
+    /// 第二批引擎的特例：OpenClaw 拒收 MCP、Qoder 注入用量变量、厂商 CLI 无 npm 指引。
+    #[test]
+    fn second_batch_engine_specials() {
+        assert!(!get_agent_meta(AgentType::OpenClaw).supports_mcp);
+        assert_eq!(
+            get_agent_meta(AgentType::Qoder).launch.extra_env,
+            [
+                ("QODER_EXPOSE_TOKEN_USAGE", "1"),
+                ("QODER_ENABLE_AGENT_SESSIONS", "0")
+            ]
+        );
+        assert_eq!(
+            get_agent_meta(AgentType::DeepSeek).launch.install_hint,
+            Some("deepseek-acp")
+        );
+        assert_eq!(
+            get_agent_meta(AgentType::ZCode).launch.acp_args,
+            ["server"]
+        );
+        for agent in [AgentType::Kiro, AgentType::Trae, AgentType::MiniMaxCode] {
+            let meta = get_agent_meta(agent);
+            assert!(meta.launch.install_hint.is_none(), "{agent}");
+            assert!(meta.supports_mcp, "{agent}");
         }
     }
 

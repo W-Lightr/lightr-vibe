@@ -1829,6 +1829,11 @@ fn merge_mcp_servers(builtins: Vec<Value>, user: Vec<Value>) -> Value {
 /// 内置 `lightr-ask`（可能缺席）+ 内置 `lightr-browser`（工具组开启且可定位时）
 /// + 用户 MCP（按引擎过滤，见 `mcp::servers_for_engine`）。
 fn mcp_servers_for(app: &AppHandle, conn_id: &str, engine: AgentType, interactive: bool) -> Value {
+    // OpenClaw 等引擎拒绝 session 级 MCP 条目（会让 session/new 直接失败）：
+    // 整组不转发，内置伴生 MCP 与用户 MCP 都不注入。
+    if !engine::get_agent_meta(engine).supports_mcp {
+        return Value::Array(Vec::new());
+    }
     let mut builtins = Vec::new();
     if interactive
         && !conn_id.starts_with("office-agent:")
