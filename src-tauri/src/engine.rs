@@ -66,9 +66,11 @@ pub enum LaunchKind {
 pub struct LaunchSpec {
     /// resolve_bin 候选（含 .exe/.cmd/.bat；Windows 下按此顺序在 PATH 中查找）
     pub bin_candidates: &'static [&'static str],
-    /// ACP 子命令（spawn 时追加到 bin 后，如 `opencode acp`）；
-    /// ExternalAdapter 为空串（适配器命令本身即 ACP 入口，无子命令）
-    pub acp_subcommand: &'static str,
+    /// ACP 启动参数（spawn 时依次追加到 bin 后，如 `opencode acp`、
+    /// `gemini --acp --skip-trust`）；ExternalAdapter 通常为空。
+    pub acp_args: &'static [&'static str],
+    /// spawn 时注入的环境变量（如 Pi 的 `PI_ACP_ENABLE_EMBEDDED_CONTEXT`）。
+    pub extra_env: &'static [(&'static str, &'static str)],
     /// spawn 时移除的环境变量（泄漏会让子进程上游鉴权失败）
     pub env_strip: &'static [&'static str],
     /// 版本检测命令参数（如 `--version`）
@@ -102,7 +104,8 @@ const OPENCODE_META: AcpAgentMeta = AcpAgentMeta {
         } else {
             &["opencode"]
         },
-        acp_subcommand: "acp",
+        acp_args: &["acp"],
+        extra_env: &[],
         // 父进程可能从另一个运行中的 opencode 实例继承 server 凭据，泄漏给子进程会让
         // Zen 免费通道上游鉴权失败（-32603 Invalid credential）
         env_strip: &["OPENCODE_SERVER_USERNAME", "OPENCODE_SERVER_PASSWORD"],
@@ -137,7 +140,8 @@ const CLAUDE_CODE_META: AcpAgentMeta = AcpAgentMeta {
         } else {
             &["claude-agent-acp"]
         },
-        acp_subcommand: "", // 适配器命令即 ACP 入口
+        acp_args: &[], // 适配器命令即 ACP 入口
+        extra_env: &[],
         env_strip: &[],     // 实测：无已知需清洗变量
         detect_args: &["--version"],
         acp_probe_args: &["--version"], // 实测：--help 无输出，用 --version 当探针
@@ -167,7 +171,8 @@ const CODEX_META: AcpAgentMeta = AcpAgentMeta {
         } else {
             &["codex-acp"]
         },
-        acp_subcommand: "",
+        acp_args: &[],
+        extra_env: &[],
         env_strip: &[],
         detect_args: &["--version"],
         acp_probe_args: &["--version"],
@@ -194,7 +199,8 @@ const LIGHTR_AGENT_META: AcpAgentMeta = AcpAgentMeta {
         } else {
             &["goose-acp"]
         },
-        acp_subcommand: "",
+        acp_args: &[],
+        extra_env: &[],
         env_strip: &[],
         detect_args: &["--version"],
         acp_probe_args: &["--version"],
@@ -209,6 +215,130 @@ const LIGHTR_AGENT_META: AcpAgentMeta = AcpAgentMeta {
     },
 };
 
+/// 构造常见的外部 ACP 引擎声明：npm/厂商 CLI 已在 PATH 或 npm 全局 bin，
+/// 我们只解析、不下载（与 Claude/Codex 同一语义）。
+/// `windows` 候选覆盖 .cmd/.exe/.bat shim（npm 全局安装形态）。
+macro_rules! external_acp_meta {
+    ($variant:ident, $name:literal, $desc:literal, $bin:literal, $args:expr, $hint:expr, $env:expr) => {
+        AcpAgentMeta {
+            agent_type: AgentType::$variant,
+            name: $name,
+            description: $desc,
+            sort_order: 0,
+            launch: LaunchSpec {
+                bin_candidates: if cfg!(windows) {
+                    &[
+                        concat!($bin, ".cmd"),
+                        concat!($bin, ".exe"),
+                        concat!($bin, ".bat"),
+                        $bin,
+                    ]
+                } else {
+                    &[$bin]
+                },
+                acp_args: $args,
+                extra_env: $env,
+                env_strip: &[],
+                detect_args: &["--version"],
+                acp_probe_args: &["--version"],
+                config_path: None,
+                context_window: ContextWindowSource::None,
+                kind: LaunchKind::ExternalAdapter,
+                install_hint: $hint,
+                env_profile: EngineEnvProfile::None,
+            },
+        }
+    };
+}
+
+/// Gemini CLI：原生 ACP（`gemini --acp --skip-trust`）。
+const GEMINI_META: AcpAgentMeta = external_acp_meta!(
+    Gemini,
+    "Gemini CLI",
+    "Google 官方 Gemini CLI（原生 ACP）",
+    "gemini",
+    &["--acp", "--skip-trust"],
+    Some("@google/gemini-cli"),
+    &[]
+);
+
+/// Cline：自主编码 Agent（`cline --acp`）。
+const CLINE_META: AcpAgentMeta = external_acp_meta!(
+    Cline,
+    "Cline",
+    "Cline 自主编码 Agent（原生 ACP）",
+    "cline",
+    &["--acp"],
+    Some("cline"),
+    &[]
+);
+
+/// Cursor：厂商 CLI（`cursor-agent acp`），不通过 npm 分发。
+const CURSOR_META: AcpAgentMeta = external_acp_meta!(
+    Cursor,
+    "Cursor",
+    "Cursor 编码 Agent（cursor-agent acp）",
+    "cursor-agent",
+    &["acp"],
+    None,
+    &[]
+);
+
+/// Hermes Agent：Nous Research（`hermes acp`）。
+const HERMES_META: AcpAgentMeta = external_acp_meta!(
+    Hermes,
+    "Hermes Agent",
+    "Nous Research 的自我改进型 Agent（原生 ACP）",
+    "hermes",
+    &["acp"],
+    Some("hermes-agent"),
+    &[]
+);
+
+/// CodeBuddy：腾讯云（`codebuddy --acp`）。
+const CODEBUDDY_META: AcpAgentMeta = external_acp_meta!(
+    CodeBuddy,
+    "CodeBuddy",
+    "腾讯云 CodeBuddy AI 编码助手（原生 ACP）",
+    "codebuddy",
+    &["--acp"],
+    Some("@tencent-ai/codebuddy-code"),
+    &[]
+);
+
+/// Kimi Code：Moonshot（`kimi acp`）。
+const KIMI_CODE_META: AcpAgentMeta = external_acp_meta!(
+    KimiCode,
+    "Kimi Code",
+    "Moonshot AI 的 CLI 编码助手（原生 ACP）",
+    "kimi",
+    &["acp"],
+    Some("@moonshot-ai/kimi-code"),
+    &[]
+);
+
+/// Pi：通过 `pi-acp` 适配器；需要打开内嵌上下文开关。
+const PI_META: AcpAgentMeta = external_acp_meta!(
+    Pi,
+    "Pi",
+    "可自我扩展的编码 Agent（pi-acp 适配器）",
+    "pi-acp",
+    &[],
+    Some("pi-acp"),
+    &[("PI_ACP_ENABLE_EMBEDDED_CONTEXT", "true")]
+);
+
+/// Grok：xAI（`grok agent stdio`）。
+const GROK_META: AcpAgentMeta = external_acp_meta!(
+    Grok,
+    "Grok",
+    "xAI 的编码 Agent 与 CLI（原生 ACP）",
+    "grok",
+    &["agent", "stdio"],
+    Some("@xai-official/grok"),
+    &[]
+);
+
 /// 静态查表（infallible；枚举穷尽 match）。
 pub fn get_agent_meta(agent_type: AgentType) -> AcpAgentMeta {
     match agent_type {
@@ -216,6 +346,14 @@ pub fn get_agent_meta(agent_type: AgentType) -> AcpAgentMeta {
         AgentType::ClaudeCode => CLAUDE_CODE_META,
         AgentType::Codex => CODEX_META,
         AgentType::LightrAgent => LIGHTR_AGENT_META,
+        AgentType::Gemini => GEMINI_META,
+        AgentType::Cline => CLINE_META,
+        AgentType::Cursor => CURSOR_META,
+        AgentType::Hermes => HERMES_META,
+        AgentType::CodeBuddy => CODEBUDDY_META,
+        AgentType::KimiCode => KIMI_CODE_META,
+        AgentType::Pi => PI_META,
+        AgentType::Grok => GROK_META,
     }
 }
 
@@ -708,7 +846,7 @@ mod tests {
     #[test]
     fn opencode_meta_carries_launch_constants() {
         let meta = get_agent_meta(AgentType::OpenCode);
-        assert_eq!(meta.launch.acp_subcommand, "acp");
+        assert_eq!(meta.launch.acp_args, ["acp"]);
         assert!(meta.launch.env_strip.contains(&"OPENCODE_SERVER_USERNAME"));
         assert!(meta.launch.env_strip.contains(&"OPENCODE_SERVER_PASSWORD"));
         assert_eq!(meta.launch.detect_args, &["--version"]);
@@ -727,7 +865,7 @@ mod tests {
     fn adapter_metas_declare_external_adapter() {
         let claude = get_agent_meta(AgentType::ClaudeCode);
         assert_eq!(claude.launch.kind, LaunchKind::ExternalAdapter);
-        assert_eq!(claude.launch.acp_subcommand, "");
+        assert!(claude.launch.acp_args.is_empty());
         assert_eq!(claude.launch.env_strip, &[] as &[&str]);
         assert_eq!(claude.launch.detect_args, &["--version"]);
         assert_eq!(claude.launch.acp_probe_args, &["--version"]);
@@ -748,7 +886,7 @@ mod tests {
 
         let codex = get_agent_meta(AgentType::Codex);
         assert_eq!(codex.launch.kind, LaunchKind::ExternalAdapter);
-        assert_eq!(codex.launch.acp_subcommand, "");
+        assert!(codex.launch.acp_args.is_empty());
         assert_eq!(codex.launch.env_strip, &[] as &[&str]);
         assert_eq!(codex.launch.detect_args, &["--version"]);
         assert_eq!(codex.launch.acp_probe_args, &["--version"]);
@@ -796,6 +934,49 @@ mod tests {
         let _ = std::fs::remove_file(&exe);
     }
 
+    /// 新接入引擎的启动参数与 codeg registry 一致（改错会让握手失败）。
+    #[test]
+    fn replicated_engines_have_acp_launch_specs() {
+        // 与 codeg registry 对齐的启动参数（改错会让引擎握手失败）。
+        let gemini = get_agent_meta(AgentType::Gemini);
+        assert_eq!(gemini.launch.acp_args, ["--acp", "--skip-trust"]);
+        assert_eq!(gemini.launch.install_hint, Some("@google/gemini-cli"));
+
+        let cline = get_agent_meta(AgentType::Cline);
+        assert_eq!(cline.launch.acp_args, ["--acp"]);
+
+        let cursor = get_agent_meta(AgentType::Cursor);
+        assert_eq!(cursor.launch.bin_candidates[0], "cursor-agent.cmd");
+        assert_eq!(cursor.launch.acp_args, ["acp"]);
+        assert!(cursor.launch.install_hint.is_none());
+
+        let grok = get_agent_meta(AgentType::Grok);
+        assert_eq!(grok.launch.acp_args, ["agent", "stdio"]);
+
+        let pi = get_agent_meta(AgentType::Pi);
+        assert_eq!(
+            pi.launch.extra_env,
+            [("PI_ACP_ENABLE_EMBEDDED_CONTEXT", "true")]
+        );
+
+        // 所有新引擎都声明了可执行候选与 ACP 探测参数。
+        for agent in [
+            AgentType::Gemini,
+            AgentType::Cline,
+            AgentType::Cursor,
+            AgentType::Hermes,
+            AgentType::CodeBuddy,
+            AgentType::KimiCode,
+            AgentType::Pi,
+            AgentType::Grok,
+        ] {
+            let meta = get_agent_meta(agent);
+            assert!(!meta.launch.bin_candidates.is_empty(), "{agent}");
+            assert!(!meta.launch.acp_probe_args.is_empty(), "{agent}");
+            assert_eq!(meta.launch.kind, LaunchKind::ExternalAdapter, "{agent}");
+        }
+    }
+
     /// list_agents 覆盖所有内置变体。
     #[test]
     fn list_agents_covers_builtins() {
@@ -804,6 +985,8 @@ mod tests {
         assert_eq!(agents[0].agent_type.as_wire(), "open_code");
         assert!(agents.iter().any(|a| a.agent_type.as_wire() == "claude_code"));
         assert!(agents.iter().any(|a| a.agent_type.as_wire() == "codex"));
+        assert!(agents.iter().any(|a| a.agent_type.as_wire() == "gemini"));
+        assert!(agents.iter().any(|a| a.agent_type.as_wire() == "grok"));
         let lightr = agents
             .iter()
             .find(|a| a.agent_type.as_wire() == "lightr_agent")

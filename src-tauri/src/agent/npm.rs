@@ -151,6 +151,14 @@ fn packages(engine: AgentType, root: &Path) -> Result<Vec<Package>, String> {
         AgentType::ClaudeCode => "@anthropic-ai/claude-code",
         AgentType::Codex => "@openai/codex",
         AgentType::LightrAgent => return Err("内置引擎不使用 npm 安装".into()),
+        _ => {
+            // 其余引擎：包名即 meta 的安装提示（只有一个 npm 包）。
+            let hint = engine::get_agent_meta(engine)
+                .launch
+                .install_hint
+                .ok_or("该引擎不使用 npm 安装")?;
+            return Ok(vec![package(root, hint)]);
+        }
     };
     let adapter = engine::get_agent_meta(engine)
         .launch
@@ -162,6 +170,17 @@ fn packages(engine: AgentType, root: &Path) -> Result<Vec<Package>, String> {
 fn inspect(engine: AgentType) -> Result<NpmStatus, String> {
     if engine == AgentType::LightrAgent {
         return Err("内置引擎不使用 npm 安装".into());
+    }
+    // 厂商自带 CLI（Cursor）不需要 Node/npm：不显示误导性的「未找到 node」。
+    if engine != AgentType::OpenCode
+        && engine::get_agent_meta(engine).launch.install_hint.is_none()
+    {
+        return Ok(NpmStatus {
+            node: None,
+            npm: None,
+            packages: vec![],
+            problem: None,
+        });
     }
     let mut state = NpmStatus {
         node: None,

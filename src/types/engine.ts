@@ -2,7 +2,19 @@
 // 照 Rust 侧 AgentType::as_wire（wire 名是持久化契约，不可变）。
 
 /** 引擎 wire 标识：写入 Session.engineId / SessionIndexEntry.engineId。 */
-export type EngineWire = 'open_code' | 'claude_code' | 'codex' | 'lightr_agent'
+export type EngineWire =
+  | 'open_code'
+  | 'claude_code'
+  | 'codex'
+  | 'lightr_agent'
+  | 'gemini'
+  | 'cline'
+  | 'cursor'
+  | 'hermes'
+  | 'code_buddy'
+  | 'kimi_code'
+  | 'pi'
+  | 'grok'
 
 export interface AgentNpmStatus {
   node: string | null
@@ -17,6 +29,14 @@ export const BUILTIN_ENGINE_WIRES: EngineWire[] = [
   'claude_code',
   'codex',
   'lightr_agent',
+  'gemini',
+  'cline',
+  'cursor',
+  'hermes',
+  'code_buddy',
+  'kimi_code',
+  'pi',
+  'grok',
 ]
 
 /** 默认引擎 wire（设置页不可用时的兜底）。 */
@@ -28,6 +48,14 @@ export const ENGINE_LABELS: Record<EngineWire, string> = {
   open_code: 'OpenCode',
   claude_code: 'Claude Code',
   codex: 'Codex CLI',
+  gemini: 'Gemini CLI',
+  cline: 'Cline',
+  cursor: 'Cursor',
+  hermes: 'Hermes Agent',
+  code_buddy: 'CodeBuddy',
+  kimi_code: 'Kimi Code',
+  pi: 'Pi',
+  grok: 'Grok',
 }
 
 /** 可分配引擎的通用视图（AgentAssignPicker 用，技能 / MCP 共用）。 */

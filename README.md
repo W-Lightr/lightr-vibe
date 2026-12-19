@@ -85,11 +85,20 @@
 
 ## 支持的 Agent
 
-| Agent | 能力 |
+| Agent | 安装方式 |
 |---|---|
-| Lightr Agent（内置） | 对话、工具调用、权限、计划；随应用分发，无需安装 |
-| OpenCode | 对话、工具调用、计划、权限、提问、配置切换 |
-| Claude Code | 对话、思考、工具调用、计划、权限、提问、历史恢复 |
-| Codex | 对话、工具调用、计划、权限、提问 |
+| Lightr Agent（内置） | 随应用分发，无需安装 |
+| OpenCode | 系统 PATH 中的 `opencode` |
+| Claude Code | `npm i -g @agentclientprotocol/claude-agent-acp` |
+| Codex | `npm i -g @agentclientprotocol/codex-acp` |
+| Gemini CLI | `npm i -g @google/gemini-cli`（`gemini --acp`） |
+| Cline | `npm i -g cline`（`cline --acp`） |
+| Cursor | 官方 `cursor-agent` CLI（`cursor-agent acp`） |
+| Hermes Agent | `npm i -g hermes-agent`（`hermes acp`） |
+| CodeBuddy | `npm i -g @tencent-ai/codebuddy-code`（`codebuddy --acp`） |
+| Kimi Code | `npm i -g @moonshot-ai/kimi-code`（`kimi acp`） |
+| Pi | `npm i -g pi-acp`（`pi-acp`） |
+| Grok | `npm i -g @xai-official/grok`（`grok agent stdio`） |
 
+外部引擎统一走 ACP：应用只解析命令并启动，不下载、不覆盖厂商 CLI；首次使用请在终端完成登录。
 不同 Agent 的具体能力以其自身实现为准；应用会在缺失或不可用时给出提示。

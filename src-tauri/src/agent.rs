@@ -415,6 +415,11 @@ fn detect_inner(meta: &AcpAgentMeta, bundle_dir: Option<&Path>) -> DetectResult 
                 "未检测到适配器命令，请运行 `npm i -g {}`（需要 Node.js）",
                 hint
             ));
+        } else if matches!(meta.launch.kind, engine::LaunchKind::ExternalAdapter) {
+            problems.push(format!(
+                "未检测到 {} 命令，请按官方文档安装其 CLI 后重试",
+                meta.name
+            ));
         }
         if matches!(meta.launch.kind, engine::LaunchKind::Bundled { .. }) {
             problems.push("内置引擎文件缺失，请重新安装应用".into());

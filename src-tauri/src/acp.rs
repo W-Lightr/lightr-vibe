@@ -311,18 +311,18 @@ fn rpc_error_string(err: &Value) -> String {
 use engine::extract_exe_from_shim;
 
 /// 按 `SpawnSpec` 构造子进程命令（纯函数，便于单测；**不出现引擎名**）。
-/// `bare_bin` 供 CmdFallback 用（cmd 走 PATHEXT 解析）；`subcommand` 为空串时跳过。
+/// `bare_bin` 供 CmdFallback 用（cmd 走 PATHEXT 解析）；`args` 为空时只启动命令本身。
 fn command_from_spawn_spec(
     spec: engine::SpawnSpec,
     display_name: &str,
     bare_bin: &str,
-    subcommand: &str,
+    args: &[&str],
 ) -> Result<Command, String> {
     match spec {
         engine::SpawnSpec::Exe(path) => {
             let mut c = Command::new(path);
-            if !subcommand.is_empty() {
-                c.arg(subcommand);
+            for arg in args {
+                c.arg(arg);
             }
             Ok(c)
         }
@@ -331,8 +331,8 @@ fn command_from_spawn_spec(
             // 用去扩展名的裸名交给 cmd：cmd 走 PATHEXT 解析（可命中 .exe/.cmd/.bat），
             // 比写死 bin_candidates[0]（如 "opencode.exe"）更贴近原 `cmd /C opencode` 语义。
             c.arg("/C").arg(bare_bin);
-            if !subcommand.is_empty() {
-                c.arg(subcommand);
+            for arg in args {
+                c.arg(arg);
             }
             Ok(c)
         }
@@ -369,8 +369,11 @@ fn build_acp_command(
         engine::resolve_spawn(meta, bundle_dir.as_deref()),
         meta.name,
         engine::bare_bin_name(meta),
-        meta.launch.acp_subcommand,
+        meta.launch.acp_args,
     )?;
+    for (key, value) in meta.launch.extra_env {
+        cmd.env(key, value);
+    }
     for var in meta.launch.env_strip {
         cmd.env_remove(var);
     }
@@ -4698,39 +4701,44 @@ mod tests {
     fn command_from_spawn_spec_three_states() {
         use std::ffi::OsStr;
 
-        // Exe + 非空 subcommand（opencode 形态）：argv = [exe, "acp"]
+        // Exe + 非空 ACP 参数（opencode 形态）：argv = [exe, "acp"]
         let c = command_from_spawn_spec(
             engine::SpawnSpec::Exe(PathBuf::from("C:\\bin\\opencode.exe")),
             "OpenCode",
             "opencode",
-            "acp",
+            &["acp"],
         )
         .expect("Exe 应成功");
         let args: Vec<&OsStr> = c.get_args().collect();
         assert_eq!(args, vec![OsStr::new("acp")]);
 
-        // Exe + 空 subcommand（适配器形态）：无额外 argv
+        // Exe + 空参数（适配器形态）：无额外 argv
         let c = command_from_spawn_spec(
             engine::SpawnSpec::Exe(PathBuf::from("C:\\bin\\claude-agent-acp.cmd")),
             "Claude Code",
             "claude-agent-acp",
-            "",
+            &[],
         )
         .expect("Exe 应成功");
         assert_eq!(c.get_args().count(), 0);
 
-        // CmdFallback + 非空 subcommand：cmd /C <bare> <subcommand>
+        // CmdFallback + 多参数（Gemini 形态）：cmd /C <bare> --acp --skip-trust
         let c = command_from_spawn_spec(
             engine::SpawnSpec::CmdFallback,
-            "OpenCode",
-            "opencode",
-            "acp",
+            "Gemini CLI",
+            "gemini",
+            &["--acp", "--skip-trust"],
         )
         .expect("CmdFallback 应成功");
         let args: Vec<&OsStr> = c.get_args().collect();
         assert_eq!(
             args,
-            vec![OsStr::new("/C"), OsStr::new("opencode"), OsStr::new("acp")]
+            vec![
+                OsStr::new("/C"),
+                OsStr::new("gemini"),
+                OsStr::new("--acp"),
+                OsStr::new("--skip-trust")
+            ]
         );
 
         // NotInstalled：返回 Err，含安装指引，不构造 Command
@@ -4740,7 +4748,7 @@ mod tests {
             },
             "Codex CLI",
             "codex-acp",
-            "",
+            &[],
         )
         .expect_err("NotInstalled 应返回 Err");
         assert!(

@@ -18,6 +18,22 @@ pub enum AgentType {
     Codex,
     /// 内置 “Lightr Agent”：随安装包分发的 `goose-acp`（无需用户安装任何外部 CLI）。
     LightrAgent,
+    /// Google Gemini CLI（原生 ACP：`gemini --acp --skip-trust`）。
+    Gemini,
+    /// Cline 自主编码 Agent（原生 ACP：`cline --acp`）。
+    Cline,
+    /// Cursor Agent CLI（原生 ACP：`cursor-agent acp`）。
+    Cursor,
+    /// Nous Research Hermes Agent（原生 ACP：`hermes acp`）。
+    Hermes,
+    /// 腾讯云 CodeBuddy（原生 ACP：`codebuddy --acp`）。
+    CodeBuddy,
+    /// Moonshot Kimi Code（原生 ACP：`kimi acp`）。
+    KimiCode,
+    /// Pi 编码 Agent（`pi-acp` 适配器）。
+    Pi,
+    /// xAI Grok（原生 ACP：`grok agent stdio`）。
+    Grok,
 }
 
 /// 所有内置变体（供单测遍历穷尽性）。
@@ -26,6 +42,14 @@ pub const BUILTIN_AGENT_TYPES: &[AgentType] = &[
     AgentType::ClaudeCode,
     AgentType::Codex,
     AgentType::LightrAgent,
+    AgentType::Gemini,
+    AgentType::Cline,
+    AgentType::Cursor,
+    AgentType::Hermes,
+    AgentType::CodeBuddy,
+    AgentType::KimiCode,
+    AgentType::Pi,
+    AgentType::Grok,
 ];
 
 impl AgentType {
@@ -38,6 +62,14 @@ impl AgentType {
             AgentType::ClaudeCode => "claude_code",
             AgentType::Codex => "codex",
             AgentType::LightrAgent => "lightr_agent",
+            AgentType::Gemini => "gemini",
+            AgentType::Cline => "cline",
+            AgentType::Cursor => "cursor",
+            AgentType::Hermes => "hermes",
+            AgentType::CodeBuddy => "code_buddy",
+            AgentType::KimiCode => "kimi_code",
+            AgentType::Pi => "pi",
+            AgentType::Grok => "grok",
         }
     }
 
@@ -48,6 +80,14 @@ impl AgentType {
             "claude_code" => Some(AgentType::ClaudeCode),
             "codex" => Some(AgentType::Codex),
             "lightr_agent" => Some(AgentType::LightrAgent),
+            "gemini" => Some(AgentType::Gemini),
+            "cline" => Some(AgentType::Cline),
+            "cursor" => Some(AgentType::Cursor),
+            "hermes" => Some(AgentType::Hermes),
+            "code_buddy" => Some(AgentType::CodeBuddy),
+            "kimi_code" => Some(AgentType::KimiCode),
+            "pi" => Some(AgentType::Pi),
+            "grok" => Some(AgentType::Grok),
             _ => None,
         }
     }
@@ -97,14 +137,39 @@ mod tests {
         }
     }
 
-    /// BUILTIN 枚举全部四个变体（新增变体忘补 BUILTIN 时此测失败）。
+    /// BUILTIN 枚举全部变体（新增变体忘补 BUILTIN 时此测失败）。
     #[test]
     fn builtin_covers_all_variants() {
-        assert_eq!(BUILTIN_AGENT_TYPES.len(), 4);
-        assert!(BUILTIN_AGENT_TYPES.contains(&AgentType::OpenCode));
-        assert!(BUILTIN_AGENT_TYPES.contains(&AgentType::ClaudeCode));
-        assert!(BUILTIN_AGENT_TYPES.contains(&AgentType::Codex));
-        assert!(BUILTIN_AGENT_TYPES.contains(&AgentType::LightrAgent));
+        assert_eq!(BUILTIN_AGENT_TYPES.len(), 12);
+        for agent in [
+            AgentType::OpenCode,
+            AgentType::ClaudeCode,
+            AgentType::Codex,
+            AgentType::LightrAgent,
+            AgentType::Gemini,
+            AgentType::Cline,
+            AgentType::Cursor,
+            AgentType::Hermes,
+            AgentType::CodeBuddy,
+            AgentType::KimiCode,
+            AgentType::Pi,
+            AgentType::Grok,
+        ] {
+            assert!(BUILTIN_AGENT_TYPES.contains(&agent), "missing {agent}");
+        }
+    }
+
+    /// 新增内置引擎的 wire 名与 codeg 保持一致（数据互通无歧义）。
+    #[test]
+    fn replicated_engine_wires_match_codeg() {
+        assert_eq!(AgentType::Gemini.as_wire(), "gemini");
+        assert_eq!(AgentType::Cline.as_wire(), "cline");
+        assert_eq!(AgentType::Cursor.as_wire(), "cursor");
+        assert_eq!(AgentType::Hermes.as_wire(), "hermes");
+        assert_eq!(AgentType::CodeBuddy.as_wire(), "code_buddy");
+        assert_eq!(AgentType::KimiCode.as_wire(), "kimi_code");
+        assert_eq!(AgentType::Pi.as_wire(), "pi");
+        assert_eq!(AgentType::Grok.as_wire(), "grok");
     }
 
     /// 内置引擎的 wire 往返（新增 `lightr_agent` 必须可稳定落盘/读回）。

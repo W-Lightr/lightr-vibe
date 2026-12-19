@@ -4,53 +4,43 @@
 
 import { invoke } from '@tauri-apps/api/core'
 import type { AcpAgentInfo, AgentNpmStatus, EngineWire } from '../types/engine'
-import { BUILTIN_ENGINE_WIRES, DEFAULT_ENGINE_WIRE } from '../types/engine'
+import { BUILTIN_ENGINE_WIRES, DEFAULT_ENGINE_WIRE, ENGINE_LABELS } from '../types/engine'
 import { isTauri } from '../utils/isTauri'
 
 /**
- * 浏览器 mock：静态引擎列表（3 个内置引擎）。
- * `available` 与 mockDetect 口径一致：claude/codex 的外部适配器需用户自装
- * （mockDetect 返回 installed:false），故这里 available=false + 无版本号。
+ * 浏览器 mock：静态引擎列表（与 Rust 注册表同序同集合）。
+ * `available` 与 mockDetect 口径一致：外部引擎视为用户自装，available=false。
  */
+const MOCK_AGENTS: Array<[EngineWire, string, number, boolean]> = [
+  ['lightr_agent', '内置编码 Agent，无需安装', -1, true],
+  ['open_code', '支持 ACP（Agent Client Protocol）的开源编码 Agent', 0, true],
+  ['claude_code', 'Anthropic Claude 的 ACP 适配器（claude-agent-acp）', 1, false],
+  ['codex', 'OpenAI Codex 的 ACP 适配器（codex-acp）', 2, false],
+  ['gemini', 'Google 官方 Gemini CLI（原生 ACP）', 3, false],
+  ['cline', 'Cline 自主编码 Agent（原生 ACP）', 4, false],
+  ['cursor', 'Cursor 编码 Agent（cursor-agent acp）', 5, false],
+  ['hermes', 'Nous Research 的自我改进型 Agent（原生 ACP）', 6, false],
+  ['code_buddy', '腾讯云 CodeBuddy AI 编码助手（原生 ACP）', 7, false],
+  ['kimi_code', 'Moonshot AI 的 CLI 编码助手（原生 ACP）', 8, false],
+  ['pi', '可自我扩展的编码 Agent（pi-acp 适配器）', 9, false],
+  ['grok', 'xAI 的编码 Agent 与 CLI（原生 ACP）', 10, false],
+]
+
 function mockList(): AcpAgentInfo[] {
-  return [
-    {
-      agentType: 'lightr_agent',
-      name: 'Lightr Agent',
-      description: '内置编码 Agent，无需安装',
-      enabled: true,
-      sortOrder: -1,
-      available: true,
-      installedVersion: '1.60.2 (mock)',
-    },
-    {
-      agentType: 'open_code',
-      name: 'OpenCode',
-      description: '支持 ACP（Agent Client Protocol）的开源编码 Agent',
-      enabled: true,
-      sortOrder: 0,
-      available: true,
-      installedVersion: '1.18.35 (mock)',
-    },
-    {
-      agentType: 'claude_code',
-      name: 'Claude Code',
-      description: 'Anthropic Claude 的 ACP 适配器（claude-agent-acp）',
-      enabled: true,
-      sortOrder: 1,
-      available: false,
-      installedVersion: null,
-    },
-    {
-      agentType: 'codex',
-      name: 'Codex CLI',
-      description: 'OpenAI Codex 的 ACP 适配器（codex-acp）',
-      enabled: true,
-      sortOrder: 2,
-      available: false,
-      installedVersion: null,
-    },
-  ]
+  return MOCK_AGENTS.map(([agentType, description, sortOrder, available]) => ({
+    agentType,
+    name: ENGINE_LABELS[agentType],
+    description,
+    enabled: true,
+    sortOrder,
+    available,
+    installedVersion:
+      agentType === 'lightr_agent'
+        ? '1.60.2 (mock)'
+        : agentType === 'open_code'
+          ? '1.18.35 (mock)'
+          : null,
+  }))
 }
 
 /** mock 默认引擎内存态（刷新页面重置）；新装默认内置引擎（D2） */

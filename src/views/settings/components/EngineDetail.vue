@@ -20,6 +20,20 @@ const engineStore = useEngineStore()
 
 const detect = computed(() => agentStore.detectResult)
 const displayName = computed(() => engineStore.agentName(props.engineId))
+
+/** 各引擎的首次登录方式；未知引擎不显示该提示，避免给出错误命令。 */
+const loginHint = computed<string | null>(() => {
+  switch (props.engineId) {
+    case 'claude_code':
+      return 'claude auth login'
+    case 'codex':
+      return 'codex login'
+    case 'gemini':
+      return 'gemini'
+    default:
+      return null
+  }
+})
 </script>
 
 <template>
@@ -58,8 +72,11 @@ const displayName = computed(() => engineStore.agentName(props.engineId))
 
     <AgentInstaller :engine-id="engineId" />
     <PrecheckPanel />
-    <div class="card-surface p-3 text-caption text-neutral-500">
-      首次使用请在终端运行 <code>{{ engineId === 'codex' ? 'codex login' : 'claude auth login' }}</code> 完成登录。
+    <div v-if="loginHint" class="card-surface p-3 text-caption text-neutral-500">
+      首次使用请在终端运行 <code>{{ loginHint }}</code> 完成登录。
+    </div>
+    <div v-else class="card-surface p-3 text-caption text-neutral-500">
+      首次使用请在终端按 {{ displayName }} 的官方说明完成登录。
     </div>
   </div>
 </template>

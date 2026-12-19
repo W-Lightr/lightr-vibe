@@ -1145,6 +1145,9 @@ fn available_at(
         AgentType::ClaudeCode => &[(".claude", "Claude Code")],
         AgentType::Codex => &[(".agents", "Agents")],
         AgentType::LightrAgent => &[],
+        // 新接入的引擎（Gemini/Cline/Cursor/Hermes/CodeBuddy/Kimi/Pi/Grok）技能目录
+        // 尚未逐个确认，暂不参与扫描；技能链接仍只提供给上表四个引擎。
+        _ => &[],
     };
     let mut result = Vec::new();
     let mut add = |dir: &Path, source: &str, project: bool| {
@@ -1186,6 +1189,8 @@ pub async fn skills_available(
             AgentType::ClaudeCode => std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from),
             AgentType::Codex => std::env::var_os("CODEX_HOME").map(PathBuf::from),
             AgentType::LightrAgent => None,
+            // 新引擎暂无已知的独立技能配置目录（与 engine_targets 一致）。
+            _ => None,
         };
         let target = match config.filter(|dir| dir.is_absolute()) {
             Some(dir) => dir.join("skills"),
