@@ -1,0 +1,32 @@
+{
+  "id": "ooxml-model",
+  "name": "ooxml-model",
+  "title": "完整 OOXML 文档模型（阶段一：检查 + 字体补丁）",
+  "description": "把 Word 文档的真相源从 Tiptap JSON 迁移到 docx 原件：解析块与样式、按 part 打补丁保存，先打通“格式编辑（字体/字号）”与保留未编辑内容。",
+  "status": "in_progress",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P1",
+  "creator": "lightr",
+  "assignee": "lightr",
+  "createdAt": "2026-12-20",
+  "completedAt": null,
+  "branch": "main",
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [
+    "src-tauri/src/ooxml.rs",
+    "src-tauri/src/office.rs",
+    "src/views/office/editor/AcademicFormat.ts",
+    "src/views/office/components/WordRibbon.vue",
+    "src/composables/useOfficeAgent.ts"
+  ],
+  "notes": "阶段一已交付：inspect + patch + set_block_format + 预设降级。下一步接视图/保存链路。",
+  "meta": {}
+}

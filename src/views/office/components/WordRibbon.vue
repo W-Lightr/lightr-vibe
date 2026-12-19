@@ -214,9 +214,29 @@ function run(fn: (chain: Chain) => Chain): void {
   fn(current.chain().focus()).run()
 }
 
+function blockTypeAtCursor(): 'heading' | 'paragraph' | null {
+  const current = props.editor
+  if (!current) return null
+  const name = current.state.selection.$from.parent.type.name
+  return name === 'heading' || name === 'paragraph' ? name : null
+}
+
+/** 无选区时把字体写到整块（块级字体），有选区时按原来的 run mark 处理。 */
 function applyFontName(name: string): void {
   if (!name) {
     run((chain) => chain.unsetFontFamily())
+    return
+  }
+  const current = props.editor
+  const block = blockTypeAtCursor()
+  if (current && current.state.selection.empty && block) {
+    const family = fontStackFor(name)
+    current
+      .chain()
+      .focus()
+      .updateAttributes(block, { fontFamily: family })
+      .setFontFamily(family)
+      .run()
     return
   }
   run((chain) => chain.setFontFamily(fontStackFor(name)))
@@ -226,6 +246,17 @@ function applyFontSize(value: string): void {
   const size = Number.parseFloat(value)
   if (!Number.isFinite(size) || size <= 0) {
     run((chain) => chain.unsetFontSize())
+    return
+  }
+  const current = props.editor
+  const block = blockTypeAtCursor()
+  if (current && current.state.selection.empty && block) {
+    current
+      .chain()
+      .focus()
+      .updateAttributes(block, { fontSize: `${size}pt` })
+      .setFontSize(`${size}pt`)
+      .run()
     return
   }
   run((chain) => chain.setFontSize(`${size}pt`))

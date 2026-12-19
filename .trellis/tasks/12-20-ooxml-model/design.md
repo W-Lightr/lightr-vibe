@@ -1,0 +1,46 @@
+# Design — 完整 OOXML 文档模型
+
+## 数据流
+
+```
+打开 docx(bytes)
+  → inspect：解析 document.xml 顶层块 + styles.xml（docDefaults / basedOn / 主题字体）
+  → 视图：块 + 生效字体/字号/样式（Tiptap 只负责渲染与输入）
+编辑
+  → 格式 op（set_style_font / set_paragraph_font / set_block_format）
+  → 写回 XML 片段（样式定义 / 段落直接格式 / run 格式）
+保存
+  → 复制原 zip，仅替换 dirty 的 part；其余 part 字节不变
+```
+
+## 关键决策
+
+| 决策 | 选择 | 理由 |
+|---|---|---|
+| 视图层 | 保留 Tiptap | GenOffice Docs 本身也用 Tiptap（3.31，243 个文件引用）；换编辑器成本 2–3 个月且 IME/表格易倒退 |
+| 不支持内容 | 只读占位，原样保留 | 先保证“不丢”，再逐项开放编辑 |
+| 引擎位置 | Rust（zip + quick-xml） | 无需 Node/Electron，随应用分发；用现有 `cargo test` 做回归 |
+| 补丁粒度 | part 级替换 + 片段级 XML 编辑 | 既保真又不用整棵 XML 树重写 |
+
+## 格式语义（重要）
+
+Word 的字体优先级：**直接格式 > 样式 > docDefaults**，并可能被 `asciiTheme/eastAsiaTheme`
+主题字体覆盖。因此：
+
+- `set_style_font` 默认 `includeDirect: true`：改样式定义后，同步刷新使用该样式的段落
+  里已有的直接格式；否则“已排版的文档改了样式看不到变化”。
+- 补丁时必须删除 `*Theme` 属性，否则 Word 仍用主题字体。
+
+## 代码落点
+
+- `src-tauri/src/ooxml.rs`：`ooxml_inspect` / `ooxml_patch_format`，纯 Rust，part 原样复制。
+- `src-tauri/src/office.rs`：新增 `set_block_format` op（块 attrs + run marks），供 Agent 使用。
+- `src/views/office/editor/AcademicFormat.ts`：学术预设降级为默认值，块级字体/字号优先。
+- `src/views/office/components/WordRibbon.vue`：无选区时字体/字号写块级 attrs。
+
+## 后续阶段
+
+1. 打开时用 inspect 结果初始化视图（blockId/styleId/directFormat），替换旧 import。
+2. 保存走 patch（原文件 + 改动记录），草稿 schema v2。
+3. 表格结构 / 图片 / 节 / 页眉页脚 / 脚注编辑。
+4. 批注、修订、域、比较红line（可复用 docx-engine 或 GenOffice CLI）。

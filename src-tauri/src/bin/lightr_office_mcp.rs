@@ -171,7 +171,7 @@ fn tool_defs() -> Vec<serde_json::Value> {
         }),
         serde_json::json!({
             "name": "office_apply_ops",
-            "description": "Apply structured edit operations to the currently open Office document. Use block indexes from office_get_document. Ops: replace_paragraph {index,text,level?}, insert_paragraph {index,text,level?}, append_paragraph {text,level?}, insert_table {index?,headers,rows}, replace_text {find,replace,all?}, replace_document {content}, set_title {title}. Use insert_table for editable comparisons and structured records. It inserts one block before index or appends when omitted. Returns the updated document JSON.",
+            "description": "Apply structured edit operations to the currently open Office document. Use block indexes from office_get_document. Ops: replace_paragraph {index,text,level?}, insert_paragraph {index,text,level?}, append_paragraph {text,level?}, insert_table {index?,headers,rows}, replace_text {find,replace,all?}, replace_document {content}, set_title {title}, set_block_format {index,fontFamily?,fontSize?,bold?,color?,textAlign?}. set_block_format changes an existing paragraph/heading in place (font family takes a CSS font stack or a single family name; size is e.g. \"12pt\"; color is #rrggbb) and keeps the block text. Use insert_table for editable comparisons and structured records. It inserts one block before index or appends when omitted. Returns the updated document JSON.",
             "inputSchema": {
                 "type": "object",
                 "required": ["ops"],

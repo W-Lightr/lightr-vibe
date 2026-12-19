@@ -18,6 +18,7 @@ mod lightr_agent;
 mod links;
 mod mcp;
 mod office;
+mod ooxml;
 mod skills;
 mod storage;
 mod task;
@@ -261,6 +262,9 @@ pub fn run() {
             builtin_tools::app_debug_info,
             builtin_tools::app_debug_mode_get,
             builtin_tools::app_debug_mode_set,
+            // 完整 OOXML 模型（第一阶段）：包检查 + 字体补丁
+            ooxml::ooxml_inspect,
+            ooxml::ooxml_patch_format,
             // 自动化（task 10-26-automation-scheduler）：CRUD + 调度引擎
             automation::automation_list,
             automation::automation_get,

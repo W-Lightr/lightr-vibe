@@ -1,0 +1,1089 @@
+//! 完整 OOXML 模型（第一阶段）：docx 包检查 + 字体补丁。
+//!
+//! 设计（与 `.trellis/tasks` 的 OOXML 规划一致）：
+//! - **真相源是原 docx 包**：只改目标 XML part，其余 part 原样复制（不重新生成文档）。
+//! - 检查（inspect）：解析 `word/document.xml` 的顶层块与 `word/styles.xml` 的样式链，
+//!   给出每块当前“生效字体/字号”（直接格式 → 样式 → docDefaults）。
+//! - 补丁（patch）：`set_style_font` 改样式定义（全部同类标题生效）；
+//!   `set_paragraph_font` 改单段直接格式；两者都会清掉 `*Theme` 主题字体属性，
+//!   否则 Word 会用主题字体覆盖显式字体（这是“改了不生效”的常见原因）。
+//!
+//! 这一阶段只覆盖字体/字号；表格、图片、页眉页脚、批注等 part 已经能“原样保留”，
+//! 后续阶段再逐步开放编辑。
+
+use std::collections::HashMap;
+use std::io::{Cursor, Read, Write};
+
+use quick_xml::events::Event;
+use quick_xml::Reader;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+const DOCUMENT_PART: &str = "word/document.xml";
+const STYLES_PART: &str = "word/styles.xml";
+
+// ---------- 公共结果形状 ----------
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DocBlock {
+    pub index: usize,
+    /// paragraph | heading | table | other
+    pub kind: String,
+    pub style_id: Option<String>,
+    pub text: String,
+    pub font: Option<String>,
+    pub size_pt: Option<f32>,
+    pub bold: bool,
+    pub heading_level: Option<u8>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct StyleInfo {
+    pub id: String,
+    pub name: Option<String>,
+    pub based_on: Option<String>,
+    pub font: Option<String>,
+    pub size_pt: Option<f32>,
+    /// 样式里是否带 asciiTheme/eastAsiaTheme（Word 主题字体会覆盖显式字体）
+    pub theme_font: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct InspectResult {
+    pub blocks: Vec<DocBlock>,
+    pub styles: Vec<StyleInfo>,
+    pub default_font: Option<String>,
+    pub default_size_pt: Option<f32>,
+    pub has_header: bool,
+    pub has_footer: bool,
+    pub comments: usize,
+    pub revisions: usize,
+    pub sections: usize,
+    /// 解析时跳过的 part（原样保留，不在本阶段编辑）
+    pub preserved_parts: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PatchReport {
+    pub output_path: String,
+    pub changed_parts: Vec<String>,
+    pub summaries: Vec<String>,
+}
+
+// ---------- 样式模型 ----------
+
+#[derive(Debug, Clone, Default)]
+struct Style {
+    id: String,
+    name: Option<String>,
+    based_on: Option<String>,
+    font: Option<String>,
+    size_pt: Option<f32>,
+    outline_level: Option<u8>,
+    theme_font: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+struct Styles {
+    map: HashMap<String, Style>,
+    default_font: Option<String>,
+    default_size_pt: Option<f32>,
+}
+
+fn attr_value(event: &quick_xml::events::BytesStart<'_>, key: &str) -> Option<String> {
+    for attr in event.attributes().flatten() {
+        if attr.key.as_ref() == key.as_bytes() {
+            return attr.unescape_value().ok().map(|value| value.into_owned());
+        }
+    }
+    None
+}
+
+fn half_points_to_pt(raw: &str) -> Option<f32> {
+    raw.trim()
+        .parse::<f32>()
+        .ok()
+        .map(|half| half / 2.0)
+        .filter(|pt| *pt > 0.0)
+}
+
+fn parse_rfonts(event: &quick_xml::events::BytesStart<'_>) -> (Option<String>, bool) {
+    let font = attr_value(event, "w:eastAsia")
+        .or_else(|| attr_value(event, "w:ascii"))
+        .or_else(|| attr_value(event, "w:hAnsi"))
+        .filter(|value| !value.trim().is_empty());
+    let theme = attr_value(event, "w:eastAsiaTheme").is_some()
+        || attr_value(event, "w:asciiTheme").is_some()
+        || attr_value(event, "w:hAnsiTheme").is_some();
+    (font, theme)
+}
+
+/// 解析 `word/styles.xml`：docDefaults + 每个样式的字体/字号/basedOn。
+fn parse_styles(xml: &str) -> Styles {
+    let mut styles = Styles::default();
+    let mut reader = Reader::from_str(xml);
+    let mut current: Option<Style> = None;
+    let mut in_default_rpr = false;
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(event)) | Ok(Event::Empty(event)) => {
+                let local = event.local_name();
+                let name = local.as_ref();
+                match name {
+                    b"rPrDefault" => in_default_rpr = true,
+                    b"rPr" => {}
+                    b"style" => {
+                        if let Some(id) = attr_value(&event, "w:styleId") {
+                            current = Some(Style {
+                                id,
+                                ..Style::default()
+                            });
+                        }
+                    }
+                    b"name" => {
+                        if let Some(style) = current.as_mut() {
+                            style.name = attr_value(&event, "w:val");
+                        }
+                    }
+                    b"basedOn" => {
+                        if let Some(style) = current.as_mut() {
+                            style.based_on = attr_value(&event, "w:val");
+                        }
+                    }
+                    b"rFonts" => {
+                        let (font, theme) = parse_rfonts(&event);
+                        if in_default_rpr {
+                            if let Some(font) = font {
+                                styles.default_font = Some(font);
+                            }
+                        } else if let Some(style) = current.as_mut() {
+                            if font.is_some() {
+                                style.font = font;
+                            }
+                            style.theme_font |= theme;
+                        }
+                    }
+                    b"sz" => {
+                        let size = attr_value(&event, "w:val")
+                            .as_deref()
+                            .and_then(half_points_to_pt);
+                        if in_default_rpr {
+                            if let Some(size) = size {
+                                styles.default_size_pt = Some(size);
+                            }
+                        } else if let Some(style) = current.as_mut() {
+                            if style.size_pt.is_none() {
+                                style.size_pt = size;
+                            }
+                        }
+                    }
+                    b"outlineLvl" => {
+                        if let Some(style) = current.as_mut() {
+                            style.outline_level = attr_value(&event, "w:val")
+                                .and_then(|value| value.parse::<u8>().ok());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Ok(Event::End(event)) => {
+                let local = event.local_name();
+                match local.as_ref() {
+                    b"rPrDefault" => in_default_rpr = false,
+                    b"style" => {
+                        if let Some(style) = current.take() {
+                            styles.map.insert(style.id.clone(), style);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Ok(Event::Eof) => break,
+            Err(_) => break,
+            _ => {}
+        }
+    }
+    styles
+}
+
+/// 沿 basedOn 链解析样式最终字体/字号（最多 10 层，防环）。
+fn resolve_style<'a>(styles: &'a Styles, id: &str) -> (Option<String>, Option<f32>, Option<u8>) {
+    let mut font = None;
+    let mut size = None;
+    let mut outline = None;
+    let mut cursor = Some(id.to_string());
+    let mut depth = 0;
+    while let Some(current) = cursor {
+        if depth > 10 {
+            break;
+        }
+        depth += 1;
+        let Some(style) = styles.map.get(&current) else {
+            break;
+        };
+        if font.is_none() {
+            font = style.font.clone();
+        }
+        if size.is_none() {
+            size = style.size_pt;
+        }
+        if outline.is_none() {
+            outline = style.outline_level;
+        }
+        cursor = style.based_on.clone();
+    }
+    (
+        font.or_else(|| styles.default_font.clone()),
+        size.or_else(|| styles.default_size_pt),
+        outline,
+    )
+}
+
+// ---------- 文档块 ----------
+
+#[derive(Debug, Clone)]
+struct BlockRange {
+    kind: &'static str,
+    start: usize,
+    end: usize,
+}
+
+/// 扫出 `<w:body>` 的直接子块范围（p / tbl / sectPr）。
+fn body_block_ranges(xml: &str) -> Vec<BlockRange> {
+    let mut reader = Reader::from_str(xml);
+    let mut depth = 0usize;
+    let mut body_depth = 0usize;
+    let mut in_body = false;
+    let mut open: Option<(&'static str, usize, usize)> = None;
+    let mut ranges = Vec::new();
+
+    loop {
+        let pos = reader.buffer_position() as usize;
+        let event = match reader.read_event() {
+            Ok(event) => event,
+            Err(_) => break,
+        };
+        match event {
+            Event::Start(ref event) => {
+                depth += 1;
+                let local = event.local_name();
+                let name = local.as_ref();
+                if name == b"body" && !in_body {
+                    in_body = true;
+                    body_depth = depth;
+                } else if in_body && depth == body_depth + 1 {
+                    open = Some((block_kind(name), pos, depth));
+                }
+            }
+            Event::Empty(ref event) => {
+                if in_body && depth == body_depth + 1 {
+                    let name = event.local_name();
+                    let name = name.as_ref();
+                    ranges.push(BlockRange {
+                        kind: block_kind(name),
+                        start: pos,
+                        end: reader.buffer_position() as usize,
+                    });
+                }
+            }
+            Event::End(ref event) => {
+                if let Some((kind, start, open_depth)) = open {
+                    if depth == open_depth {
+                        ranges.push(BlockRange {
+                            kind,
+                            start,
+                            end: reader.buffer_position() as usize,
+                        });
+                        open = None;
+                    }
+                }
+                if in_body && depth == body_depth && event.local_name().as_ref() == b"body" {
+                    in_body = false;
+                }
+                depth = depth.saturating_sub(1);
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+    }
+    ranges
+}
+
+fn block_kind(name: &[u8]) -> &'static str {
+    match name {
+        b"p" => "paragraph",
+        b"tbl" => "table",
+        b"sectPr" => "other",
+        _ => "other",
+    }
+}
+
+fn heading_level(style_id: Option<&str>, outline: Option<u8>) -> Option<u8> {
+    if let Some(style_id) = style_id {
+        let lower = style_id.to_ascii_lowercase();
+        if let Some(rest) = lower.strip_prefix("heading") {
+            if let Ok(level) = rest.parse::<u8>() {
+                return Some(level.clamp(1, 9));
+            }
+        }
+        if let Some(rest) = style_id.strip_prefix("标题") {
+            if let Ok(level) = rest.trim().parse::<u8>() {
+                return Some(level.clamp(1, 9));
+            }
+        }
+    }
+    outline.map(|level| level.saturating_add(1).clamp(1, 9))
+}
+
+#[derive(Debug, Default)]
+struct ParagraphInfo {
+    style_id: Option<String>,
+    text: String,
+    run_font: Option<String>,
+    run_size_pt: Option<f32>,
+    bold: bool,
+}
+
+/// 解析单个 `<w:p>` 片段：pStyle、首 run 的字体/字号、文本。
+fn parse_paragraph(fragment: &str) -> ParagraphInfo {
+    let mut reader = Reader::from_str(fragment);
+    let mut info = ParagraphInfo::default();
+    let mut in_run = false;
+    let mut first_rpr_done = false;
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(ref event)) | Ok(Event::Empty(ref event)) => {
+                let local = event.local_name();
+                match local.as_ref() {
+                    b"pStyle" => {
+                        if info.style_id.is_none() {
+                            info.style_id = attr_value(event, "w:val");
+                        }
+                    }
+                    b"r" => in_run = true,
+                    b"rPr" => {
+                        if in_run && !first_rpr_done {
+                            first_rpr_done = true;
+                        }
+                    }
+                    b"rFonts" => {
+                        if in_run && info.run_font.is_none() {
+                            let (font, _) = parse_rfonts(event);
+                            info.run_font = font;
+                        }
+                    }
+                    b"sz" => {
+                        if in_run && info.run_size_pt.is_none() {
+                            info.run_size_pt = attr_value(event, "w:val")
+                                .as_deref()
+                                .and_then(half_points_to_pt);
+                        }
+                    }
+                    b"b" => {
+                        if in_run {
+                            let value = attr_value(event, "w:val").unwrap_or_default();
+                            if value.is_empty() || value == "1" || value == "true" {
+                                info.bold = true;
+                            }
+                        }
+                    }
+                    b"t" => {
+                        if let Ok(Event::Text(text)) = reader.read_event() {
+                            if let Ok(value) = text.decode() {
+                                info.text.push_str(&value);
+                            }
+                        }
+                    }                    b"tab" => info.text.push('\t'),
+                    b"br" => info.text.push('\n'),
+                    _ => {}
+                }
+            }
+            Ok(Event::End(ref event)) => {
+                if event.local_name().as_ref() == b"r" {
+                    in_run = false;
+                }
+            }
+            Ok(Event::Eof) => break,
+            Err(_) => break,
+            _ => {}
+        }
+    }
+    info
+}
+
+/// 解析 docx 包（内存）。
+pub(crate) fn inspect_bytes(bytes: &[u8]) -> Result<InspectResult, String> {
+    let parts = read_zip(bytes)?;
+    let document = parts
+        .get(DOCUMENT_PART)
+        .ok_or("不是有效的 docx：缺少 word/document.xml")?;
+    let document = String::from_utf8_lossy(document).into_owned();
+    let styles_xml = parts
+        .get(STYLES_PART)
+        .map(|xml| String::from_utf8_lossy(xml).into_owned())
+        .unwrap_or_default();
+    let styles = parse_styles(&styles_xml);
+
+    let mut blocks = Vec::new();
+    for (index, range) in body_block_ranges(&document).iter().enumerate() {
+        let fragment = &document[range.start..range.end];
+        if range.kind == "table" {
+            blocks.push(DocBlock {
+                index,
+                kind: "table".into(),
+                style_id: None,
+                text: format!("表格（{} 字节）", fragment.len()),
+                font: None,
+                size_pt: None,
+                bold: false,
+                heading_level: None,
+            });
+            continue;
+        }
+        if range.kind != "paragraph" {
+            continue;
+        }
+        let info = parse_paragraph(fragment);
+        let (style_font, style_size, outline) = info
+            .style_id
+            .as_deref()
+            .map(|id| resolve_style(&styles, id))
+            .unwrap_or((styles.default_font.clone(), styles.default_size_pt, None));
+        let level = heading_level(info.style_id.as_deref(), outline);
+        blocks.push(DocBlock {
+            index,
+            kind: if level.is_some() { "heading".into() } else { "paragraph".into() },
+            style_id: info.style_id,
+            text: info.text.chars().take(200).collect(),
+            font: info.run_font.or(style_font),
+            size_pt: info.run_size_pt.or(style_size),
+            bold: info.bold,
+            heading_level: level,
+        });
+    }
+
+    let has_header = parts.keys().any(|name| name.starts_with("word/header"));
+    let has_footer = parts.keys().any(|name| name.starts_with("word/footer"));
+    let comments = parts
+        .get("word/comments.xml")
+        .map(|xml| count_occurrences(&String::from_utf8_lossy(xml), "<w:comment "))
+        .unwrap_or(0);
+    let revisions = count_occurrences(&document, "<w:ins ")
+        + count_occurrences(&document, "<w:del ")
+        + count_occurrences(&document, "<w:rPrChange ")
+        + count_occurrences(&document, "<w:pPrChange ");
+    let sections = count_occurrences(&document, "<w:sectPr");
+
+    let mut style_list: Vec<StyleInfo> = styles
+        .map
+        .values()
+        .map(|style| StyleInfo {
+            id: style.id.clone(),
+            name: style.name.clone(),
+            based_on: style.based_on.clone(),
+            font: style.font.clone(),
+            size_pt: style.size_pt,
+            theme_font: style.theme_font,
+        })
+        .collect();
+    style_list.sort_by(|a, b| a.id.cmp(&b.id));
+
+    let preserved_parts = parts
+        .keys()
+        .filter(|name| name.starts_with("word/") && *name != DOCUMENT_PART && *name != STYLES_PART)
+        .cloned()
+        .collect();
+
+    Ok(InspectResult {
+        blocks,
+        styles: style_list,
+        default_font: styles.default_font,
+        default_size_pt: styles.default_size_pt,
+        has_header,
+        has_footer,
+        comments,
+        revisions,
+        sections,
+        preserved_parts,
+    })
+}
+
+fn count_occurrences(haystack: &str, needle: &str) -> usize {
+    haystack.match_indices(needle).count()
+}
+
+// ---------- 包读写 ----------
+
+fn read_zip(bytes: &[u8]) -> Result<HashMap<String, Vec<u8>>, String> {
+    let mut archive =
+        zip::ZipArchive::new(Cursor::new(bytes)).map_err(|error| format!("打开 docx 失败: {error}"))?;
+    let mut parts = HashMap::new();
+    for index in 0..archive.len() {
+        let mut file = archive
+            .by_index(index)
+            .map_err(|error| format!("读取 docx 条目失败: {error}"))?;
+        if file.is_dir() {
+            continue;
+        }
+        let name = file
+            .name()
+            .map_err(|error| format!("读取条目名失败: {error}"))?
+            .to_string();
+        let mut buffer = Vec::new();
+        file.read_to_end(&mut buffer)
+            .map_err(|error| format!("读取 {name} 失败: {error}"))?;
+        parts.insert(name, buffer);
+    }
+    Ok(parts)
+}
+
+/// 复制原包，替换指定 part；其余 part 内容原样写入。
+fn write_zip_replacing(
+    bytes: &[u8],
+    replacements: &HashMap<String, Vec<u8>>,
+) -> Result<Vec<u8>, String> {
+    let mut archive =
+        zip::ZipArchive::new(Cursor::new(bytes)).map_err(|error| format!("打开 docx 失败: {error}"))?;
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for index in 0..archive.len() {
+        let mut file = archive
+            .by_index(index)
+            .map_err(|error| format!("读取 docx 条目失败: {error}"))?;
+        let name = file.name().map_err(|error| format!("读取条目名失败: {error}"))?.to_string();
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(file.compression())
+            .last_modified_time(file.last_modified().unwrap_or_default());
+        if file.is_dir() {
+            writer
+                .add_directory(name, options)
+                .map_err(|error| format!("写入目录失败: {error}"))?;
+            continue;
+        }
+        let mut buffer = Vec::new();
+        file.read_to_end(&mut buffer)
+            .map_err(|error| format!("读取 {name} 失败: {error}"))?;
+        let content = replacements.get(&name).unwrap_or(&buffer);
+        writer
+            .start_file(name, options)
+            .map_err(|error| format!("写入条目失败: {error}"))?;
+        writer
+            .write_all(content)
+            .map_err(|error| format!("写入内容失败: {error}"))?;
+    }
+    let cursor = writer
+        .finish()
+        .map_err(|error| format!("生成 docx 失败: {error}"))?;
+    Ok(cursor.into_inner())
+}
+
+// ---------- 补丁 ----------
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PatchOp {
+    op: String,
+    style_id: Option<String>,
+    index: Option<usize>,
+    font: Option<String>,
+    size_pt: Option<f32>,
+    /// set_style_font：是否同时刷新使用该样式的段落中已有的直接格式（默认 true）。
+    /// Word 里“直接格式”优先于样式，只改 styles.xml 对已排版的文档不会生效。
+    include_direct: Option<bool>,
+}
+
+fn xml_escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// 在 rPr 片段里 upsert 字体与字号，并清掉主题字体属性。
+fn upsert_rpr(rpr: &str, font: Option<&str>, size_pt: Option<f32>) -> String {
+    let mut result = rpr.to_string();
+    if let Some(font) = font {
+        let escaped = xml_escape(font);
+        let canonical = format!(
+            "<w:rFonts w:ascii=\"{0}\" w:hAnsi=\"{0}\" w:eastAsia=\"{0}\" w:cs=\"{0}\"/>",
+            escaped
+        );
+        result = match find_self_closing(&result, "w:rFonts") {
+            Some((start, end)) => format!("{}{}{}", &result[..start], canonical, &result[end..]),
+            None => format!("{}{}", canonical, result),
+        };
+    }
+    if let Some(size_pt) = size_pt {
+        let half = (size_pt * 2.0).round() as i64;
+        result = upsert_empty_tag(&result, "w:sz", &format!("<w:sz w:val=\"{half}\"/>"));
+        result = upsert_empty_tag(&result, "w:szCs", &format!("<w:szCs w:val=\"{half}\"/>"));
+    }
+    result
+}
+
+/// 找到自闭合标签的范围（含属性）。
+fn find_self_closing(xml: &str, tag: &str) -> Option<(usize, usize)> {
+    let mut search = 0;
+    while let Some(offset) = xml[search..].find(&format!("<{tag}")) {
+        let start = search + offset;
+        let after = &xml[start..];
+        if after.starts_with(&format!("<{tag}/")) || after.starts_with(&format!("<{tag} ")) {
+            if let Some(end_offset) = after.find('>') {
+                let end = start + end_offset + 1;
+                if after[..end_offset].ends_with('/') {
+                    return Some((start, end));
+                }
+                // 成对标签：找闭合
+                if let Some(close) = after.find(&format!("</{tag}>")) {
+                    return Some((start, start + close + tag.len() + 3));
+                }
+            }
+        }
+        search = start + 1;
+    }
+    None
+}
+
+/// upsert 一个自闭合标签（存在则替换，否则插到片段开头）。
+fn upsert_empty_tag(xml: &str, tag: &str, replacement: &str) -> String {
+    match find_self_closing(xml, tag) {
+        Some((start, end)) => format!("{}{}{}", &xml[..start], replacement, &xml[end..]),
+        None => format!("{}{}", replacement, xml),
+    }
+}
+
+/// 修改 `styles.xml` 里某个样式的 rPr。
+fn patch_style_xml(
+    xml: &str,
+    style_id: &str,
+    font: Option<&str>,
+    size_pt: Option<f32>,
+) -> Result<String, String> {
+    let marker = format!("w:styleId=\"{}\"", xml_escape(style_id));
+    let style_start = xml
+        .find(&marker)
+        .and_then(|pos| xml[..pos].rfind("<w:style"))
+        .ok_or_else(|| format!("样式不存在: {style_id}"))?;
+    let style_end = xml[style_start..]
+        .find("</w:style>")
+        .map(|offset| style_start + offset + "</w:style>".len())
+        .ok_or("样式缺少结束标签")?;
+    let style = &xml[style_start..style_end];
+
+    let patched_style = match style.find("<w:rPr>") {
+        Some(rpr_start) => {
+            let rpr_end = style[rpr_start..]
+                .find("</w:rPr>")
+                .map(|offset| rpr_start + offset + "</w:rPr>".len())
+                .ok_or("样式 rPr 缺少结束标签")?;
+            let rpr = upsert_rpr(&style[rpr_start..rpr_end], font, size_pt);
+            format!("{}{}{}", &style[..rpr_start], rpr, &style[rpr_end..])
+        }
+        None => {
+            let insert = style.len() - "</w:style>".len();
+            format!(
+                "{}{}{}",
+                &style[..insert],
+                format!("<w:rPr>{}</w:rPr>", upsert_rpr("", font, size_pt)),
+                &style[insert..]
+            )
+        }
+    };
+
+    Ok(format!(
+        "{}{}{}",
+        &xml[..style_start],
+        patched_style,
+        &xml[style_end..]
+    ))
+}
+
+/// 修改单个顶层段落的直接格式：pPr/rPr + 每个 run 的 rPr。
+fn patch_paragraph_xml(xml: &str, index: usize, font: Option<&str>, size_pt: Option<f32>) -> Result<String, String> {
+    let ranges = body_block_ranges(xml);
+    let paragraph = ranges
+        .iter()
+        .filter(|range| range.kind == "paragraph")
+        .nth(index)
+        .ok_or_else(|| format!("段落索引越界: {index}"))?;
+    let fragment = &xml[paragraph.start..paragraph.end];
+
+    // 逐个 run 打补丁
+    let mut patched = fragment.to_string();
+    let mut search = 0;
+    loop {
+        let Some(offset) = patched[search..].find("<w:r>").or_else(|| patched[search..].find("<w:r ")) else {
+            break;
+        };
+        let run_start = search + offset;
+        let Some(run_end_offset) = patched[run_start..].find("</w:r>") else {
+            break;
+        };
+        let run_end = run_start + run_end_offset + "</w:r>".len();
+        let run = &patched[run_start..run_end];
+        let updated = match run.find("<w:rPr>") {
+            Some(rpr_start) => {
+                let rpr_end = run[rpr_start..]
+                    .find("</w:rPr>")
+                    .map(|value| rpr_start + value + "</w:rPr>".len())
+                    .ok_or("run rPr 缺少结束标签")?;
+                let rpr = upsert_rpr(&run[rpr_start..rpr_end], font, size_pt);
+                format!("{}{}{}", &run[..rpr_start], rpr, &run[rpr_end..])
+            }
+            None => {
+                // 插在 <w:r> 之后（<w:r> 可能是 <w:r ...>）
+                let open_end = run.find('>').map(|value| value + 1).unwrap_or(3);
+                format!(
+                    "{}{}{}",
+                    &run[..open_end],
+                    format!("<w:rPr>{}</w:rPr>", upsert_rpr("", font, size_pt)),
+                    &run[open_end..]
+                )
+            }
+        };
+        patched = format!("{}{}{}", &patched[..run_start], updated, &patched[run_end..]);
+        search = run_start + updated.len();
+    }
+
+    // 段落标记 rPr（pPr/rPr）
+    let ppr_patch = match patched.find("<w:pPr>") {
+        Some(ppr_start) => {
+            let ppr_end = patched[ppr_start..]
+                .find("</w:pPr>")
+                .map(|value| ppr_start + value + "</w:pPr>".len())
+                .ok_or("pPr 缺少结束标签")?;
+            let ppr = &patched[ppr_start..ppr_end];
+            match ppr.find("<w:rPr>") {
+                Some(rpr_start) => {
+                    let rpr_end = ppr[rpr_start..]
+                        .find("</w:rPr>")
+                        .map(|value| rpr_start + value + "</w:rPr>".len())
+                        .ok_or("pPr/rPr 缺少结束标签")?;
+                    let rpr = upsert_rpr(&ppr[rpr_start..rpr_end], font, size_pt);
+                    format!("{}{}{}", &ppr[..rpr_start], rpr, &ppr[rpr_end..])
+                }
+                None => format!(
+                    "{}{}{}",
+                    &ppr[..ppr.len() - "</w:pPr>".len()],
+                    format!("<w:rPr>{}</w:rPr>", upsert_rpr("", font, size_pt)),
+                    "</w:pPr>"
+                ),
+            }
+        }
+        None => format!("<w:pPr><w:rPr>{}</w:rPr></w:pPr>", upsert_rpr("", font, size_pt)),
+    };
+    let patched = match patched.find("<w:pPr>") {
+        Some(ppr_start) => {
+            let ppr_end = patched[ppr_start..]
+                .find("</w:pPr>")
+                .map(|value| ppr_start + value + "</w:pPr>".len())
+                .unwrap_or(ppr_start);
+            format!("{}{}{}", &patched[..ppr_start], ppr_patch, &patched[ppr_end..])
+        }
+        None => {
+            let open_end = patched.find('>').map(|value| value + 1).unwrap_or(0);
+            format!("{}{}{}", &patched[..open_end], ppr_patch, &patched[open_end..])
+        }
+    };
+
+    Ok(format!(
+        "{}{}{}",
+        &xml[..paragraph.start],
+        patched,
+        &xml[paragraph.end..]
+    ))
+}
+
+/// 对 docx 应用字体补丁，返回新包字节、摘要与实际改动的 part。
+pub(crate) fn patch_bytes(
+    bytes: &[u8],
+    ops: &Value,
+) -> Result<(Vec<u8>, Vec<String>, Vec<String>), String> {
+    let ops: Vec<PatchOp> = serde_json::from_value(ops.clone())
+        .map_err(|error| format!("补丁参数不合法: {error}"))?;
+    if ops.is_empty() {
+        return Err("补丁列表为空".into());
+    }
+    let parts = read_zip(bytes)?;
+    let mut replacements: HashMap<String, Vec<u8>> = HashMap::new();
+    let mut summaries = Vec::new();
+
+    let mut document = parts
+        .get(DOCUMENT_PART)
+        .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+        .ok_or("缺少 word/document.xml")?;
+    let mut styles = parts
+        .get(STYLES_PART)
+        .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+        .unwrap_or_default();
+    let mut document_dirty = false;
+    let mut styles_dirty = false;
+
+    for op in ops {
+        match op.op.as_str() {
+            "set_style_font" => {
+                let style_id = op.style_id.as_deref().ok_or("set_style_font 需要 styleId")?;
+                let font = op.font.as_deref();
+                if font.is_none() && op.size_pt.is_none() {
+                    return Err("set_style_font 需要 font 或 sizePt".into());
+                }
+                styles = patch_style_xml(&styles, style_id, font, op.size_pt)?;
+                styles_dirty = true;
+                let mut touched = 0usize;
+                // 默认同时刷新直接格式，否则已排版的文档看不到变化（Word 中直接格式优先）。
+                if op.include_direct.unwrap_or(true) {
+                    let indices: Vec<usize> = body_block_ranges(&document)
+                        .iter()
+                        .filter(|range| range.kind == "paragraph")
+                        .enumerate()
+                        .filter(|(_, range)| {
+                            parse_paragraph(&document[range.start..range.end]).style_id.as_deref()
+                                == Some(style_id)
+                        })
+                        .map(|(index, _)| index)
+                        .collect();
+                    for index in indices {
+                        document = patch_paragraph_xml(&document, index, font, op.size_pt)?;
+                        touched += 1;
+                    }
+                    if touched > 0 {
+                        document_dirty = true;
+                    }
+                }
+                summaries.push(format!(
+                    "样式 {style_id} → {}{}（同步直接格式 {touched} 段）",
+                    font.unwrap_or("字号不变"),
+                    op.size_pt.map(|size| format!(" {size}pt")).unwrap_or_default()
+                ));
+            }
+            "set_paragraph_font" => {
+                let index = op.index.ok_or("set_paragraph_font 需要 index")?;
+                let font = op.font.as_deref();
+                if font.is_none() && op.size_pt.is_none() {
+                    return Err("set_paragraph_font 需要 font 或 sizePt".into());
+                }
+                document = patch_paragraph_xml(&document, index, font, op.size_pt)?;
+                document_dirty = true;
+                summaries.push(format!(
+                    "第 {index} 段 → {}{}",
+                    font.unwrap_or("字号不变"),
+                    op.size_pt.map(|size| format!(" {size}pt")).unwrap_or_default()
+                ));
+            }
+            other => return Err(format!("不支持的补丁: {other}")),
+        }
+    }
+
+    if document_dirty {
+        replacements.insert(DOCUMENT_PART.to_string(), document.into_bytes());
+    }
+    if styles_dirty {
+        replacements.insert(STYLES_PART.to_string(), styles.into_bytes());
+    }
+    let output = write_zip_replacing(bytes, &replacements)?;
+    let mut changed_parts = Vec::new();
+    if document_dirty {
+        changed_parts.push(DOCUMENT_PART.to_string());
+    }
+    if styles_dirty {
+        changed_parts.push(STYLES_PART.to_string());
+    }
+    Ok((output, summaries, changed_parts))
+}
+
+// ---------- 命令 ----------
+
+#[tauri::command]
+pub(crate) fn ooxml_inspect(path: String) -> Result<InspectResult, String> {
+    let bytes = std::fs::read(&path).map_err(|error| format!("读取 docx 失败: {error}"))?;
+    inspect_bytes(&bytes)
+}
+
+#[tauri::command]
+pub(crate) fn ooxml_patch_format(
+    path: String,
+    ops: Value,
+    out_path: Option<String>,
+) -> Result<PatchReport, String> {
+    let bytes = std::fs::read(&path).map_err(|error| format!("读取 docx 失败: {error}"))?;
+    let (output, summaries, changed_parts) = patch_bytes(&bytes, &ops)?;
+    let output_path = match out_path {
+        Some(path) if !path.trim().is_empty() => path,
+        _ => {
+            let source = std::path::Path::new(&path);
+            let stem = source
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "document".into());
+            let parent = source.parent().unwrap_or_else(|| std::path::Path::new("."));
+            parent
+                .join(format!("{stem}.ooxml.docx"))
+                .to_string_lossy()
+                .into_owned()
+        }
+    };
+    std::fs::write(&output_path, &output).map_err(|error| format!("写入 docx 失败: {error}"))?;
+    Ok(PatchReport {
+        output_path,
+        changed_parts,
+        summaries,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn build_docx(document: &str, styles: &str, extra: &[(&str, &str)]) -> Vec<u8> {
+        let cursor = Cursor::new(Vec::new());
+        let mut writer = zip::ZipWriter::new(cursor);
+        let options = zip::write::SimpleFileOptions::default();
+        writer.start_file(DOCUMENT_PART, options).unwrap();
+        writer.write_all(document.as_bytes()).unwrap();
+        writer.start_file(STYLES_PART, options).unwrap();
+        writer.write_all(styles.as_bytes()).unwrap();
+        for (name, content) in extra {
+            writer.start_file(*name, options).unwrap();
+            writer.write_all(content.as_bytes()).unwrap();
+        }
+        writer.finish().unwrap().into_inner()
+    }
+
+    const DOC: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>二级标题</w:t></w:r></w:p>
+<w:p><w:r><w:rPr><w:rFonts w:eastAsia="楷体"/></w:rPr><w:t>正文一段</w:t></w:r></w:p>
+<w:tbl><w:tr><w:tc><w:p><w:r><w:t>表格</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+<w:sectPr/>
+</w:body></w:document>"#;
+
+    const STYLES: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:eastAsia="宋体"/><w:sz w:val="24"/></w:rPr></w:rPrDefault></w:docDefaults>
+<w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:rPr><w:rFonts w:asciiTheme="majorHAnsi" w:eastAsiaTheme="majorEastAsia" w:eastAsia="黑体"/><w:sz w:val="28"/></w:rPr></w:style>
+<w:style w:type="paragraph" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
+</w:styles>"#;
+
+    #[test]
+    fn inspect_resolves_style_and_direct_fonts() {
+        let bytes = build_docx(DOC, STYLES, &[("word/settings.xml", "<w:settings/>")]);
+        let result = inspect_bytes(&bytes).unwrap();
+        assert_eq!(result.default_font.as_deref(), Some("宋体"));
+        assert_eq!(result.blocks.len(), 3);
+        assert_eq!(result.blocks[0].kind, "heading");
+        assert_eq!(result.blocks[0].font.as_deref(), Some("黑体"));
+        assert_eq!(result.blocks[1].font.as_deref(), Some("楷体"));
+        assert_eq!(result.blocks[2].kind, "table");
+        assert_eq!(result.sections, 1);
+    }
+
+    #[test]
+    fn patch_style_font_clears_theme_and_keeps_other_parts() {
+        let bytes = build_docx(DOC, STYLES, &[("word/settings.xml", "<w:settings/>")]);
+        let ops = serde_json::json!([
+            { "op": "set_style_font", "styleId": "Heading2", "font": "宋体", "sizePt": 14.0 }
+        ]);
+        let (patched, summaries, _) = patch_bytes(&bytes, &ops).unwrap();
+        assert_eq!(summaries.len(), 1);
+        let inspected = inspect_bytes(&patched).unwrap();
+        assert_eq!(inspected.blocks[0].font.as_deref(), Some("宋体"));
+        assert_eq!(inspected.blocks[0].size_pt, Some(14.0));
+
+        let before = read_zip(&bytes).unwrap();
+        let after = read_zip(&patched).unwrap();
+        assert_eq!(before["word/settings.xml"], after["word/settings.xml"]);
+    }
+
+    #[test]
+    fn patch_paragraph_font_only_touches_target() {
+        let bytes = build_docx(DOC, STYLES, &[]);
+        let ops = serde_json::json!([
+            { "op": "set_paragraph_font", "index": 1, "font": "宋体" }
+        ]);
+        let (patched, _, _) = patch_bytes(&bytes, &ops).unwrap();
+        let document = String::from_utf8(read_zip(&patched).unwrap()[DOCUMENT_PART].clone()).unwrap();
+        // 正文段被改成宋体；标题段保持样式字体（不含显式宋体）
+        assert!(document.contains("正文一段"));
+        let heading_fragment = &document[document.find("<w:p>").unwrap()..document.find("二级标题").unwrap()];
+        assert!(!heading_fragment.contains("eastAsia=\"宋体\""));
+        let body_fragment = &document[document.find("正文一段").unwrap()..];
+        assert!(body_fragment.contains("eastAsia=\"宋体\"") || document.contains("w:eastAsia=\"宋体\""));
+    }
+
+    #[test]
+    fn unknown_op_is_rejected() {
+        let bytes = build_docx(DOC, STYLES, &[]);
+        let ops = serde_json::json!([{ "op": "nope" }]);
+        assert!(patch_bytes(&bytes, &ops).is_err());
+    }
+
+    #[test]
+    #[ignore]
+    fn inspect_real_docx_from_env() {
+        let path = std::env::var("LIGHTR_OOXML_DOCX").expect("set LIGHTR_OOXML_DOCX");
+        let bytes = std::fs::read(&path).unwrap();
+        let inspected = inspect_bytes(&bytes).unwrap();
+        println!(
+            "blocks={} styles={} header={} footer={} comments={} revisions={} sections={}",
+            inspected.blocks.len(),
+            inspected.styles.len(),
+            inspected.has_header,
+            inspected.has_footer,
+            inspected.comments,
+            inspected.revisions,
+            inspected.sections
+        );
+        for block in inspected.blocks.iter().take(12) {
+            println!(
+                "#{} {} font={:?} size={:?} text={}",
+                block.index, block.kind, block.font, block.size_pt, block.text
+            );
+        }
+    }
+
+    /// 真实文档补丁回归：改第一个标题样式为宋体，写副本后重新解析验证。
+    #[test]
+    #[ignore]
+    fn patch_real_docx_from_env() {
+        let path = std::env::var("LIGHTR_OOXML_DOCX").expect("set LIGHTR_OOXML_DOCX");
+        let bytes = std::fs::read(&path).unwrap();
+        let inspected = inspect_bytes(&bytes).unwrap();
+        let style_id = inspected
+            .blocks
+            .iter()
+            .find(|block| block.heading_level.is_some())
+            .and_then(|block| block.style_id.clone())
+            .expect("文档里没有带样式的标题");
+        println!("patching style {style_id}");
+        let ops = serde_json::json!([
+            { "op": "set_style_font", "styleId": style_id, "font": "宋体" }
+        ]);
+        let (patched, summaries, _) = patch_bytes(&bytes, &ops).unwrap();
+        println!("summaries={summaries:?} bytes={}", patched.len());
+
+        let out = std::env::temp_dir().join("lightr-ooxml-patched.docx");
+        std::fs::write(&out, &patched).unwrap();
+        println!("wrote {}", out.display());
+
+        let rechecked = inspect_bytes(&patched).unwrap();
+        let heading = rechecked
+            .blocks
+            .iter()
+            .find(|block| block.heading_level.is_some())
+            .expect("补丁后标题丢失");
+        assert_eq!(heading.font.as_deref(), Some("宋体"));
+        // 未编辑的 part 必须原样保留
+        let before = read_zip(&bytes).unwrap();
+        let after = read_zip(&patched).unwrap();
+        for (name, content) in before.iter() {
+            if name == DOCUMENT_PART || name == STYLES_PART {
+                continue;
+            }
+            assert_eq!(after.get(name), Some(content), "part 丢失或被改写: {name}");
+        }
+    }
+}

@@ -1,0 +1,37 @@
+# Implement — 完整 OOXML 文档模型
+
+## 已完成（2026-12-20 夜间）
+
+- [x] `src-tauri/src/ooxml.rs`：docx 包检查
+  - [x] 解析 `word/document.xml` 顶层块（段落/表格/sectPr），块文本与 `pStyle`
+  - [x] 解析 `word/styles.xml`：docDefaults、basedOn 链、`rFonts`/`sz`、主题字体标记
+  - [x] 计算每块“生效字体/字号”（run 直接格式 → 样式 → docDefaults）
+  - [x] 统计 header/footer、批注数、修订数、节数，列出被原样保留的 part
+- [x] `ooxml_patch_format`：part 级补丁保存
+  - [x] `set_style_font`（默认 `includeDirect: true`，同步直接格式）
+  - [x] `set_paragraph_font`（单段：pPr/rPr + 每个 run 的 rPr）
+  - [x] 清除 `asciiTheme/eastAsiaTheme/hAnsiTheme`，写入 `rFonts` 与 `w:sz/szCs`
+  - [x] 其余 part 字节原样复制（zip 重打包）
+- [x] 单测 4 个（最小 docx fixture + 真实文档回归）
+  - [x] 真实文档（`Downloads` 下 29KB 设计文档）：116 块 / 30 样式，标题=SimHei、正文=SimSun 解析正确
+  - [x] 真实文档补丁：Heading1 → 宋体，同步 11 段直接格式，未编辑 part 全部一致
+- [x] `office_apply_ops` 新增 `set_block_format`（index + fontFamily/fontSize/bold/color/textAlign）
+  - 同时写块 attrs 与 run marks，导出 docx 时落到 `w:rFonts`
+- [x] `AcademicFormat` 预设降级：块级 `fontFamily/fontSize` 压过学术预设
+- [x] `WordRibbon`：无选区时字体/字号写块级（有选区仍走 run mark）
+- [x] Office Agent 提示词与 `lightr-office` 工具描述补充格式 op 用法
+
+## 验证
+
+- `cargo test --lib office::`：12 passed
+- `cargo test --lib ooxml::`：4 passed（2 个真实文档测试 `#[ignore]`，已手动跑通）
+- `cargo check --bins` / `vue-tsc --noEmit`：通过
+
+## 未完成（下一阶段）
+
+- [ ] 打开文档即走 `ooxml_inspect`，把 `blockId/styleId/生效字体` 注入视图（替换旧 import）
+- [ ] 保存走 `ooxml_patch_format`（原文件 + patch 栈），草稿 schema v2
+- [ ] `set_style_font` 的“全部标题”UI 入口（选择样式 → 应用到所有同一样式段落）
+- [ ] 表格结构 / 图片 / 节 / 页眉页脚 / 脚注编辑
+- [ ] 批注、修订、域、比较红line
+- [ ] 20 份真实 docx 回归集（字节级）

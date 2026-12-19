@@ -513,6 +513,67 @@ fn table_node(op: &Value) -> Result<Value, String> {
     Ok(json!({"type":"table", "content": content}))
 }
 
+/// 把块级格式同步到块内所有文本节点的 marks（导出 docx 依赖 run 级样式）。
+fn apply_inline_style(
+    node: &mut Value,
+    font: Option<&str>,
+    size: Option<&str>,
+    bold: Option<bool>,
+    color: Option<&str>,
+) {
+    if node.get("type").and_then(Value::as_str) == Some("text") {
+        let marks = node
+            .as_object_mut()
+            .map(|object| object.entry("marks").or_insert_with(|| json!([])));
+        if let Some(marks) = marks.and_then(Value::as_array_mut) {
+            // textStyle 合并
+            if font.is_some() || size.is_some() || color.is_some() {
+                let position = marks.iter().position(|mark| {
+                    mark.get("type").and_then(Value::as_str) == Some("textStyle")
+                });
+                let index = match position {
+                    Some(index) => index,
+                    None => {
+                        marks.push(json!({ "type": "textStyle", "attrs": {} }));
+                        marks.len() - 1
+                    }
+                };
+                if let Some(attrs) = marks[index]
+                    .get_mut("attrs")
+                    .and_then(Value::as_object_mut)
+                {
+                    if let Some(font) = font {
+                        attrs.insert("fontFamily".into(), Value::String(font.to_string()));
+                    }
+                    if let Some(size) = size {
+                        attrs.insert("fontSize".into(), Value::String(size.to_string()));
+                    }
+                    if let Some(color) = color {
+                        attrs.insert("color".into(), Value::String(color.to_string()));
+                    }
+                }
+            }
+            if let Some(bold) = bold {
+                let position = marks
+                    .iter()
+                    .position(|mark| mark.get("type").and_then(Value::as_str) == Some("bold"));
+                match (bold, position) {
+                    (true, None) => marks.push(json!({ "type": "bold" })),
+                    (false, Some(index)) => {
+                        marks.remove(index);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    if let Some(children) = node.get_mut("content").and_then(Value::as_array_mut) {
+        for child in children {
+            apply_inline_style(child, font, size, bold, color);
+        }
+    }
+}
+
 fn replace_text_in_node(node: &mut Value, find: &str, replace: &str, all: bool, count: &mut usize) {
     if find.is_empty() {
         return;
@@ -654,6 +715,60 @@ fn apply_ops(state: &mut OfficeDocumentState, ops: &[Value]) -> Result<Vec<Strin
                     return Err(format!("未找到文本：{find}"));
                 }
                 summaries.push(format!("已替换 {count} 处文本"));
+            }
+            "set_block_format" => {
+                let index = op
+                    .get("index")
+                    .and_then(Value::as_u64)
+                    .ok_or("set_block_format 缺少 index")? as usize;
+                let blocks = state
+                    .content
+                    .get_mut("content")
+                    .and_then(Value::as_array_mut)
+                    .ok_or("当前文档缺少 content 数组")?;
+                if index >= blocks.len() {
+                    return Err(format!(
+                        "set_block_format 索引越界：{index}（共 {} 个块）",
+                        blocks.len()
+                    ));
+                }
+                let block = &mut blocks[index];
+                let block_type = block.get("type").and_then(Value::as_str).unwrap_or("");
+                if block_type != "paragraph" && block_type != "heading" {
+                    return Err(format!(
+                        "set_block_format 只支持段落/标题（第 {index} 块是 {block_type}）"
+                    ));
+                }
+                let font = op.get("fontFamily").and_then(Value::as_str);
+                let size = op.get("fontSize").and_then(Value::as_str);
+                let bold = op.get("bold").and_then(Value::as_bool);
+                let color = op.get("color").and_then(Value::as_str);
+                let align = op.get("textAlign").and_then(Value::as_str);
+                if font.is_none()
+                    && size.is_none()
+                    && bold.is_none()
+                    && color.is_none()
+                    && align.is_none()
+                {
+                    return Err(
+                        "set_block_format 至少需要 fontFamily/fontSize/bold/color/textAlign 之一"
+                            .into(),
+                    );
+                }
+                if let Some(attrs) = block.get_mut("attrs").and_then(Value::as_object_mut) {
+                    if let Some(font) = font {
+                        attrs.insert("fontFamily".into(), Value::String(font.to_string()));
+                    }
+                    if let Some(size) = size {
+                        attrs.insert("fontSize".into(), Value::String(size.to_string()));
+                    }
+                    if let Some(align) = align {
+                        attrs.insert("textAlign".into(), Value::String(align.to_string()));
+                    }
+                }
+                // 同步 run 级样式，保证导出 docx 时字体/颜色落到 w:rFonts / w:color。
+                apply_inline_style(block, font, size, bold, color);
+                summaries.push(format!("已设置第 {index} 块格式"));
             }
             other => return Err(format!("不支持的 op：{other}")),
         }
@@ -1210,6 +1325,29 @@ mod tests {
             }),
             updated_at: 0,
         }
+    }
+
+    #[test]
+    fn set_block_format_writes_attrs_and_run_marks() {
+        let mut state = sample_state();
+        let op = json!({
+            "op": "set_block_format",
+            "index": 1,
+            "fontFamily": "\"SimSun\", serif",
+            "fontSize": "12pt",
+            "color": "#333333"
+        });
+        apply_ops(&mut state, &[op]).unwrap();
+        let block = &state.content["content"][1];
+        assert_eq!(block["attrs"]["fontFamily"], "\"SimSun\", serif");
+        assert_eq!(block["attrs"]["fontSize"], "12pt");
+        let marks = &block["content"][0]["marks"];
+        assert_eq!(marks[0]["type"], "textStyle");
+        assert_eq!(marks[0]["attrs"]["fontFamily"], "\"SimSun\", serif");
+        assert_eq!(marks[0]["attrs"]["fontSize"], "12pt");
+        assert_eq!(marks[0]["attrs"]["color"], "#333333");
+        // 越界与非段落块都拒绝
+        assert!(apply_ops(&mut state, &[json!({"op":"set_block_format","index":9,"bold":true})]).is_err());
     }
 
     #[test]

@@ -42,6 +42,8 @@ const SYSTEM_PROMPTS: Record<OfficeAgentMode, string> = {
     '你正在编辑 Lightr 的 Office 文档。请先调用 office_get_document 读取当前 Tiptap JSON，' +
     '再用 office_apply_ops 做结构化修改。优先使用块索引定位；不要编造不存在的块。' +
     '新写短文可用 replace_document。大型任务先按模块梳理，再按章节分批写入并核对进度，不要等全部分析完才写入。' +
+    '改已有段落/标题的字体、字号、颜色、对齐用 set_block_format（index 为顶层块下标），不要用 replace_paragraph 重写（会丢原格式与其他属性）。' +
+    'fontFamily 可传单个字体名（如 "宋体"）或 CSS 字体栈；fontSize 形如 "12pt"；color 形如 "#333333"；textAlign 为 left/center/right/justify。' +
     '文首标题用 heading(level=1, academicRole="title")，' +
     '各级章节标题用 heading(level=1/2/3, academicRole="h1"/"h2"/"h3")，正文用 paragraph。' +
     '这些属性写在 attrs 中。默认论文格式由编辑器应用，不要用空格缩进。局部修改保留原有格式。' +
