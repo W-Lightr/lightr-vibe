@@ -38,6 +38,14 @@ export interface PrecheckItem {
   detail: string
 }
 
+/** 引擎专属运行时检查（Rust RuntimeCheck；目前 ZCode 使用） */
+export interface RuntimeCheckItem {
+  id: string
+  label: string
+  ok: boolean
+  detail: string
+}
+
 /** Rust `agent_detect(engineId)` 返回值（design §2.1 契约；engineId 缺省回退 opencode） */
 export interface DetectResult {
   installed: boolean
@@ -49,6 +57,8 @@ export interface DetectResult {
   configExists: boolean
   /** 检测过程问题明细（超时/退出码异常），无问题为 null */
   detail: string | null
+  /** 引擎专属运行时检查；无则缺省/空数组 */
+  runtime?: RuntimeCheckItem[]
 }
 
 /** Rust `agent_read_config(engineId)` 返回值 */

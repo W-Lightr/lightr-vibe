@@ -101,7 +101,14 @@ export function mockDetect(engineId?: string): DetectResult {
       acpOk: false,
       configPath: '',
       configExists: false,
-      detail: '未安装（mock）：ACP 适配器需 npm i -g，见引擎详情',
+      detail: '未安装（mock）：见上方安装指引',
+      runtime:
+        engineId === 'zcode'
+          ? [
+              { id: 'zcode-node-sqlite', label: 'ZCode 运行时（node:sqlite）', ok: true, detail: '当前 Node.js 可加载 node:sqlite（mock）' },
+              { id: 'zcode-official', label: 'ZCode 官方运行时', ok: false, detail: '未找到 ~/.zcode：请先安装官方 ZCode 并登录（mock）' },
+            ]
+          : [],
     }
   }
   return {

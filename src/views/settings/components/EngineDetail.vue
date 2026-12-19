@@ -5,7 +5,9 @@ import { Info } from 'lucide-vue-next'
 import { useAgentStore } from '../../../stores/agent'
 import { useEngineStore } from '../../../stores/engine'
 import type { EngineWire } from '../../../types/engine'
+import { isNpmInstallable } from '../../../utils/engineInstallGuide'
 import AgentInstaller from './AgentInstaller.vue'
+import EngineInstallGuide from './EngineInstallGuide.vue'
 import PrecheckPanel from './PrecheckPanel.vue'
 
 const props = defineProps<{
@@ -70,7 +72,8 @@ const loginHint = computed<string | null>(() => {
       </div>
     </div>
 
-    <AgentInstaller :engine-id="engineId" />
+    <EngineInstallGuide :engine-id="engineId" />
+    <AgentInstaller v-if="isNpmInstallable(engineId)" :engine-id="engineId" />
     <PrecheckPanel />
     <div v-if="loginHint" class="card-surface p-3 text-caption text-neutral-500">
       首次使用请在终端运行 <code>{{ loginHint }}</code> 完成登录。

@@ -156,7 +156,15 @@ export const useAgentStore = defineStore('agent', () => {
       },
     ]
     if (isLightrAgent) return rows.filter((row) => row.id !== 'platform')
-    return activeEngineId.value === 'open_code' ? rows : rows.filter((row) => row.id !== 'config')
+    const visible = activeEngineId.value === 'open_code' ? rows : rows.filter((row) => row.id !== 'config')
+    // 引擎专属运行时检查（如 ZCode 的 node:sqlite / 官方运行时）并入预检。
+    const runtime: PrecheckItem[] = (d.runtime ?? []).map((item) => ({
+      id: item.id,
+      label: item.label,
+      status: item.ok ? 'pass' : 'fail',
+      detail: item.detail,
+    }))
+    return [...visible, ...runtime]
   })
 
   /**

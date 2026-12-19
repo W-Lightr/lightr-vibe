@@ -27,6 +27,16 @@ const MAX_BACKUPS: usize = 5;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+/// 引擎专属的运行时前置检查（如 ZCode 的 node:sqlite / 官方运行时目录）。
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeCheck {
+    pub id: String,
+    pub label: &'static str,
+    pub ok: bool,
+    pub detail: String,
+}
+
 /// `agent_detect_opencode` 返回值（camelCase 与前端契约一致，design §2.1）
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -40,6 +50,8 @@ pub struct DetectResult {
     pub config_exists: bool,
     /// 检测过程问题明细（超时/退出码异常等），供前端预检 detail 展示
     pub detail: Option<String>,
+    /// 引擎专属运行时检查（无则空数组）；前端并入预检列表。
+    pub runtime: Vec<RuntimeCheck>,
 }
 
 /// `agent_read_opencode_config` 返回值
@@ -333,6 +345,7 @@ pub async fn agent_detect(app: tauri::AppHandle, engine_id: Option<String>) -> D
                 config_path: String::new(),
                 config_exists: false,
                 detail: Some(msg),
+                runtime: Vec::new(),
             }
         }
     };
@@ -358,6 +371,7 @@ pub async fn agent_detect(app: tauri::AppHandle, engine_id: Option<String>) -> D
                 .unwrap_or_default(),
             config_exists: false,
             detail: Some(format!("检测任务执行失败: {}", e)),
+            runtime: Vec::new(),
         },
     }
 }
@@ -438,6 +452,65 @@ fn detect_inner(meta: &AcpAgentMeta, bundle_dir: Option<&Path>) -> DetectResult 
             None
         } else {
             Some(problems.join("；"))
+        },
+        runtime: runtime_checks(meta.agent_type),
+    }
+}
+
+/// 引擎专属的运行时前置检查（目前只有 ZCode 需要）。
+///
+/// ZCode 的 npm 包只是 ACP 桥：真身是官方 ZCode 运行时，且要求 Node 带 `node:sqlite`。
+/// 这两项失败时即使桥装好了，会话也起不来，所以在预检里单列。
+fn runtime_checks(engine: AgentType) -> Vec<RuntimeCheck> {
+    match engine {
+        AgentType::ZCode => vec![zcode_node_sqlite(), zcode_official_runtime()],
+        _ => Vec::new(),
+    }
+}
+
+fn zcode_node_sqlite() -> RuntimeCheck {
+    let mut command = Command::new("node");
+    command.args(["-e", "require('node:sqlite')"]);
+    match run_with_timeout(command, CMD_TIMEOUT) {
+        Ok(out) if out.code == Some(0) => RuntimeCheck {
+            id: "zcode-node-sqlite".into(),
+            label: "ZCode 运行时（node:sqlite）",
+            ok: true,
+            detail: "当前 Node.js 可加载 node:sqlite".into(),
+        },
+        Ok(out) => RuntimeCheck {
+            id: "zcode-node-sqlite".into(),
+            label: "ZCode 运行时（node:sqlite）",
+            ok: false,
+            detail: format!(
+                "node 无法加载 node:sqlite（退出码 {:?}）：请升级到 Node.js 22.5+ 并确认该版本带 SQLite 支持",
+                out.code
+            ),
+        },
+        Err(error) => RuntimeCheck {
+            id: "zcode-node-sqlite".into(),
+            label: "ZCode 运行时（node:sqlite）",
+            ok: false,
+            detail: format!("无法执行 node（{}）：请先安装 Node.js 22.5+", error.message()),
+        },
+    }
+}
+
+fn zcode_official_runtime() -> RuntimeCheck {
+    let home = engine::home_dir().ok();
+    let data_dir = home.as_ref().map(|home| home.join(".zcode"));
+    let exists = data_dir.as_ref().map(|dir| dir.is_dir()).unwrap_or(false);
+    RuntimeCheck {
+        id: "zcode-official".into(),
+        label: "ZCode 官方运行时",
+        ok: exists,
+        detail: match data_dir {
+            Some(dir) if exists => format!("已找到 {}", dir.display()),
+            Some(dir) => format!(
+                "未找到 {}：请先安装官方 ZCode 并登录（桥只负责 ACP 翻译）",
+                dir.display()
+            ),
+            None => "无法定位用户主目录，无法检查官方 ZCode".into(),
         },
     }
 }
