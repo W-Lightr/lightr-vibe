@@ -1,6 +1,27 @@
 import { Extension } from '@tiptap/core'
 import { academicStyle } from '../../../utils/academicStyle'
 
+/** 任意 CSS 颜色（#rgb/#rrggbb/rgb()/rgba()）→ #RRGGBB；识别失败返回 null。 */
+function normalizeHexColor(value: string): string | null {
+  const text = value.trim()
+  if (!text) return null
+  const hex = text.replace(/^#/, '')
+  if (/^[0-9a-fA-F]{6}$/.test(hex)) return `#${hex.toUpperCase()}`
+  if (/^[0-9a-fA-F]{3}$/.test(hex)) {
+    return `#${hex
+      .split('')
+      .map((ch) => ch + ch)
+      .join('')
+      .toUpperCase()}`
+  }
+  const rgb = text.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i)
+  if (rgb) {
+    const toHex = (part: string) => Number.parseInt(part, 10).toString(16).padStart(2, '0')
+    return `#${toHex(rgb[1])}${toHex(rgb[2])}${toHex(rgb[3])}`.toUpperCase()
+  }
+  return null
+}
+
 /** AI 段落的默认样式只写在块上；块级显式字体（fontFamily/fontSize）与行内 mark 都优先。 */
 export const AcademicFormat = Extension.create({
   name: 'academicFormat',
@@ -92,6 +113,23 @@ export const AcademicFormat = Extension.create({
             renderHTML: attrs => Number.isFinite(attrs.firstLineIndent)
               ? { style: `text-indent: ${attrs.firstLineIndent}em` }
               : {},
+          },
+        },
+      },
+      {
+        // 表格单元格底纹（斑马纹/强调色）：Tiptap 原生只有 colspan/rowspan/colwidth/align。
+        types: ['tableCell', 'tableHeader'],
+        attributes: {
+          background: {
+            default: null,
+            parseHTML: (element: HTMLElement) => {
+              const value = element.dataset.background ?? element.style.backgroundColor ?? ''
+              return normalizeHexColor(value)
+            },
+            renderHTML: (attrs: Record<string, unknown>) =>
+              typeof attrs.background === 'string' && attrs.background
+                ? { style: `background-color: ${attrs.background}`, 'data-background': attrs.background }
+                : {},
           },
         },
       },

@@ -716,6 +716,44 @@ fn apply_ops(state: &mut OfficeDocumentState, ops: &[Value]) -> Result<Vec<Strin
                 }
                 summaries.push(format!("已替换 {count} 处文本"));
             }
+            "set_table_style" => {
+                let index = op
+                    .get("index")
+                    .and_then(Value::as_u64)
+                    .ok_or("set_table_style 缺少 index（表格所在块下标）")? as usize;
+                let blocks = state
+                    .content
+                    .get_mut("content")
+                    .and_then(Value::as_array_mut)
+                    .ok_or("当前文档缺少 content 数组")?;
+                if index >= blocks.len() {
+                    return Err(format!(
+                        "set_table_style 索引越界：{index}（共 {} 个块）",
+                        blocks.len()
+                    ));
+                }
+                let summary = apply_table_style(&mut blocks[index], op)?;
+                summaries.push(summary);
+            }
+            "set_table_cell_style" => {
+                let index = op
+                    .get("index")
+                    .and_then(Value::as_u64)
+                    .ok_or("set_table_cell_style 缺少 index（表格所在块下标）")? as usize;
+                let blocks = state
+                    .content
+                    .get_mut("content")
+                    .and_then(Value::as_array_mut)
+                    .ok_or("当前文档缺少 content 数组")?;
+                if index >= blocks.len() {
+                    return Err(format!(
+                        "set_table_cell_style 索引越界：{index}（共 {} 个块）",
+                        blocks.len()
+                    ));
+                }
+                let summary = apply_table_cell_style(&mut blocks[index], op)?;
+                summaries.push(summary);
+            }
             "set_block_format" => {
                 let index = op
                     .get("index")
@@ -1348,6 +1386,26 @@ fn compact_document(
                 .unwrap_or(0);
             entry["rows"] = json!(rows.len());
             entry["cols"] = json!(cols);
+            let mut fill_count = 0usize;
+            let mut header_fill: Option<String> = None;
+            for (row_index, row) in rows.iter().enumerate() {
+                for cell in row.get("content").and_then(Value::as_array).into_iter().flatten() {
+                    if let Some(fill) = cell
+                        .get("attrs")
+                        .and_then(|attrs| attrs.get("background"))
+                        .and_then(Value::as_str)
+                    {
+                        fill_count += 1;
+                        if row_index == 0 && header_fill.is_none() {
+                            header_fill = Some(fill.to_string());
+                        }
+                    }
+                }
+            }
+            entry["fillCount"] = json!(fill_count);
+            if let Some(fill) = header_fill {
+                entry["headerFill"] = json!(fill);
+            }
         }
         entries.push(entry);
         if cut {
@@ -1395,6 +1453,130 @@ fn arg_usize(arguments: &Value, key: &str, default: usize, min: usize, max: usiz
         .map(|value| value as usize)
         .unwrap_or(default)
         .clamp(min, max)
+}
+
+/// 归一化颜色：`#F5F5F5` / `F5F5F5` / `#FFF`，非法返回错误。
+fn hex_color(value: Option<&Value>) -> Result<Option<String>, String> {
+    let Some(value) = value else { return Ok(None) };
+    let Some(raw) = value.as_str() else {
+        return Err("颜色必须是字符串".into());
+    };
+    let text = raw.trim().trim_start_matches('#').to_ascii_uppercase();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    if !text.chars().all(|ch| ch.is_ascii_hexdigit()) {
+        return Err(format!("颜色必须是 RRGGBB（如 F5F5F5），收到 {raw}"));
+    }
+    match text.len() {
+        3 => Ok(Some(
+            text.chars()
+                .flat_map(|ch| [ch, ch])
+                .collect::<String>(),
+        )),
+        6 => Ok(Some(text)),
+        _ => Err(format!("颜色必须是 3 位或 6 位十六进制，收到 {raw}")),
+    }
+}
+
+fn set_cell_background(cell: &mut Value, fill: Option<&str>) {
+    let type_name = cell.get("type").and_then(Value::as_str).unwrap_or("tableCell");
+    if !cell.is_object() {
+        *cell = json!({ "type": type_name, "content": [] });
+    }
+    match fill {
+        Some(value) => {
+            let attrs = cell
+                .as_object_mut()
+                .expect("cell is object")
+                .entry("attrs")
+                .or_insert_with(|| json!({}));
+            if !attrs.is_object() {
+                *attrs = json!({});
+            }
+            attrs
+                .as_object_mut()
+                .expect("attrs is object")
+                .insert("background".into(), Value::String(format!("#{value}")));
+        }
+        None => {
+            if let Some(attrs) = cell.get_mut("attrs").and_then(Value::as_object_mut) {
+                attrs.remove("background");
+            }
+        }
+    }
+}
+
+fn table_rows_mut(block: &mut Value) -> Result<&mut Vec<Value>, String> {
+    block
+        .get_mut("content")
+        .and_then(Value::as_array_mut)
+        .ok_or_else(|| "表格缺少 content 数组".to_string())
+}
+
+/// `set_table_style`：表头底纹 + 数据行斑马纹（第 2、4、6… 行）。
+fn apply_table_style(block: &mut Value, op: &Value) -> Result<String, String> {
+    let table_type = block.get("type").and_then(Value::as_str).unwrap_or("");
+    if table_type != "table" {
+        return Err(format!("set_table_style 只支持表格块（当前是 {table_type}）"));
+    }
+    let clear = op.get("clear").and_then(Value::as_bool).unwrap_or(false);
+    let header_fill = hex_color(op.get("headerFill"))?;
+    let fill = hex_color(op.get("fill"))?.unwrap_or_else(|| "F7F7F7".to_string());
+    let zebra = op.get("zebra").and_then(Value::as_bool).unwrap_or(true);
+
+    let rows = table_rows_mut(block)?;
+    if rows.is_empty() {
+        return Err("表格没有行".into());
+    }
+    let mut shaded = 0usize;
+    for (row_index, row) in rows.iter_mut().enumerate() {
+        let cells = row
+            .get_mut("content")
+            .and_then(Value::as_array_mut)
+            .ok_or_else(|| format!("第 {row_index} 行缺少单元格"))?;
+        let is_header_row = row_index == 0;
+        let use_header = !clear && is_header_row && header_fill.is_some();
+        let body_ordinal = row_index.saturating_sub(1);
+        let use_zebra = !clear && !is_header_row && zebra && body_ordinal % 2 == 1;
+        for cell in cells.iter_mut() {
+            if use_header {
+                set_cell_background(cell, header_fill.as_deref());
+                shaded += 1;
+            } else if use_zebra {
+                set_cell_background(cell, Some(fill.as_str()));
+                shaded += 1;
+            } else if clear {
+                set_cell_background(cell, None);
+            }
+        }
+    }
+    if clear {
+        return Ok("已清除表格底纹".to_string());
+    }
+    Ok(format!("已应用表格样式（底纹 {shaded} 个单元格）"))
+}
+
+fn apply_table_cell_style(block: &mut Value, op: &Value) -> Result<String, String> {
+    let table_type = block.get("type").and_then(Value::as_str).unwrap_or("");
+    if table_type != "table" {
+        return Err(format!("set_table_cell_style 只支持表格块（当前是 {table_type}）"));
+    }
+    let row = op.get("row").and_then(Value::as_u64).ok_or("set_table_cell_style 缺少 row")? as usize;
+    let col = op.get("col").and_then(Value::as_u64).ok_or("set_table_cell_style 缺少 col")? as usize;
+    let fill = hex_color(op.get("fill"))?;
+    let rows = table_rows_mut(block)?;
+    let cell = rows
+        .get_mut(row)
+        .and_then(|row| row.get_mut("content"))
+        .and_then(Value::as_array_mut)
+        .and_then(|cells| cells.get_mut(col))
+        .ok_or_else(|| format!("单元格越界：第 {row} 行第 {col} 列"))?;
+    set_cell_background(cell, fill.as_deref());
+    Ok(match fill {
+        Some(value) => format!("已设置第 {row} 行第 {col} 列底纹 #{value}"),
+        None => format!("已清除第 {row} 行第 {col} 列底纹"),
+    })
 }
 
 pub fn call_tool(app: &AppHandle, conn_id: &str, tool: &str, arguments: &Value) -> Value {
@@ -1547,6 +1729,87 @@ mod tests {
         // 不再回传整篇 content
         assert!(result.get("content").is_none());
         assert!(result["note"].as_str().unwrap().contains("office_get_document"));
+    }
+
+    #[test]
+    fn set_table_style_applies_zebra_and_clears() {
+        let mut state = sample_state();
+        state.content = json!({
+            "type": "doc",
+            "content": [
+                { "type": "paragraph", "content": [{ "type": "text", "text": "前" }] },
+                {
+                    "type": "table",
+                    "content": [
+                        { "type": "tableRow", "content": [
+                            { "type": "tableHeader", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "H1" }] }] },
+                            { "type": "tableHeader", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "H2" }] }] }
+                        ] },
+                        { "type": "tableRow", "content": [
+                            { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "A" }] }] },
+                            { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "B" }] }] }
+                        ] },
+                        { "type": "tableRow", "content": [
+                            { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "C" }] }] },
+                            { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "D" }] }] }
+                        ] },
+                        { "type": "tableRow", "content": [
+                            { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "E" }] }] },
+                            { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "F" }] }] }
+                        ] }
+                    ]
+                }
+            ]
+        });
+
+        let op = json!({
+            "op": "set_table_style",
+            "index": 1,
+            "zebra": true,
+            "fill": "#F7F7F7",
+            "headerFill": "EDEDED"
+        });
+        apply_ops(&mut state, &[op]).unwrap();
+        fn fill_at(doc: &OfficeDocumentState, row: usize, col: usize) -> String {
+            doc.content["content"][1]["content"][row]["content"][col]["attrs"]
+                .get("background")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string()
+        }
+        // 表头 + 第 2 个数据行（row 2）有底纹，第 1 个数据行（row 1）没有
+        assert_eq!(fill_at(&state, 0, 0), "#EDEDED");
+        assert_eq!(fill_at(&state, 1, 1), "");
+        assert_eq!(fill_at(&state, 2, 0), "#F7F7F7");
+        assert_eq!(fill_at(&state, 2, 1), "#F7F7F7");
+        assert_eq!(fill_at(&state, 3, 0), "");
+
+        // 单格底纹 + 清除
+        let op = json!({ "op": "set_table_cell_style", "index": 1, "row": 1, "col": 1, "fill": "FFEEAA" });
+        apply_ops(&mut state, &[op]).unwrap();
+        assert_eq!(fill_at(&state, 1, 1), "#FFEEAA");
+        let op = json!({ "op": "set_table_cell_style", "index": 1, "row": 1, "col": 1 });
+        apply_ops(&mut state, &[op]).unwrap();
+        assert_eq!(fill_at(&state, 1, 1), "");
+
+        // clear 清掉所有底纹
+        let op = json!({ "op": "set_table_style", "index": 1, "clear": true });
+        apply_ops(&mut state, &[op]).unwrap();
+        for row in 0..4 {
+            for col in 0..2 {
+                assert_eq!(fill_at(&state, row, col), "");
+            }
+        }
+
+        // 非表格块 / 越界 / 非法颜色都拒绝
+        for bad in [
+            json!({ "op": "set_table_style", "index": 0, "zebra": true }),
+            json!({ "op": "set_table_style", "index": 9, "zebra": true }),
+            json!({ "op": "set_table_style", "index": 1, "fill": "red" }),
+            json!({ "op": "set_table_cell_style", "index": 1, "row": 9, "col": 0, "fill": "F7F7F7" }),
+        ] {
+            assert!(apply_ops(&mut state, &[bad]).is_err(), "应当拒绝");
+        }
     }
 
     #[test]

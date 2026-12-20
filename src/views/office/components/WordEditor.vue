@@ -369,7 +369,14 @@ function cellText(cell: JSONContent): string {
   return (cell.content ?? []).map(textOfNode).join('\n')
 }
 
-/** 收集表格的单元格文本改动；结构改动（增删行/列/表格）返回错误提示。 */
+/** 底纹归一化：`#f5f5f5` → `F5F5F5`；空/非法 → 空串。 */
+function normalizeFill(value: unknown): string {
+  if (typeof value !== 'string') return ''
+  const text = value.trim().replace('#', '').toUpperCase()
+  return /^[0-9A-F]{6}$/.test(text) ? text : ''
+}
+
+/** 收集表格的单元格文本/底纹改动；结构改动（增删行/列/表格）返回错误提示。 */
 function collectTableOps(content: JSONContent): { ops: OoxmlFormatOp[]; error: string | null } {
   const ops: OoxmlFormatOp[] = []
   const tables = (content.content ?? []).filter((node) => node.type === 'table')
@@ -388,6 +395,9 @@ function collectTableOps(content: JSONContent): { ops: OoxmlFormatOp[]; error: s
     seen.push(index)
     const rows = table.content ?? []
     const baselineRows = baseline as string[][]
+    const baselineFills = Array.isArray(attrs.ooxmlCellFills)
+      ? (attrs.ooxmlCellFills as Array<Array<string | null>>)
+      : null
     if (rows.length !== baselineRows.length) {
       return { ops, error: '表格结构有改动（增删行/列）：补丁保存暂不支持，请改用「导出 Word」' }
     }
@@ -400,8 +410,16 @@ function collectTableOps(content: JSONContent): { ops: OoxmlFormatOp[]; error: s
       cells.forEach((cell, colIndex) => {
         const current = cellText(cell)
         const before = baselineCells[colIndex] ?? ''
-        if (withoutSpace(current) === withoutSpace(before)) return
-        ops.push({ op: 'set_cell_text', index, row: rowIndex, col: colIndex, text: current })
+        if (withoutSpace(current) !== withoutSpace(before)) {
+          ops.push({ op: 'set_cell_text', index, row: rowIndex, col: colIndex, text: current })
+        }
+        if (baselineFills) {
+          const fill = normalizeFill((cell.attrs ?? {}).background)
+          const beforeFill = normalizeFill(baselineFills[rowIndex]?.[colIndex] ?? '')
+          if (fill !== beforeFill) {
+            ops.push({ op: 'set_cell_shading', index, row: rowIndex, col: colIndex, fill })
+          }
+        }
       })
     })
     const colCounts = rows.map((row) => (row.content ?? []).length)

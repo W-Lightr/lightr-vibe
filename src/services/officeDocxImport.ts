@@ -40,6 +40,15 @@ function val(el: Element | null): string {
   return el?.getAttributeNS(W, 'val') ?? ''
 }
 
+/** 单元格底纹：`w:tcPr/w:shd@w:fill` → `#RRGGBB`（auto/空视为无）。 */
+function cellShading(tc: Element): string | undefined {
+  const shd = child(child(tc, 'tcPr'), 'shd')
+  if (!shd) return undefined
+  const fill = (shd.getAttributeNS(W, 'fill') ?? '').trim().replace('#', '').toUpperCase()
+  if (!/^[0-9A-F]{6}$/.test(fill)) return undefined
+  return `#${fill}`
+}
+
 function isOn(el: Element | null): boolean {
   if (!el) return false
   const raw = val(el).toLowerCase()
@@ -248,8 +257,10 @@ function parseBody(body: Element, skipped: Set<string>): JSONContent[] {
           const cells: JSONContent[] = []
           for (const tc of children(tr, 'tc')) {
             const paragraphs = parseBody(tc, skipped)
+            const shading = cellShading(tc)
             cells.push({
               type: 'tableCell',
+              ...(shading ? { attrs: { background: shading } } : {}),
               content: paragraphs.length > 0 ? paragraphs : [{ type: 'paragraph' }],
             })
           }

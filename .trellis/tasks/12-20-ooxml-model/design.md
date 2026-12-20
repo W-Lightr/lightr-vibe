@@ -198,6 +198,17 @@ Word 的字体优先级：**直接格式 > 样式 > docDefaults**，并可能被
 - 1.5s 内重复上报去重（tool_call + tool_call_update 常见）。
 - v2 ACP 归一化放行 `compaction_update` / `compaction` 变体（v1 本来就原样透传）。
 
+## 表格底纹 / 斑马纹（AI 可改）链路
+
+1. **文档模型**：`AcademicFormat` 给 `tableCell/tableHeader` 加全局属性 `background`（`#RRGGBB`），
+   渲染为 `style="background-color"`；`officeDocxImport` 把 `w:tcPr/w:shd@w:fill` 读成该属性。
+2. **Agent 工具**（`office.rs`）：`set_table_style {index,zebra?,fill?,headerFill?,clear?}`（表头底纹 + 数据行斑马纹），
+   `set_table_cell_style {index,row,col,fill?}`（单格设置/清除）；`office_get_document` 的表格块给出 `fillCount/headerFill`。
+3. **docx 导出**（`officeDocx.ts`）：单元格 `background` → `TableCell(shading.fill)`，表头无显式底纹时仍用 F5F5F5。
+4. **保真补丁**（`ooxml.rs`）：`inspect` 新增 `cellFills` 矩阵；新 op `set_cell_shading {index,row,col,fill?}` 写/删 `tcPr/w:shd`；
+   编辑器 diff 把单元格 `background` 与 `ooxmlCellFills` 基线对比后生成补丁。
+5. **提示词/工具描述**：Office Agent 系统提示与 `lightr-office` MCP schema 同步加入两个新 op。
+
 ## 后续阶段
 
 1. 打开时用 inspect 结果初始化视图（blockId/styleId/directFormat），替换旧 import。

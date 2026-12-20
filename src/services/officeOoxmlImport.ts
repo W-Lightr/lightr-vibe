@@ -84,6 +84,7 @@ export function annotateContentWithOoxml(
     attrs.ooxmlRows = meta.rows
     attrs.ooxmlCols = meta.cols
     attrs.ooxmlCells = meta.cells
+    if (meta.cellFills) attrs.ooxmlCellFills = meta.cellFills
   }
 
   const preserved: string[] = []

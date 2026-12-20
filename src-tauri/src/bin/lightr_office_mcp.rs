@@ -178,7 +178,7 @@ fn tool_defs() -> Vec<serde_json::Value> {
         }),
         serde_json::json!({
             "name": "office_apply_ops",
-            "description": "Apply structured edit operations to the currently open Office document. Use block indexes from office_get_document. Ops: replace_paragraph {index,text,level?}, insert_paragraph {index,text,level?}, append_paragraph {text,level?}, insert_table {index?,headers,rows}, replace_text {find,replace,all?}, replace_document {content}, set_title {title}, set_block_format {index,fontFamily?,fontSize?,bold?,color?,textAlign?}. set_block_format changes an existing paragraph/heading in place (font family takes a CSS font stack or a single family name; size is e.g. \"12pt\"; color is #rrggbb) and keeps the block text. Use insert_table for editable comparisons and structured records. It inserts one block before index or appends when omitted. Returns a compact summary (applied ops, counts, outline) — call office_get_document if you need the full text again.",
+            "description": "Apply structured edit operations to the currently open Office document. Use block indexes from office_get_document. Ops: replace_paragraph {index,text,level?}, insert_paragraph {index,text,level?}, append_paragraph {text,level?}, insert_table {index?,headers,rows}, replace_text {find,replace,all?}, replace_document {content}, set_title {title}, set_block_format {index,fontFamily?,fontSize?,bold?,color?,textAlign?}, set_table_style {index,zebra?,fill?,headerFill?,clear?}, set_table_cell_style {index,row,col,fill?}. set_block_format changes an existing paragraph/heading in place (font family takes a CSS font stack or a single family name; size is e.g. \"12pt\"; color is #rrggbb) and keeps the block text. set_table_style applies a header fill plus zebra striping to table rows (fill/headerFill are RRGGBB like \"F7F7F7\"; clear:true removes all fills). set_table_cell_style sets or clears (omit fill) one cell's background. Use insert_table for editable comparisons and structured records. It inserts one block before index or appends when omitted. Returns a compact summary (applied ops, counts, outline) — call office_get_document if you need the full text again.",
             "inputSchema": {
                 "type": "object",
                 "required": ["ops"],
@@ -190,7 +190,7 @@ fn tool_defs() -> Vec<serde_json::Value> {
                             "type": "object",
                             "required": ["op"],
                             "properties": {
-                                "op": { "type": "string", "enum": ["replace_paragraph", "insert_paragraph", "append_paragraph", "insert_table", "replace_text", "replace_document", "set_title"] },
+                                "op": { "type": "string", "enum": ["replace_paragraph", "insert_paragraph", "append_paragraph", "insert_table", "replace_text", "replace_document", "set_title", "set_block_format", "set_table_style", "set_table_cell_style"] },
                                 "headers": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "Required for insert_table. Non-empty column names." },
                                 "rows": { "type": "array", "minItems": 1, "items": { "type": "array", "items": { "type": "string" } }, "description": "Required for insert_table. Data rows only, one string per column." },
                                 "index": { "type": "integer", "minimum": 0 },
@@ -200,7 +200,13 @@ fn tool_defs() -> Vec<serde_json::Value> {
                                 "replace": { "type": "string" },
                                 "all": { "type": "boolean" },
                                 "title": { "type": "string" },
-                                "content": { "type": "object" }
+                                "content": { "type": "object" },
+                                "row": { "type": "integer", "minimum": 0 },
+                                "col": { "type": "integer", "minimum": 0 },
+                                "zebra": { "type": "boolean", "description": "set_table_style: stripe every other data row (default true)." },
+                                "fill": { "type": "string", "description": "set_table_style / set_table_cell_style: RRGGBB background (omit or empty to clear)." },
+                                "headerFill": { "type": "string", "description": "set_table_style: RRGGBB background for the header row." },
+                                "clear": { "type": "boolean", "description": "set_table_style: true removes all cell fills." }
                             }
                         }
                     }

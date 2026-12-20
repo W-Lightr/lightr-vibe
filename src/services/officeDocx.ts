@@ -321,7 +321,18 @@ function tableFromNode(node: JSONContent): Table | null {
               size: Math.floor(100 / Math.max(1, cells.length)),
               type: WidthType.PERCENTAGE,
             },
-            ...(cell.type === 'tableHeader' ? { shading: { fill: 'F5F5F5' } } : {}),
+            ...(() => {
+              const background =
+                typeof cell.attrs?.background === 'string'
+                  ? cell.attrs.background.replace('#', '').toUpperCase()
+                  : ''
+              const fill = /^[0-9A-F]{6}$/.test(background)
+                ? background
+                : cell.type === 'tableHeader'
+                  ? 'F5F5F5'
+                  : ''
+              return fill ? { shading: { fill } } : {}
+            })(),
           })
         }),
       }),

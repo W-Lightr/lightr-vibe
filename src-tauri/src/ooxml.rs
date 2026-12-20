@@ -44,6 +44,9 @@ pub(crate) struct DocBlock {
     /// 表格块：单元格文本矩阵（与行列一一对应），供 UI 选择要改的格子、也用作编辑器补丁基线
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cells: Option<Vec<Vec<String>>>,
+    /// 表格块：单元格底纹（RRGGBB 大写，无则 null），用于斑马纹等补丁
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cell_fills: Option<Vec<Vec<Option<String>>>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -554,6 +557,16 @@ pub(crate) fn inspect_bytes(bytes: &[u8]) -> Result<InspectResult, String> {
                         .collect()
                 })
                 .collect();
+            let cell_fills: Vec<Vec<Option<String>>> = row_ranges
+                .iter()
+                .map(|(row_start, row_end)| {
+                    let row = &fragment[*row_start..*row_end];
+                    direct_children(row, b"tr", b"tc")
+                        .iter()
+                        .map(|(cell_start, cell_end)| cell_fill(&row[*cell_start..*cell_end]))
+                        .collect()
+                })
+                .collect();
             blocks.push(DocBlock {
                 index,
                 kind: "table".into(),
@@ -571,6 +584,7 @@ pub(crate) fn inspect_bytes(bytes: &[u8]) -> Result<InspectResult, String> {
                 cols: Some(cols),
                 merged,
                 cells: Some(cells),
+                cell_fills: Some(cell_fills),
             });
             continue;
         }
@@ -597,6 +611,7 @@ pub(crate) fn inspect_bytes(bytes: &[u8]) -> Result<InspectResult, String> {
             cols: None,
             merged: false,
             cells: None,
+            cell_fills: None,
         });
     }
 
@@ -859,6 +874,8 @@ struct PatchOp {
     extension: Option<String>,
     width_emu: Option<u64>,
     height_emu: Option<u64>,
+    /// set_cell_shading：底纹颜色 RRGGBB（空/缺省 = 清除）
+    fill: Option<String>,
     /// set_style_font：是否同时刷新使用该样式的段落中已有的直接格式（默认 true）。
     /// Word 里“直接格式”优先于样式，只改 styles.xml 对已排版的文档不会生效。
     include_direct: Option<bool>,
@@ -2548,6 +2565,101 @@ fn delete_table_column(document: &str, index: usize, col: usize) -> Result<Strin
     Ok(splice(document, &layout, fragment))
 }
 
+/// 单元格底纹：从 tcPr 的 `w:shd@w:fill` 读 RRGGBB（auto/空视为无）。
+fn cell_fill(cell: &str) -> Option<String> {
+    let props = tcpr_element(cell);
+    let mut finder = 0usize;
+    while let Some(offset) = props[finder..].find("<w:shd") {
+        let start = finder + offset;
+        let after = &props[start + "<w:shd".len()..];
+        if !(after.starts_with(' ') || after.starts_with('/')) {
+            finder = start + 6;
+            continue;
+        }
+        let end = props[start..].find('>').map(|value| start + value + 1)?;
+        let value = attr_of(&props[start..end], "w:fill=")?;
+        let value = value.trim().trim_start_matches('#').to_ascii_uppercase();
+        if value.is_empty() || value.eq_ignore_ascii_case("auto") {
+            return None;
+        }
+        return Some(value);
+    }
+    None
+}
+
+/// 设置/清除单元格底纹（`w:shd`），保持 tcPr 内元素顺序。
+fn set_cell_fill(cell: &str, fill: Option<&str>) -> String {
+    let Some((tcp_start, inner_start, inner_end)) = cell.find("<w:tcPr>").and_then(|start| {
+        let inner_start = start + "<w:tcPr>".len();
+        cell[start..]
+            .find("</w:tcPr>")
+            .map(|offset| (start, inner_start, start + offset))
+    }) else {
+        // 没有 tcPr：新建一个，底纹放最前（tcPr 内仅 shd 时顺序无冲突）
+        let open_end = cell_open_tag(cell).len();
+        let shading = fill
+            .map(|value| format!("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{value}\"/>"))
+            .unwrap_or_default();
+        return format!(
+            "{}{}{}",
+            &cell[..open_end],
+            format!("<w:tcPr>{shading}</w:tcPr>"),
+            &cell[open_end..]
+        );
+    };
+
+    let content = &cell[inner_start..inner_end];
+    let content = remove_element_bounded(content, "shd");
+    let trimmed_end = content.trim_end().len();
+    let mut new_content = content[..trimmed_end].to_string();
+    if let Some(value) = fill {
+        // 插在 tcW/gridSpan/vMerge/tcBorders 之后（这些元素的 schema 顺序都在 shd 前）
+        let mut insert_at = 0usize;
+        for tag in ["tcW", "gridSpan", "hMerge", "vMerge", "tcBorders"] {
+            if let Some(start) = find_open_tag(&new_content, 0, tag) {
+                if let Some(end) = element_end(&new_content, start) {
+                    insert_at = insert_at.max(end);
+                }
+            }
+        }
+        let shading = format!("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{value}\"/>");
+        new_content.insert_str(insert_at, &shading);
+    }
+    format!(
+        "{}{}{}",
+        &cell[..tcp_start],
+        format!("<w:tcPr>{new_content}</w:tcPr>"),
+        &cell[inner_end + "</w:tcPr>".len()..]
+    )
+}
+
+/// 改单个单元格底纹；`fill` 为空表示清除底纹。
+fn patch_cell_fill(
+    document: &str,
+    index: usize,
+    row: usize,
+    col: usize,
+    fill: Option<&str>,
+) -> Result<String, String> {
+    let (cell_start, cell_end) = cell_range(document, index, row, col)?;
+    let cell = &document[cell_start..cell_end];
+    let normalized = fill
+        .map(|value| value.trim().trim_start_matches('#').to_ascii_uppercase())
+        .filter(|value| !value.is_empty());
+    if let Some(value) = normalized.as_deref() {
+        if !(value.len() == 6 && value.chars().all(|ch| ch.is_ascii_hexdigit())) {
+            return Err(format!("底纹颜色必须是 RRGGBB（如 F5F5F5），收到 {value}"));
+        }
+    }
+    let patched = set_cell_fill(cell, normalized.as_deref());
+    Ok(format!(
+        "{}{}{}",
+        &document[..cell_start],
+        patched,
+        &document[cell_end..]
+    ))
+}
+
 /// 单元格文本：把格内各段文本用换行拼起来（表格单元格里可以有多段）。
 fn cell_text_of(cell: &str) -> String {
     direct_children(cell, b"tc", b"p")
@@ -3296,6 +3408,19 @@ pub(crate) fn patch_bytes(
                 document_dirty = true;
                 summaries.push(format!("图片 {part} 尺寸已调整（{count} 处）"));
             }
+            "set_cell_shading" => {
+                let index = op.index.ok_or("set_cell_shading 需要 index（表格所在块下标）")?;
+                let row = op.row.ok_or("set_cell_shading 需要 row")?;
+                let col = op.col.ok_or("set_cell_shading 需要 col")?;
+                document = patch_cell_fill(&document, index, row, col, op.fill.as_deref())?;
+                document_dirty = true;
+                summaries.push(match op.fill.as_deref() {
+                    Some(fill) if !fill.trim().is_empty() => format!(
+                        "表格 {index}：第 {row} 行第 {col} 列底纹 → #{fill}"
+                    ),
+                    _ => format!("表格 {index}：已清除第 {row} 行第 {col} 列底纹"),
+                });
+            }
             "insert_table_row" | "delete_table_row" | "insert_table_column"
             | "delete_table_column" => {
                 let index = op.index.ok_or("表格操作需要 index（表格所在块下标）")?;
@@ -3781,6 +3906,37 @@ mod tests {
             serde_json::json!([{ "op": "split_table_cell", "index": 1, "row": 0, "col": 0 }]),
         ] {
             assert!(patch_bytes(&bytes, &bad).is_err(), "应当拒绝: {bad}");
+        }
+    }
+
+    #[test]
+    fn cell_shading_patch_writes_and_clears_fill() {
+        let document = patched_table_doc(serde_json::json!([
+            { "op": "set_cell_shading", "index": 1, "row": 1, "col": 1, "fill": "#F5F5F5" }
+        ]));
+        let table = table_fragment(&document);
+        let rows = direct_children(table, b"tbl", b"tr");
+        let row = &table[rows[1].0..rows[1].1];
+        let cells = direct_children(row, b"tr", b"tc");
+        let target = &row[cells[1].0..cells[1].1];
+        assert!(target.contains("w:fill=\"F5F5F5\""), "应写入底纹: {target}");
+
+        let cleared = patched_table_doc(serde_json::json!([
+            { "op": "set_cell_shading", "index": 1, "row": 0, "col": 0, "fill": "" }
+        ]));
+        let table = table_fragment(&cleared);
+        let rows = direct_children(table, b"tbl", b"tr");
+        let row = &table[rows[0].0..rows[0].1];
+        let cells = direct_children(row, b"tr", b"tc");
+        let target = &row[cells[0].0..cells[0].1];
+        assert!(!target.contains("<w:shd"), "应清除底纹: {target}");
+        assert!(target.contains("<w:tcPr>"), "tcPr 要保留");
+
+        for bad in [
+            serde_json::json!([{ "op": "set_cell_shading", "index": 1, "row": 0, "col": 0, "fill": "red" }]),
+            serde_json::json!([{ "op": "set_cell_shading", "index": 1, "row": 9, "col": 0, "fill": "F5F5F5" }]),
+        ] {
+            assert!(patch_bytes(&build_docx(TABLE_DOC, STYLES, &[]), &bad).is_err(), "应当拒绝: {bad}");
         }
     }
 

@@ -19,6 +19,8 @@ export interface OoxmlBlock {
   merged: boolean
   /** 表格块：单元格文本矩阵（与行列一一对应） */
   cells?: string[][] | null
+  /** 表格块：单元格底纹（RRGGBB，无则 null） */
+  cellFills?: Array<Array<string | null>> | null
 }
 
 /** 页眉/页脚里的顶层段落（可直接改文字） */
@@ -102,6 +104,7 @@ export interface OoxmlFormatOp {
     | 'insert_table_column'
     | 'delete_table_column'
     | 'set_cell_text'
+    | 'set_cell_shading'
     | 'merge_table_cells'
     | 'split_table_cell'
     | 'set_part_text'
@@ -138,6 +141,8 @@ export interface OoxmlFormatOp {
   extension?: string
   widthEmu?: number
   heightEmu?: number
+  /** set_cell_shading：底纹 RRGGBB；空字符串表示清除 */
+  fill?: string
 }
 
 function bytesToBase64(bytes: Uint8Array): string {

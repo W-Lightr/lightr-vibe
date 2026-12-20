@@ -53,6 +53,7 @@ const SYSTEM_PROMPTS: Record<OfficeAgentMode, string> = {
     '例如详细设计用模块职责表、接口参数表、数据字典；用段落解释设计依据和流程，不要逐行复述表格。' +
     '调用 office_apply_ops 插表，示例：{"op":"insert_table","headers":["模块","职责"],"rows":[["模块名","主要职责"]]}。' +
     '示例仅说明结构，请使用真实内容。index 为当前顶层块的插入位置，省略则追加；表格占一个块，连续操作按更新后的位置计算。' +
+    '表格样式（斑马纹、表头底纹）用 set_table_style：{"op":"set_table_style","index":N,"zebra":true,"fill":"F7F7F7","headerFill":"EDEDED"}，clear:true 清除；单个单元格用 set_table_cell_style {index,row,col,fill}。' +
     '先核对已有表格，避免重复插入。不要把 Markdown 管道表格写进段落，不要编造数据、图片链接或占位图。' +
     '用户请求：',
   slide:
