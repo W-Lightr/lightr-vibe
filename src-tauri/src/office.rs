@@ -513,63 +513,143 @@ fn table_node(op: &Value) -> Result<Value, String> {
     Ok(json!({"type":"table", "content": content}))
 }
 
-/// 把块级格式同步到块内所有文本节点的 marks（导出 docx 依赖 run 级样式）。
-fn apply_inline_style(
-    node: &mut Value,
-    font: Option<&str>,
-    size: Option<&str>,
+#[derive(Default, Clone)]
+struct InlineStyle {
+    font: Option<String>,
+    size: Option<String>,
+    color: Option<String>,
     bold: Option<bool>,
-    color: Option<&str>,
-) {
+    italic: Option<bool>,
+    underline: Option<bool>,
+    strike: Option<bool>,
+    /// 空字符串 = 去掉高亮；其它值作为高亮颜色
+    highlight: Option<String>,
+    superscript: Option<bool>,
+    subscript: Option<bool>,
+}
+
+impl InlineStyle {
+    fn is_empty(&self) -> bool {
+        self.font.is_none()
+            && self.size.is_none()
+            && self.color.is_none()
+            && self.bold.is_none()
+            && self.italic.is_none()
+            && self.underline.is_none()
+            && self.strike.is_none()
+            && self.highlight.is_none()
+            && self.superscript.is_none()
+            && self.subscript.is_none()
+    }
+}
+
+fn mark_index(marks: &[Value], kind: &str) -> Option<usize> {
+    marks
+        .iter()
+        .position(|mark| mark.get("type").and_then(Value::as_str) == Some(kind))
+}
+
+fn set_mark(node: &mut Value, kind: &str, present: bool, attrs: Option<Value>) {
+    let Some(object) = node.as_object_mut() else { return };
+    let marks = object
+        .entry("marks")
+        .or_insert_with(|| json!([]));
+    if !marks.is_array() {
+        *marks = json!([]);
+    }
+    let Some(marks) = marks.as_array_mut() else { return };
+    match (present, mark_index(marks, kind)) {
+        (true, None) => {
+            let mut mark = json!({ "type": kind });
+            if let Some(attrs) = attrs {
+                mark["attrs"] = attrs;
+            }
+            marks.push(mark);
+        }
+        (true, Some(index)) => {
+            if let Some(attrs) = attrs {
+                marks[index]["attrs"] = attrs;
+            }
+        }
+        (false, Some(index)) => {
+            marks.remove(index);
+        }
+        (false, None) => {}
+    }
+}
+
+fn apply_inline_style(node: &mut Value, style: &InlineStyle) {
     if node.get("type").and_then(Value::as_str) == Some("text") {
-        let marks = node
-            .as_object_mut()
-            .map(|object| object.entry("marks").or_insert_with(|| json!([])));
-        if let Some(marks) = marks.and_then(Value::as_array_mut) {
-            // textStyle 合并
-            if font.is_some() || size.is_some() || color.is_some() {
-                let position = marks.iter().position(|mark| {
-                    mark.get("type").and_then(Value::as_str) == Some("textStyle")
-                });
-                let index = match position {
-                    Some(index) => index,
-                    None => {
-                        marks.push(json!({ "type": "textStyle", "attrs": {} }));
-                        marks.len() - 1
-                    }
-                };
-                if let Some(attrs) = marks[index]
-                    .get_mut("attrs")
-                    .and_then(Value::as_object_mut)
-                {
-                    if let Some(font) = font {
-                        attrs.insert("fontFamily".into(), Value::String(font.to_string()));
-                    }
-                    if let Some(size) = size {
-                        attrs.insert("fontSize".into(), Value::String(size.to_string()));
-                    }
-                    if let Some(color) = color {
-                        attrs.insert("color".into(), Value::String(color.to_string()));
-                    }
+        if style.font.is_some() || style.size.is_some() || style.color.is_some() {
+            let Some(object) = node.as_object_mut() else { return };
+            let marks = object.entry("marks").or_insert_with(|| json!([]));
+            if !marks.is_array() {
+                *marks = json!([]);
+            }
+            let Some(marks) = marks.as_array_mut() else { return };
+            let index = match mark_index(marks, "textStyle") {
+                Some(index) => index,
+                None => {
+                    marks.push(json!({ "type": "textStyle", "attrs": {} }));
+                    marks.len() - 1
+                }
+            };
+            if !marks[index].get("attrs").is_some_and(Value::is_object) {
+                marks[index]["attrs"] = json!({});
+            }
+            if let Some(attrs) = marks[index].get_mut("attrs").and_then(Value::as_object_mut) {
+                if let Some(font) = &style.font {
+                    attrs.insert("fontFamily".into(), Value::String(font.clone()));
+                }
+                if let Some(size) = &style.size {
+                    attrs.insert("fontSize".into(), Value::String(size.clone()));
+                }
+                if let Some(color) = &style.color {
+                    attrs.insert("color".into(), Value::String(color.clone()));
                 }
             }
-            if let Some(bold) = bold {
-                let position = marks
-                    .iter()
-                    .position(|mark| mark.get("type").and_then(Value::as_str) == Some("bold"));
-                match (bold, position) {
-                    (true, None) => marks.push(json!({ "type": "bold" })),
-                    (false, Some(index)) => {
-                        marks.remove(index);
-                    }
-                    _ => {}
-                }
+        }
+        for (key, value) in [
+            ("bold", style.bold),
+            ("italic", style.italic),
+            ("underline", style.underline),
+            ("strike", style.strike),
+        ] {
+            if let Some(present) = value {
+                set_mark(node, key, present, None);
+            }
+        }
+        if let Some(highlight) = &style.highlight {
+            if highlight.trim().is_empty() {
+                set_mark(node, "highlight", false, None);
+            } else {
+                set_mark(
+                    node,
+                    "highlight",
+                    true,
+                    Some(json!({ "color": highlight })),
+                );
+            }
+        }
+        // 上下标互斥：打开一个就关掉另一个
+        if style.superscript == Some(true) {
+            set_mark(node, "subscript", false, None);
+            set_mark(node, "superscript", true, None);
+        } else if style.subscript == Some(true) {
+            set_mark(node, "superscript", false, None);
+            set_mark(node, "subscript", true, None);
+        } else {
+            if let Some(present) = style.superscript {
+                set_mark(node, "superscript", present, None);
+            }
+            if let Some(present) = style.subscript {
+                set_mark(node, "subscript", present, None);
             }
         }
     }
     if let Some(children) = node.get_mut("content").and_then(Value::as_array_mut) {
         for child in children {
-            apply_inline_style(child, font, size, bold, color);
+            apply_inline_style(child, style);
         }
     }
 }
@@ -754,6 +834,119 @@ fn apply_ops(state: &mut OfficeDocumentState, ops: &[Value]) -> Result<Vec<Strin
                 let summary = apply_table_cell_style(&mut blocks[index], op)?;
                 summaries.push(summary);
             }
+            "delete_block" => {
+                let index = op
+                    .get("index")
+                    .and_then(Value::as_u64)
+                    .ok_or("delete_block 缺少 index")? as usize;
+                let blocks = state
+                    .content
+                    .get_mut("content")
+                    .and_then(Value::as_array_mut)
+                    .ok_or("当前文档缺少 content 数组")?;
+                if blocks.len() <= 1 {
+                    return Err("文档只剩一个块，不能删除".into());
+                }
+                if index >= blocks.len() {
+                    return Err(format!(
+                        "delete_block 索引越界：{index}（共 {} 个块）",
+                        blocks.len()
+                    ));
+                }
+                blocks.remove(index);
+                summaries.push(format!("已删除第 {index} 块"));
+            }
+            "move_block" => {
+                let from = op
+                    .get("from")
+                    .and_then(Value::as_u64)
+                    .ok_or("move_block 缺少 from")? as usize;
+                let to = op
+                    .get("to")
+                    .and_then(Value::as_u64)
+                    .ok_or("move_block 缺少 to")? as usize;
+                let blocks = state
+                    .content
+                    .get_mut("content")
+                    .and_then(Value::as_array_mut)
+                    .ok_or("当前文档缺少 content 数组")?;
+                if from >= blocks.len() {
+                    return Err(format!("move_block.from 越界：{from}（共 {} 个块）", blocks.len()));
+                }
+                if to > blocks.len() {
+                    return Err(format!("move_block.to 越界：{to}（共 {} 个块）", blocks.len()));
+                }
+                let block = blocks.remove(from);
+                let target = to.min(blocks.len());
+                blocks.insert(target, block);
+                summaries.push(format!("已把第 {from} 块移动到第 {target} 位"));
+            }
+            "insert_table_row" | "delete_table_row" | "insert_table_column"
+            | "delete_table_column" => {
+                let index = op
+                    .get("index")
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| format!("{kind} 缺少 index（表格所在块下标）"))? as usize;
+                let position = op.get("position").and_then(Value::as_str);
+                let blocks = state
+                    .content
+                    .get_mut("content")
+                    .and_then(Value::as_array_mut)
+                    .ok_or("当前文档缺少 content 数组")?;
+                let block = table_block_mut(blocks, index, kind)?;
+                let summary = match kind {
+                    "insert_table_row" => {
+                        let row = op
+                            .get("row")
+                            .and_then(Value::as_u64)
+                            .ok_or("insert_table_row 缺少 row")? as usize;
+                        insert_table_row(block, row, position)?
+                    }
+                    "delete_table_row" => {
+                        let row = op
+                            .get("row")
+                            .and_then(Value::as_u64)
+                            .ok_or("delete_table_row 缺少 row")? as usize;
+                        delete_table_row(block, row)?
+                    }
+                    "insert_table_column" => {
+                        let col = op
+                            .get("col")
+                            .and_then(Value::as_u64)
+                            .ok_or("insert_table_column 缺少 col")? as usize;
+                        insert_table_column(block, col, position)?
+                    }
+                    _ => {
+                        let col = op
+                            .get("col")
+                            .and_then(Value::as_u64)
+                            .ok_or("delete_table_column 缺少 col")? as usize;
+                        delete_table_column(block, col)?
+                    }
+                };
+                summaries.push(format!("表格 {index}：{summary}"));
+            }
+            "set_table_cell_align" | "set_table_column_widths" | "set_table_header_row" => {
+                let index = op
+                    .get("index")
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| format!("{kind} 缺少 index（表格所在块下标）"))? as usize;
+                let blocks = state
+                    .content
+                    .get_mut("content")
+                    .and_then(Value::as_array_mut)
+                    .ok_or("当前文档缺少 content 数组")?;
+                let block = table_block_mut(blocks, index, kind)?;
+                let summary = match kind {
+                    "set_table_cell_align" => set_table_cell_align(block, op)?,
+                    "set_table_column_widths" => set_table_column_widths(block, op)?,
+                    _ => {
+                        let enabled = op.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+                        set_table_header_row(block, enabled)?
+                    }
+                };
+                summaries.push(format!("表格 {index}：{summary}"));
+            }
             "set_block_format" => {
                 let index = op
                     .get("index")
@@ -782,14 +975,45 @@ fn apply_ops(state: &mut OfficeDocumentState, ops: &[Value]) -> Result<Vec<Strin
                 let bold = op.get("bold").and_then(Value::as_bool);
                 let color = op.get("color").and_then(Value::as_str);
                 let align = op.get("textAlign").and_then(Value::as_str);
-                if font.is_none()
-                    && size.is_none()
-                    && bold.is_none()
-                    && color.is_none()
+                let italic = op.get("italic").and_then(Value::as_bool);
+                let underline = op.get("underline").and_then(Value::as_bool);
+                let strike = op.get("strike").and_then(Value::as_bool);
+                let highlight = op.get("highlight").and_then(|value| match value {
+                    Value::String(text) => Some(text.clone()),
+                    Value::Bool(true) => Some("FFFF00".to_string()),
+                    Value::Bool(false) => Some(String::new()),
+                    _ => None,
+                });
+                let superscript = op.get("superscript").and_then(Value::as_bool);
+                let subscript = op.get("subscript").and_then(Value::as_bool);
+                let line_height = op.get("lineHeight").and_then(Value::as_str);
+                let indent = op.get("indent").and_then(Value::as_u64);
+                let first_line_indent = op
+                    .get("firstLineIndent")
+                    .and_then(Value::as_f64)
+                    .filter(|value| *value >= 0.0);
+
+                let style = InlineStyle {
+                    font: font.map(str::to_string),
+                    size: size.map(str::to_string),
+                    color: color.map(str::to_string),
+                    bold,
+                    italic,
+                    underline,
+                    strike,
+                    highlight,
+                    superscript,
+                    subscript,
+                };
+                if style.is_empty()
                     && align.is_none()
+                    && line_height.is_none()
+                    && indent.is_none()
+                    && first_line_indent.is_none()
                 {
                     return Err(
-                        "set_block_format 至少需要 fontFamily/fontSize/bold/color/textAlign 之一"
+                        "set_block_format 至少需要 fontFamily/fontSize/bold/italic/underline/strike/\
+highlight/superscript/subscript/color/textAlign/lineHeight/indent/firstLineIndent 之一"
                             .into(),
                     );
                 }
@@ -803,9 +1027,18 @@ fn apply_ops(state: &mut OfficeDocumentState, ops: &[Value]) -> Result<Vec<Strin
                     if let Some(align) = align {
                         attrs.insert("textAlign".into(), Value::String(align.to_string()));
                     }
+                    if let Some(line_height) = line_height {
+                        attrs.insert("lineHeight".into(), Value::String(line_height.to_string()));
+                    }
+                    if let Some(indent) = indent {
+                        attrs.insert("indent".into(), json!(indent.min(8)));
+                    }
+                    if let Some(first_line_indent) = first_line_indent {
+                        attrs.insert("firstLineIndent".into(), json!(first_line_indent));
+                    }
                 }
-                // 同步 run 级样式，保证导出 docx 时字体/颜色落到 w:rFonts / w:color。
-                apply_inline_style(block, font, size, bold, color);
+                // 同步 run 级样式，保证导出 docx 时字体/颜色/斜体等落到 w:rPr。
+                apply_inline_style(block, &style);
                 summaries.push(format!("已设置第 {index} 块格式"));
             }
             other => return Err(format!("不支持的 op：{other}")),
@@ -1334,6 +1567,78 @@ fn doc_char_count(blocks: &[Value]) -> usize {
     blocks.iter().map(|node| json_text(node).chars().count()).sum()
 }
 
+const MARK_KEYS: [&str; 7] = [
+    "bold",
+    "italic",
+    "underline",
+    "strike",
+    "superscript",
+    "subscript",
+    "highlight",
+];
+
+/// 统计文字节点里各 mark 的出现次数（用于判断“整段都是加粗”等）。
+fn collect_mark_stats(node: &Value, counts: &mut [usize; MARK_KEYS.len()], total: &mut usize) {
+    if node.get("type").and_then(Value::as_str) == Some("text") {
+        *total += 1;
+        let marks = node.get("marks").and_then(Value::as_array);
+        for (index, key) in MARK_KEYS.iter().enumerate() {
+            let has = marks
+                .map(|marks| {
+                    marks
+                        .iter()
+                        .any(|mark| mark.get("type").and_then(Value::as_str) == Some(*key))
+                })
+                .unwrap_or(false);
+            if has {
+                counts[index] += 1;
+            }
+        }
+        return;
+    }
+    if let Some(children) = node.get("content").and_then(Value::as_array) {
+        for child in children {
+            collect_mark_stats(child, counts, total);
+        }
+    }
+}
+
+/// 块级格式摘要：给 Agent “先看再改”用。
+fn block_format_json(node: &Value) -> Value {
+    let mut out = serde_json::Map::new();
+    let attrs = node.get("attrs");
+    for key in [
+        "fontFamily",
+        "fontSize",
+        "textAlign",
+        "lineHeight",
+        "firstLineIndent",
+        "academicRole",
+        "styleId",
+    ] {
+        if let Some(value) = attrs.and_then(|attrs| attrs.get(key)) {
+            if !value.is_null() {
+                let out_key = if key == "textAlign" { "align" } else { key };
+                out.insert(out_key.to_string(), value.clone());
+            }
+        }
+    }
+    if let Some(indent) = attrs.and_then(|attrs| attrs.get("indent")).and_then(Value::as_u64) {
+        if indent > 0 {
+            out.insert("indent".into(), json!(indent));
+        }
+    }
+    let mut counts = [0usize; MARK_KEYS.len()];
+    let mut total = 0usize;
+    collect_mark_stats(node, &mut counts, &mut total);
+    if total > 0 {
+        for (index, key) in MARK_KEYS.iter().enumerate() {
+            out.insert(key.to_string(), json!(counts[index] == total));
+        }
+    }
+    Value::Object(out)
+}
+
 /// 紧凑文档视图：只给块索引 + 文本片段，避免整篇 JSON 把上下文撑爆。
 fn compact_document(
     state: &OfficeDocumentState,
@@ -1364,6 +1669,9 @@ fn compact_document(
             truncated = true;
         }
         let mut entry = json!({ "index": index, "type": kind, "text": text });
+        if kind == "paragraph" || kind == "heading" || kind == "blockquote" {
+            entry["format"] = block_format_json(node);
+        }
         if kind == "heading" {
             if let Some(level) = node
                 .get("attrs")
@@ -1406,6 +1714,52 @@ fn compact_document(
             if let Some(fill) = header_fill {
                 entry["headerFill"] = json!(fill);
             }
+            // 列宽（第一行各格 colwidth 的第一个值）与单元格对齐
+            let mut widths: Vec<Value> = Vec::new();
+            if let Some(first_row) = rows.first() {
+                for cell in first_row
+                    .get("content")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
+                    let width = cell
+                        .get("attrs")
+                        .and_then(|attrs| attrs.get("colwidth"))
+                        .and_then(Value::as_array)
+                        .and_then(|items| items.first())
+                        .cloned()
+                        .unwrap_or(Value::Null);
+                    widths.push(width);
+                }
+            }
+            entry["colWidths"] = Value::Array(widths);
+            let mut aligns: Vec<String> = Vec::new();
+            for row in &rows {
+                for cell in row.get("content").and_then(Value::as_array).into_iter().flatten() {
+                    let align = cell
+                        .get("attrs")
+                        .and_then(|attrs| attrs.get("align"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("left");
+                    if !aligns.contains(&align.to_string()) {
+                        aligns.push(align.to_string());
+                    }
+                }
+            }
+            entry["cellAlign"] = match aligns.len() {
+                0 => json!(null),
+                1 => json!(aligns[0]),
+                _ => json!("mixed"),
+            };
+            entry["headerRow"] = json!(
+                rows.first()
+                    .and_then(|row| row.get("content"))
+                    .and_then(Value::as_array)
+                    .and_then(|cells| cells.first())
+                    .map(|cell| cell.get("type").and_then(Value::as_str) == Some("tableHeader"))
+                    .unwrap_or(false)
+            );
         }
         entries.push(entry);
         if cut {
@@ -1576,6 +1930,234 @@ fn apply_table_cell_style(block: &mut Value, op: &Value) -> Result<String, Strin
     Ok(match fill {
         Some(value) => format!("已设置第 {row} 行第 {col} 列底纹 #{value}"),
         None => format!("已清除第 {row} 行第 {col} 列底纹"),
+    })
+}
+
+fn clear_node_text(node: &mut Value) {
+    let Some(object) = node.as_object_mut() else { return };
+    object.remove("content");
+    let kind = object
+        .get("type")
+        .and_then(Value::as_str)
+        .unwrap_or("paragraph")
+        .to_string();
+    if kind == "table" {
+        // 表格块没有内容时给一个空行，避免非法结构
+        object.insert("content".into(), json!([]));
+    } else {
+        object.insert("content".into(), json!([]));
+    }
+}
+
+fn table_block_mut<'a>(
+    blocks: &'a mut Vec<Value>,
+    index: usize,
+    op_name: &str,
+) -> Result<&'a mut Value, String> {
+    let len = blocks.len();
+    let block = blocks
+        .get_mut(index)
+        .ok_or_else(|| format!("{op_name} 索引越界：{index}（共 {len} 个块）"))?;
+    let kind = block.get("type").and_then(Value::as_str).unwrap_or("");
+    if kind != "table" {
+        return Err(format!("{op_name} 只支持表格块（第 {index} 块是 {kind}）"));
+    }
+    Ok(block)
+}
+
+
+fn table_column_count(block: &Value) -> usize {
+    block
+        .get("content")
+        .and_then(Value::as_array)
+        .and_then(|rows| rows.first())
+        .and_then(|row| row.get("content"))
+        .and_then(Value::as_array)
+        .map(Vec::len)
+        .unwrap_or(0)
+}
+
+fn table_row_cells_mut(row: &mut Value) -> Result<&mut Vec<Value>, String> {
+    row.get_mut("content")
+        .and_then(Value::as_array_mut)
+        .ok_or_else(|| "表格行缺少单元格".to_string())
+}
+
+fn position_after(position: Option<&str>) -> Result<bool, String> {
+    match position.unwrap_or("after") {
+        "after" => Ok(true),
+        "before" => Ok(false),
+        other => Err(format!("position 只能是 before 或 after（收到 {other}）")),
+    }
+}
+
+fn insert_table_row(block: &mut Value, row: usize, position: Option<&str>) -> Result<String, String> {
+    let after = position_after(position)?;
+    let rows = table_rows_mut(block)?;
+    let count = rows.len();
+    if count == 0 {
+        return Err("表格没有行".into());
+    }
+    if row >= count {
+        return Err(format!("行号越界：{row}（共 {count} 行）"));
+    }
+    let mut cloned = rows[row].clone();
+    if let Some(cells) = cloned.get_mut("content").and_then(Value::as_array_mut) {
+        for cell in cells.iter_mut() {
+            clear_node_text(cell);
+            if let Some(inner) = cell.get_mut("content").and_then(Value::as_array_mut) {
+                inner.push(json!({ "type": "paragraph" }));
+            }
+        }
+    }
+    let at = if after { row + 1 } else { row };
+    rows.insert(at, cloned);
+    Ok(format!("已插入第 {} 行", at))
+}
+
+fn delete_table_row(block: &mut Value, row: usize) -> Result<String, String> {
+    let rows = table_rows_mut(block)?;
+    if rows.len() <= 1 {
+        return Err("表格只剩一行，不能删除".into());
+    }
+    if row >= rows.len() {
+        return Err(format!("行号越界：{row}（共 {} 行）", rows.len()));
+    }
+    rows.remove(row);
+    Ok(format!("已删除第 {row} 行"))
+}
+
+fn insert_table_column(
+    block: &mut Value,
+    col: usize,
+    position: Option<&str>,
+) -> Result<String, String> {
+    let after = position_after(position)?;
+    let widths: Vec<usize> = {
+        let rows = block
+            .get("content")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        rows.iter()
+            .map(|row| row.get("content").and_then(Value::as_array).map(Vec::len).unwrap_or(0))
+            .collect()
+    };
+    let first = widths.first().copied().unwrap_or(0);
+    if first == 0 {
+        return Err("表格没有单元格".into());
+    }
+    if widths.iter().any(|width| *width != first) {
+        return Err("各行单元格数不一致，暂不支持插入列".into());
+    }
+    if col >= first {
+        return Err(format!("列号越界：{col}（共 {first} 列）"));
+    }
+    let at = if after { col + 1 } else { col };
+    let rows = table_rows_mut(block)?;
+    for row in rows.iter_mut() {
+        let cells = table_row_cells_mut(row)?;
+        let mut cloned = cells[col].clone();
+        clear_node_text(&mut cloned);
+        if let Some(inner) = cloned.get_mut("content").and_then(Value::as_array_mut) {
+            inner.push(json!({ "type": "paragraph" }));
+        }
+        cells.insert(at, cloned);
+    }
+    Ok(format!("已插入第 {at} 列"))
+}
+
+fn delete_table_column(block: &mut Value, col: usize) -> Result<String, String> {
+    let count = table_column_count(block);
+    if count <= 1 {
+        return Err("表格只剩一列，不能删除".into());
+    }
+    if col >= count {
+        return Err(format!("列号越界：{col}（共 {count} 列）"));
+    }
+    let rows = table_rows_mut(block)?;
+    for row in rows.iter_mut() {
+        let cells = table_row_cells_mut(row)?;
+        if col < cells.len() {
+            cells.remove(col);
+        }
+    }
+    Ok(format!("已删除第 {col} 列"))
+}
+
+fn set_table_cell_align(block: &mut Value, op: &Value) -> Result<String, String> {
+    let row = op.get("row").and_then(Value::as_u64).ok_or("set_table_cell_align 缺少 row")? as usize;
+    let col = op.get("col").and_then(Value::as_u64).ok_or("set_table_cell_align 缺少 col")? as usize;
+    let align = op.get("align").and_then(Value::as_str).unwrap_or("left");
+    if !matches!(align, "left" | "center" | "right" | "justify") {
+        return Err(format!("align 只能是 left/center/right/justify（收到 {align}）"));
+    }
+    let cell = block
+        .get_mut("content")
+        .and_then(Value::as_array_mut)
+        .and_then(|rows| rows.get_mut(row))
+        .and_then(|row| row.get_mut("content"))
+        .and_then(Value::as_array_mut)
+        .and_then(|cells| cells.get_mut(col))
+        .ok_or_else(|| format!("单元格越界：第 {row} 行第 {col} 列"))?;
+    cell["attrs"]["align"] = json!(align);
+    Ok(format!("已设置第 {row} 行第 {col} 列对齐 → {align}"))
+}
+
+fn set_table_column_widths(block: &mut Value, op: &Value) -> Result<String, String> {
+    let Some(widths) = op.get("widths").and_then(Value::as_array) else {
+        return Err("set_table_column_widths 缺少 widths 数组".into());
+    };
+    if widths.is_empty() {
+        return Err("widths 不能为空".into());
+    }
+    let parsed: Vec<Option<u32>> = widths
+        .iter()
+        .map(|value| match value {
+            Value::Null => Ok(None),
+            Value::Number(number) => number
+                .as_u64()
+                .filter(|width| *width > 0)
+                .map(|width| Some(width.min(20_000) as u32))
+                .map(Ok)
+                .unwrap_or_else(|| Err("列宽必须是正整数（px）".to_string())),
+            _ => Err("列宽必须是正整数（px）".to_string()),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let rows = table_rows_mut(block)?;
+    let mut applied = 0usize;
+    for row in rows.iter_mut() {
+        let cells = table_row_cells_mut(row)?;
+        for (col, cell) in cells.iter_mut().enumerate() {
+            let Some(width) = parsed.get(col).copied().flatten() else {
+                continue;
+            };
+            let span = cell
+                .get("attrs")
+                .and_then(|attrs| attrs.get("colspan"))
+                .and_then(Value::as_u64)
+                .unwrap_or(1)
+                .max(1) as usize;
+            cell["attrs"]["colwidth"] = Value::Array((0..span).map(|_| json!(width)).collect());
+            applied += 1;
+        }
+    }
+    Ok(format!("已设置列宽（{applied} 个单元格）"))
+}
+
+fn set_table_header_row(block: &mut Value, enabled: bool) -> Result<String, String> {
+    let rows = table_rows_mut(block)?;
+    let Some(row) = rows.first_mut() else {
+        return Err("表格没有行".into());
+    };
+    let cells = table_row_cells_mut(row)?;
+    for cell in cells.iter_mut() {
+        cell["type"] = json!(if enabled { "tableHeader" } else { "tableCell" });
+    }
+    Ok(if enabled {
+        "已把首行设为表头".to_string()
+    } else {
+        "已取消首行表头".to_string()
     })
 }
 
@@ -1810,6 +2392,176 @@ mod tests {
         ] {
             assert!(apply_ops(&mut state, &[bad]).is_err(), "应当拒绝");
         }
+    }
+
+    #[test]
+    fn delete_and_move_block_reorder_document() {
+        let mut state = sample_state();
+        state.content = json!({
+            "type": "doc",
+            "content": [
+                { "type": "paragraph", "content": [{ "type": "text", "text": "A" }] },
+                { "type": "paragraph", "content": [{ "type": "text", "text": "B" }] },
+                { "type": "paragraph", "content": [{ "type": "text", "text": "C" }] }
+            ]
+        });
+        apply_ops(&mut state, &[json!({ "op": "move_block", "from": 0, "to": 2 })]).unwrap();
+        let texts: Vec<&str> = state.content["content"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|block| block["content"][0]["text"].as_str().unwrap())
+            .collect();
+        assert_eq!(texts, vec!["B", "C", "A"]);
+
+        apply_ops(&mut state, &[json!({ "op": "delete_block", "index": 1 })]).unwrap();
+        let texts: Vec<&str> = state.content["content"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|block| block["content"][0]["text"].as_str().unwrap())
+            .collect();
+        assert_eq!(texts, vec!["B", "A"]);
+
+        // 只剩一个块时不能删；越界拒绝
+        let mut single = sample_state();
+        single.content = json!({ "type": "doc", "content": [
+            { "type": "paragraph", "content": [{ "type": "text", "text": "唯一" }] }
+        ] });
+        assert!(apply_ops(&mut single, &[json!({ "op": "delete_block", "index": 0 })]).is_err());
+        assert!(apply_ops(&mut state, &[json!({ "op": "move_block", "from": 9, "to": 0 })]).is_err());
+    }
+
+    #[test]
+    fn table_row_and_column_operations() {
+        let mut state = sample_state();
+        state.content = json!({ "type": "doc", "content": [
+            { "type": "paragraph", "content": [{ "type": "text", "text": "前" }] },
+            { "type": "table", "content": [
+                { "type": "tableRow", "content": [
+                    { "type": "tableHeader", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "H1" }] }] },
+                    { "type": "tableHeader", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "H2" }] }] }
+                ] },
+                { "type": "tableRow", "content": [
+                    { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "A" }] }] },
+                    { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "B" }] }] }
+                ] }
+            ] }
+        ] });
+
+        apply_ops(&mut state, &[json!({ "op": "insert_table_row", "index": 1, "row": 1 })]).unwrap();
+        let table = &state.content["content"][1];
+        assert_eq!(table["content"].as_array().unwrap().len(), 3, "插行后应有 3 行");
+        // 克隆行文字被清空
+        assert_eq!(json_text(&table["content"][2]), "");
+
+        apply_ops(&mut state, &[json!({ "op": "insert_table_column", "index": 1, "col": 0, "position": "before" })]).unwrap();
+        let table = &state.content["content"][1];
+        for row in table["content"].as_array().unwrap() {
+            assert_eq!(row["content"].as_array().unwrap().len(), 3, "每行应有 3 列");
+        }
+
+        apply_ops(&mut state, &[
+            json!({ "op": "delete_table_column", "index": 1, "col": 1 }),
+            json!({ "op": "delete_table_row", "index": 1, "row": 2 }),
+        ]).unwrap();
+        let table = &state.content["content"][1];
+        assert_eq!(table["content"].as_array().unwrap().len(), 2);
+        assert_eq!(table["content"][0]["content"].as_array().unwrap().len(), 2);
+
+        // 对齐 / 列宽 / 表头
+        apply_ops(&mut state, &[
+            json!({ "op": "set_table_cell_align", "index": 1, "row": 0, "col": 0, "align": "center" }),
+            json!({ "op": "set_table_column_widths", "index": 1, "widths": [120, 240] }),
+            json!({ "op": "set_table_header_row", "index": 1, "enabled": false }),
+        ]).unwrap();
+        let table = &state.content["content"][1];
+        assert_eq!(table["content"][0]["content"][0]["attrs"]["align"], json!("center"));
+        assert_eq!(table["content"][0]["content"][0]["attrs"]["colwidth"], json!([120]));
+        assert_eq!(table["content"][0]["content"][1]["attrs"]["colwidth"], json!([240]));
+        assert_eq!(table["content"][0]["content"][0]["type"], json!("tableCell"));
+
+        for bad in [
+            json!({ "op": "insert_table_row", "index": 0, "row": 0 }),
+            json!({ "op": "insert_table_column", "index": 1, "col": 9 }),
+            json!({ "op": "set_table_cell_align", "index": 1, "row": 0, "col": 0, "align": "middle" }),
+            json!({ "op": "set_table_column_widths", "index": 1, "widths": [0] }),
+        ] {
+            assert!(apply_ops(&mut state, &[bad]).is_err(), "应当拒绝");
+        }
+    }
+
+    #[test]
+    fn set_block_format_supports_inline_marks_and_spacing() {
+        let mut state = sample_state();
+        let op = json!({
+            "op": "set_block_format",
+            "index": 0,
+            "italic": true,
+            "underline": true,
+            "highlight": "FFFF00",
+            "lineHeight": "1.75",
+            "indent": 2,
+            "firstLineIndent": 2
+        });
+        apply_ops(&mut state, &[op]).unwrap();
+        let block = &state.content["content"][0];
+        assert_eq!(block["attrs"]["lineHeight"], json!("1.75"));
+        assert_eq!(block["attrs"]["indent"], json!(2));
+        assert_eq!(block["attrs"]["firstLineIndent"], json!(2.0));
+        let marks = block["content"][0]["marks"].as_array().unwrap();
+        assert!(marks.iter().any(|mark| mark["type"] == json!("italic")));
+        assert!(marks.iter().any(|mark| mark["type"] == json!("underline")));
+        let highlight = marks.iter().find(|mark| mark["type"] == json!("highlight")).unwrap();
+        assert_eq!(highlight["attrs"]["color"], json!("FFFF00"));
+
+        // 高亮用空字符串清除
+        apply_ops(&mut state, &[json!({ "op": "set_block_format", "index": 0, "highlight": "" })]).unwrap();
+        let marks = state.content["content"][0]["content"][0]["marks"].as_array().unwrap();
+        assert!(!marks.iter().any(|mark| mark["type"] == json!("highlight")));
+
+        // 上下标互斥
+        apply_ops(&mut state, &[
+            json!({ "op": "set_block_format", "index": 0, "superscript": true }),
+            json!({ "op": "set_block_format", "index": 0, "subscript": true })
+        ]).unwrap();
+        let marks = state.content["content"][0]["content"][0]["marks"].as_array().unwrap();
+        assert!(!marks.iter().any(|mark| mark["type"] == json!("superscript")));
+        assert!(marks.iter().any(|mark| mark["type"] == json!("subscript")));
+
+        // 没有任何字段
+        assert!(apply_ops(&mut state, &[json!({ "op": "set_block_format", "index": 0 })]).is_err());
+    }
+
+    #[test]
+    fn compact_document_reports_block_format_and_table_layout() {
+        let mut state = sample_state();
+        state.content = json!({ "type": "doc", "content": [
+            { "type": "heading", "attrs": { "level": 2, "textAlign": "center", "lineHeight": "1.5" },
+              "content": [{ "type": "text", "text": "标题", "marks": [{ "type": "bold" }] }] },
+            { "type": "paragraph", "attrs": { "indent": 1, "firstLineIndent": 2 },
+              "content": [{ "type": "text", "text": "正文", "marks": [{ "type": "italic" }] }] },
+            { "type": "table", "content": [
+                { "type": "tableRow", "content": [
+                    { "type": "tableHeader", "attrs": { "colwidth": [120], "align": "center" }, "content": [{ "type": "paragraph" }] },
+                    { "type": "tableHeader", "attrs": { "colwidth": [240], "align": "center" }, "content": [{ "type": "paragraph" }] }
+                ] }
+            ] }
+        ] });
+        let doc = compact_document(&state, 0, 10, 8000);
+        let first = &doc["blocks"][0];
+        assert_eq!(first["format"]["align"], json!("center"));
+        assert_eq!(first["format"]["lineHeight"], json!("1.5"));
+        assert_eq!(first["format"]["bold"], json!(true));
+        assert_eq!(first["format"]["italic"], json!(false));
+        let second = &doc["blocks"][1];
+        assert_eq!(second["format"]["indent"], json!(1));
+        assert_eq!(second["format"]["firstLineIndent"], json!(2));
+        assert_eq!(second["format"]["italic"], json!(true));
+        let table = &doc["blocks"][2];
+        assert_eq!(table["colWidths"], json!([120, 240]));
+        assert_eq!(table["cellAlign"], json!("center"));
+        assert_eq!(table["headerRow"], json!(true));
     }
 
     #[test]

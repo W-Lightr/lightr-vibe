@@ -44,7 +44,8 @@ const SYSTEM_PROMPTS: Record<OfficeAgentMode, string> = {
     '默认 40 块 / 8000 字，长文档用 {from,count} 分页继续读），再用 office_apply_ops 做结构化修改。' +
     'office_apply_ops 只返回改动摘要与大纲，不要期待它回传全文。优先使用块索引定位；不要编造不存在的块。' +
     '新写短文可用 replace_document。大型任务先按模块梳理，再按章节分批写入并核对进度，不要等全部分析完才写入。' +
-    '改已有段落/标题的字体、字号、颜色、对齐用 set_block_format（index 为顶层块下标），不要用 replace_paragraph 重写（会丢原格式与其他属性）。' +
+    '改已有段落/标题的字体、字号、颜色、对齐用 set_block_format（index 为顶层块下标），' +
+    '斜体/下划线/删除线/高亮/上下标/行距/缩进/首行缩进也用 set_block_format，不要用 replace_paragraph 重写（会丢原格式与其他属性）。' +
     'fontFamily 可传单个字体名（如 "宋体"）或 CSS 字体栈；fontSize 形如 "12pt"；color 形如 "#333333"；textAlign 为 left/center/right/justify。' +
     '文首标题用 heading(level=1, academicRole="title")，' +
     '各级章节标题用 heading(level=1/2/3, academicRole="h1"/"h2"/"h3")，正文用 paragraph。' +
@@ -54,6 +55,7 @@ const SYSTEM_PROMPTS: Record<OfficeAgentMode, string> = {
     '调用 office_apply_ops 插表，示例：{"op":"insert_table","headers":["模块","职责"],"rows":[["模块名","主要职责"]]}。' +
     '示例仅说明结构，请使用真实内容。index 为当前顶层块的插入位置，省略则追加；表格占一个块，连续操作按更新后的位置计算。' +
     '表格样式（斑马纹、表头底纹）用 set_table_style：{"op":"set_table_style","index":N,"zebra":true,"fill":"F7F7F7","headerFill":"EDEDED"}，clear:true 清除；单个单元格用 set_table_cell_style {index,row,col,fill}。' +
+    '块顺序用 delete_block / move_block；表格增删行列用 insert_table_row/delete_table_row/insert_table_column/delete_table_column，单元格对齐与列宽用 set_table_cell_align / set_table_column_widths。' +
     '先核对已有表格，避免重复插入。不要把 Markdown 管道表格写进段落，不要编造数据、图片链接或占位图。' +
     '用户请求：',
   slide:
