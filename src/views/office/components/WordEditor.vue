@@ -72,6 +72,14 @@ const pageSetup = ref<PageSetup>({
   ...(props.initialImport?.pageSetup ?? initialDraft?.pageSetup ?? {}),
 })
 const pageSetupOpen = ref(false)
+/** v2 草稿：docx 来源与导入基线；重新打开后仍能做补丁导出 */
+const ooxmlSourcePath = ref(props.initialImport?.sourcePath ?? initialDraft?.sourcePath ?? '')
+const ooxmlBlockTexts = ref<string[] | undefined>(
+  props.initialImport?.blockTexts ?? initialDraft?.blockTexts,
+)
+const ooxmlBlockFormats = ref<Array<{ font: string | null; sizePt: number | null }> | undefined>(
+  props.initialImport?.blockFormats ?? initialDraft?.blockFormats,
+)
 const paperWidthPx = computed(() => twipsToPx(pageSetup.value.widthTwips))
 const paperHeightPx = computed(() => twipsToPx(pageSetup.value.heightTwips))
 const pagePadding = computed(() => {
@@ -244,11 +252,14 @@ function persistDraft(): boolean {
   const current = editor.value
   if (!current) return false
   const draft: OfficeDocDraft = {
-    version: 1,
+    version: 2,
     title: title.value.trim() || '未命名文档',
     content: current.getJSON(),
     updatedAt: Date.now(),
     pageSetup: { ...pageSetup.value },
+    ...(ooxmlSourcePath.value ? { sourcePath: ooxmlSourcePath.value } : {}),
+    ...(ooxmlBlockTexts.value ? { blockTexts: ooxmlBlockTexts.value } : {}),
+    ...(ooxmlBlockFormats.value ? { blockFormats: ooxmlBlockFormats.value } : {}),
   }
   try {
     localStorage.setItem(DRAFT_KEY, JSON.stringify(draft))
@@ -331,7 +342,7 @@ async function exportWord(): Promise<void> {
 }
 
 /** 从本地 docx 打开、且只改了格式时，可走 OOXML 补丁另存（未编辑内容原样保留）。 */
-const canOoxmlExport = computed(() => !!props.initialImport?.sourcePath)
+const canOoxmlExport = computed(() => !!ooxmlSourcePath.value)
 
 function textOfNode(node: JSONContent): string {
   if (typeof node.text === 'string') return node.text
@@ -340,13 +351,13 @@ function textOfNode(node: JSONContent): string {
 
 async function exportOoxmlCopy(): Promise<void> {
   const current = editor.value
-  const sourcePath = props.initialImport?.sourcePath
+  const sourcePath = ooxmlSourcePath.value
   if (!current || !sourcePath || exporting.value) return
   const blocks = (current.getJSON().content ?? []).filter(
     (node) => node.type === 'paragraph' || node.type === 'heading',
   )
-  const baselineTexts = props.initialImport?.blockTexts
-  const baselineFormats = props.initialImport?.blockFormats
+  const baselineTexts = ooxmlBlockTexts.value
+  const baselineFormats = ooxmlBlockFormats.value
   if (!baselineTexts || blocks.length !== baselineTexts.length) {
     message.warning('文档结构有改动（增删段落/表格）：补丁保存暂不支持，请改用「导出 Word」')
     return

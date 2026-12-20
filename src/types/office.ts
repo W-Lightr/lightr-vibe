@@ -29,14 +29,21 @@ export interface PageSetup {
   orientation: 'portrait' | 'landscape'
 }
 
-/** Word 文档草稿：Tiptap JSON 是唯一内容模型，HTML 仅作为编辑器内部渲染结果 */
+/** Word 文档草稿：Tiptap JSON 是编辑器视图；docx 来源与导入基线一并保存（v2）。 */
 export interface OfficeDocDraft {
-  version: 1
+  /** 1 = 旧草稿；2 = 带 docx 来源/基线（补丁导出用） */
+  version: 1 | 2
   title: string
   content: JSONContent
   updatedAt: number
   /** v2 起随草稿保存页面设置；旧草稿缺省时用 A4 默认值 */
   pageSetup?: PageSetup
+  /** v2：原 docx 绝对路径（桌面端打开时记录） */
+  sourcePath?: string
+  /** v2：导入时的块文本基线（按顶层段落/标题顺序） */
+  blockTexts?: string[]
+  /** v2：导入时每块的生效字体/字号基线 */
+  blockFormats?: Array<{ font: string | null; sizePt: number | null }>
 }
 
 /** 幻灯片文本元素（与 Rust SlideDeckState 的 camelCase 字段一致） */

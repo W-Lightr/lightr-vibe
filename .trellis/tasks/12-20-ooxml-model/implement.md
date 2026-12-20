@@ -39,7 +39,8 @@
 - [x] `set_style_font` 的“全部标题”UI 入口（样式工具 + 编辑器「同样式」按钮）
 - [x] 文本编辑也走 patch（`set_paragraph_text`：保留段落属性与单套 run 格式；
       多 run 不同格式 / 超链接 / 域 / 内容控件 / 修订会明确拒绝并提示改用「导出 Word」）
-- [ ] 草稿 schema v2（原文件 + patch 栈，而不是只存 Tiptap JSON）
+- [x] 草稿 schema v2：保存 `sourcePath` / `blockTexts` / `blockFormats`，重新打开后仍可「导出保真副本」
+- [ ] 草稿存“原文件 + 补丁栈”（当前仍存完整 Tiptap JSON；补丁栈需先做撤销/崩溃恢复设计）
 - [ ] 表格结构 / 图片 / 节 / 页眉页脚 / 脚注编辑
 - [ ] 批注、修订、域、比较红line
 - [ ] 20 份真实 docx 回归集（字节级）
