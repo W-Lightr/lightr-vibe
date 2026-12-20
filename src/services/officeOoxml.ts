@@ -35,6 +35,8 @@ export interface OoxmlImage {
   part: string
   size: number
   extension: string
+  /** 正文里是否还有 drawing 引用它 */
+  used: boolean
 }
 
 /** 批注段落（可直接改文字） */
@@ -105,6 +107,8 @@ export interface OoxmlFormatOp {
     | 'set_part_text'
     | 'set_note_text'
     | 'replace_image'
+    | 'insert_image'
+    | 'delete_image'
     | 'accept_revisions'
     | 'reject_revisions'
   styleId?: string
@@ -129,6 +133,10 @@ export interface OoxmlFormatOp {
   noteId?: string
   /** replace_image：新图片的 base64（与 part 扩展名一致） */
   dataBase64?: string
+  /** insert_image：扩展名与可选显示尺寸（EMU） */
+  extension?: string
+  widthEmu?: number
+  heightEmu?: number
 }
 
 function bytesToBase64(bytes: Uint8Array): string {
@@ -163,6 +171,21 @@ export const officeOoxml = {
     const selected = await open({
       multiple: false,
       filters: [{ name: ext.toUpperCase(), extensions: [ext] }],
+    })
+    return typeof selected === 'string' ? selected : null
+  },
+
+  /** 选任意支持的图片（插入图片用；取消返回 null）。 */
+  async pickImageFile(): Promise<string | null> {
+    if (!isTauri()) throw new Error('OOXML 工具需要在桌面端使用')
+    const selected = await open({
+      multiple: false,
+      filters: [
+        {
+          name: '图片',
+          extensions: ['png', 'jpg', 'jpeg', 'gif', 'bmp', 'tif', 'tiff', 'svg', 'webp', 'emf', 'wmf'],
+        },
+      ],
     })
     return typeof selected === 'string' ? selected : null
   },

@@ -97,6 +97,8 @@ pub(crate) struct ImagePart {
     pub size: usize,
     /// 小写扩展名（png/jpeg/emf…）
     pub extension: String,
+    /// 正文里是否还有 drawing 引用它（删除图片后媒介文件会留下，标记为未引用）
+    pub used: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -710,6 +712,7 @@ pub(crate) fn inspect_bytes(bytes: &[u8]) -> Result<InspectResult, String> {
         }
     }
 
+    let usage = media_usage(&parts);
     let mut images: Vec<ImagePart> = parts
         .keys()
         .filter(|name| name.starts_with("word/media/"))
@@ -721,6 +724,7 @@ pub(crate) fn inspect_bytes(bytes: &[u8]) -> Result<InspectResult, String> {
                 .next()
                 .unwrap_or_default()
                 .to_ascii_lowercase(),
+            used: usage.get(name).copied().unwrap_or(0) > 0,
         })
         .collect();
     images.sort_by(|a, b| a.part.cmp(&b.part));
@@ -781,6 +785,7 @@ fn write_zip_replacing(
     let mut archive =
         zip::ZipArchive::new(Cursor::new(bytes)).map_err(|error| format!("打开 docx 失败: {error}"))?;
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let mut written: std::collections::HashSet<String> = std::collections::HashSet::new();
     for index in 0..archive.len() {
         let mut file = archive
             .by_index(index)
@@ -800,11 +805,24 @@ fn write_zip_replacing(
             .map_err(|error| format!("读取 {name} 失败: {error}"))?;
         let content = replacements.get(&name).unwrap_or(&buffer);
         writer
-            .start_file(name, options)
+            .start_file(name.clone(), options)
             .map_err(|error| format!("写入条目失败: {error}"))?;
         writer
             .write_all(content)
             .map_err(|error| format!("写入内容失败: {error}"))?;
+        written.insert(name);
+    }
+    // 新增 part（例如插入图片时的 word/media/xxx）
+    for (name, content) in replacements {
+        if written.contains(name) {
+            continue;
+        }
+        writer
+            .start_file(name.clone(), zip::write::SimpleFileOptions::default())
+            .map_err(|error| format!("写入新条目失败: {error}"))?;
+        writer
+            .write_all(content)
+            .map_err(|error| format!("写入新条目内容失败: {error}"))?;
     }
     let cursor = writer
         .finish()
@@ -837,9 +855,301 @@ struct PatchOp {
     note_id: Option<String>,
     /// replace_image：新图片的 base64（与 part 扩展名一致）
     data_base64: Option<String>,
+    /// insert_image：扩展名与可选显示尺寸（EMU）
+    extension: Option<String>,
+    width_emu: Option<u64>,
+    height_emu: Option<u64>,
     /// set_style_font：是否同时刷新使用该样式的段落中已有的直接格式（默认 true）。
     /// Word 里“直接格式”优先于样式，只改 styles.xml 对已排版的文档不会生效。
     include_direct: Option<bool>,
+}
+
+fn image_content_type(extension: &str) -> &'static str {
+    match extension {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "bmp" => "image/bmp",
+        "tif" | "tiff" => "image/tiff",
+        "svg" => "image/svg+xml",
+        "webp" => "image/webp",
+        "emf" => "image/x-emf",
+        "wmf" => "image/x-wmf",
+        _ => "application/octet-stream",
+    }
+}
+
+fn attr_of(tag: &str, prefix: &str) -> Option<String> {
+    tag.split(prefix)
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .map(|value| value.to_string())
+}
+
+/// 解析 relationships 里的 (Id, Target)。
+fn relationship_targets(rels: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut cursor = 0usize;
+    while let Some(offset) = rels[cursor..].find("<Relationship ") {
+        let start = cursor + offset;
+        let Some(end) = rels[start..].find('>').map(|value| start + value + 1) else {
+            break;
+        };
+        let tag = &rels[start..end];
+        if let (Some(id), Some(target)) = (attr_of(tag, "Id=\""), attr_of(tag, "Target=\"")) {
+            out.push((id, target));
+        }
+        cursor = end;
+    }
+    out
+}
+
+fn media_part_from_target(target: &str) -> Option<String> {
+    let target = target.trim_start_matches('/');
+    let full = if target.starts_with("word/") {
+        target.to_string()
+    } else {
+        format!("word/{target}")
+    };
+    if full.starts_with("word/media/") {
+        Some(full)
+    } else {
+        None
+    }
+}
+
+/// 正文里每张媒体文件被引用的次数（通过 document.xml.rels 的 rId 映射）。
+fn media_usage(parts: &HashMap<String, Vec<u8>>) -> HashMap<String, usize> {
+    let mut usage: HashMap<String, usize> = HashMap::new();
+    let (Some(document), Some(rels)) = (
+        parts.get(DOCUMENT_PART),
+        parts.get("word/_rels/document.xml.rels"),
+    ) else {
+        return usage;
+    };
+    let document = String::from_utf8_lossy(document).into_owned();
+    let rels = String::from_utf8_lossy(rels).into_owned();
+    for (id, target) in relationship_targets(&rels) {
+        let Some(part) = media_part_from_target(&target) else {
+            continue;
+        };
+        let embeds = count_occurrences(&document, &format!("r:embed=\"{id}\""))
+            + count_occurrences(&document, &format!("r:id=\"{id}\""));
+        if embeds > 0 {
+            *usage.entry(part).or_insert(0) += embeds;
+        }
+    }
+    usage
+}
+
+/// 解析常见位图格式的像素尺寸（png/gif/bmp/jpeg）。
+fn image_px(extension: &str, bytes: &[u8]) -> Option<(u32, u32)> {
+    match extension {
+        "png" if bytes.len() >= 24 => Some((
+            u32::from_be_bytes(bytes[16..20].try_into().ok()?),
+            u32::from_be_bytes(bytes[20..24].try_into().ok()?),
+        )),
+        "gif" if bytes.len() >= 10 => Some((
+            u16::from_le_bytes([bytes[6], bytes[7]]) as u32,
+            u16::from_le_bytes([bytes[8], bytes[9]]) as u32,
+        )),
+        "bmp" if bytes.len() >= 26 => Some((
+            u32::from_le_bytes(bytes[18..22].try_into().ok()?),
+            u32::from_le_bytes(bytes[22..26].try_into().ok()?),
+        )),
+        "jpg" | "jpeg" => jpeg_px(bytes),
+        _ => None,
+    }
+}
+
+fn jpeg_px(bytes: &[u8]) -> Option<(u32, u32)> {
+    let mut offset = 2usize;
+    while offset + 4 <= bytes.len() {
+        if bytes[offset] != 0xFF {
+            offset += 1;
+            continue;
+        }
+        let marker = bytes[offset + 1];
+        if marker == 0xD8 || marker == 0xD9 || (0xD0..=0xD7).contains(&marker) {
+            offset += 2;
+            continue;
+        }
+        let length = u16::from_be_bytes([bytes[offset + 2], bytes[offset + 3]]) as usize;
+        if (0xC0..=0xCF).contains(&marker) && !matches!(marker, 0xC4 | 0xC8 | 0xCC) {
+            if offset + 9 > bytes.len() {
+                return None;
+            }
+            let height = u16::from_be_bytes([bytes[offset + 5], bytes[offset + 6]]) as u32;
+            let width = u16::from_be_bytes([bytes[offset + 7], bytes[offset + 8]]) as u32;
+            return Some((width, height));
+        }
+        offset += 2 + length;
+    }
+    None
+}
+
+const EMU_PER_PX: u64 = 9525;
+const MAX_WIDTH_EMU: u64 = 6_000_000;
+
+/// 计算图片显示尺寸（EMU）：优先用传入值，否则按像素尺寸换算并限制页面宽度。
+fn image_extent(
+    extension: &str,
+    bytes: &[u8],
+    width_emu: Option<u64>,
+    height_emu: Option<u64>,
+) -> (u64, u64) {
+    let (mut cx, mut cy) = match (width_emu, height_emu) {
+        (Some(width), Some(height)) if width > 0 && height > 0 => (width, height),
+        _ => {
+            let (px_width, px_height) = image_px(extension, bytes).unwrap_or((320, 200));
+            (
+                (px_width.max(1) as u64) * EMU_PER_PX,
+                (px_height.max(1) as u64) * EMU_PER_PX,
+            )
+        }
+    };
+    if cx > MAX_WIDTH_EMU {
+        cy = (cy * MAX_WIDTH_EMU / cx).max(1);
+        cx = MAX_WIDTH_EMU;
+    }
+    (cx.max(1), cy.max(1))
+}
+
+/// 在 [Content_Types].xml 里补一张图片的 Default（已存在则不变）。
+fn ensure_content_type(xml: &str, extension: &str) -> Result<String, String> {
+    if xml.contains(&format!("Extension=\"{extension}\"")) {
+        return Ok(xml.to_string());
+    }
+    let Some(insert) = xml.rfind("</Types>") else {
+        return Err("[Content_Types].xml 结构异常，无法插入图片".into());
+    };
+    Ok(format!(
+        "{}<Default Extension=\"{extension}\" ContentType=\"{}\"/>{}",
+        &xml[..insert],
+        image_content_type(extension),
+        &xml[insert..]
+    ))
+}
+
+/// 追加一条 image 关系，返回新的 rels 与 rId。
+fn add_image_relationship(rels: &str, part: &str) -> Result<(String, String), String> {
+    let mut max = 0usize;
+    let mut cursor = 0usize;
+    while let Some(offset) = rels[cursor..].find("Id=\"rId") {
+        let start = cursor + offset + "Id=\"rId".len();
+        let end = rels[start..].find('"').map(|value| start + value).unwrap_or(start);
+        if let Ok(value) = rels[start..end].parse::<usize>() {
+            max = max.max(value);
+        }
+        cursor = end.max(start + 1);
+    }
+    let rid = format!("rId{}", max + 1);
+    let target = part.trim_start_matches("word/");
+    let relationship = format!(
+        "<Relationship Id=\"{rid}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"{target}\"/>"
+    );
+    let Some(insert) = rels.rfind("</Relationships>") else {
+        return Err("document.xml.rels 结构异常，无法插入图片".into());
+    };
+    Ok((
+        format!("{}{}{}", &rels[..insert], relationship, &rels[insert..]),
+        rid,
+    ))
+}
+
+fn next_media_name(parts: &HashMap<String, Vec<u8>>, extension: &str) -> String {
+    let mut max = 0usize;
+    for name in parts.keys() {
+        if let Some(rest) = name.strip_prefix("word/media/image") {
+            let digits: String = rest.chars().take_while(|ch| ch.is_ascii_digit()).collect();
+            if !digits.is_empty() {
+                if let Ok(value) = digits.parse::<usize>() {
+                    max = max.max(value);
+                }
+            }
+        }
+    }
+    let mut index = max + 1;
+    loop {
+        let name = format!("word/media/image{index}.{extension}");
+        if !parts.contains_key(&name) {
+            return name;
+        }
+        index += 1;
+    }
+}
+
+fn next_doc_pr_id(document: &str) -> usize {
+    let mut max = 0usize;
+    let mut cursor = 0usize;
+    while let Some(offset) = document[cursor..].find("<wp:docPr id=\"") {
+        let start = cursor + offset + "<wp:docPr id=\"".len();
+        let end = document[start..]
+            .find('"')
+            .map(|value| start + value)
+            .unwrap_or(start);
+        if let Ok(value) = document[start..end].parse::<usize>() {
+            max = max.max(value);
+        }
+        cursor = end.max(start + 1);
+    }
+    max + 1
+}
+
+/// 生成一个内联图片段落（命名空间就地声明，避免依赖 document.xml 根上的声明）。
+fn inline_drawing(rid: &str, cx: u64, cy: u64, doc_pr_id: usize, name: &str) -> String {
+    let name = xml_escape(name);
+    format!(
+        r#"<w:p><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" distT="0" distB="0" distL="0" distR="0"><wp:extent cx="{cx}" cy="{cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:docPr id="{doc_pr_id}" name="Picture {doc_pr_id}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="{doc_pr_id}" name="{name}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#
+    )
+}
+
+/// 找到包含 inner 位置的最近一个指定元素（用于删除图片所在的 drawing/pict）。
+fn enclosing_element(xml: &str, inner: usize, name: &str) -> Option<(usize, usize)> {
+    let mut cursor = 0usize;
+    while let Some(start) = find_open_tag(xml, cursor, name) {
+        let end = element_range(xml, start, name)?;
+        if start < inner && inner < end {
+            return Some((start, end));
+        }
+        cursor = end;
+    }
+    None
+}
+
+/// 删除正文里引用某个 rId 的图片元素（drawing/pict）；没有引用返回 None。
+fn remove_media_reference(xml: &str, rid: &str) -> Option<String> {
+    let mut out = xml.to_string();
+    let mut removed = false;
+    let references = [format!("r:embed=\"{rid}\""), format!("r:id=\"{rid}\"")];
+    for reference in references {
+        loop {
+            let Some(position) = out.find(&reference) else { break };
+            let target = enclosing_element(&out, position, "drawing")
+                .or_else(|| enclosing_element(&out, position, "pict"))
+                .or_else(|| enclosing_element(&out, position, "object"))
+                .or_else(|| enclosing_element(&out, position, "r"));
+            match target {
+                Some((start, end)) => {
+                    out.replace_range(start..end, "");
+                    removed = true;
+                }
+                None => break,
+            }
+        }
+    }
+    if removed {
+        Some(out)
+    } else {
+        None
+    }
+}
+
+fn is_supported_image_extension(extension: &str) -> bool {
+    matches!(
+        extension,
+        "png" | "jpg" | "jpeg" | "gif" | "bmp" | "tif" | "tiff" | "svg" | "webp" | "emf" | "wmf"
+    )
 }
 
 /// 检查图片二进制是否与扩展名匹配（至少挡住“把 jpg 改名成 png”这类错误）。
@@ -860,7 +1170,8 @@ fn matches_image_signature(extension: &str, bytes: &[u8]) -> bool {
     }
 }
 
-fn xml_escape(value: &str) -> String {    value
+fn xml_escape(value: &str) -> String {
+    value
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
@@ -2659,6 +2970,108 @@ pub(crate) fn patch_bytes(
                 replaced_images.insert(part.to_string());
                 summaries.push(format!("图片 {part} 已替换（{} 字节）", bytes.len()));
             }
+            "insert_image" => {
+                let data = op.data_base64.as_deref().ok_or("insert_image 需要 dataBase64")?;
+                let extension = op
+                    .extension
+                    .as_deref()
+                    .ok_or("insert_image 需要 extension")?
+                    .to_ascii_lowercase();
+                let bytes = base64::engine::general_purpose::STANDARD
+                    .decode(data.trim())
+                    .map_err(|error| format!("图片数据不是合法的 base64: {error}"))?;
+                if bytes.is_empty() {
+                    return Err("图片数据为空".into());
+                }
+                if !matches_image_signature(&extension, &bytes) {
+                    return Err(format!("图片内容和扩展名 .{extension} 不匹配"));
+                }
+                if !is_supported_image_extension(&extension) {
+                    return Err(format!("不支持的图片扩展名: .{extension}"));
+                }                let content_types_name = "[Content_Types].xml";
+                let content_types = match part_docs.get(content_types_name) {
+                    Some(xml) => xml.clone(),
+                    None => {
+                        let raw = parts
+                            .get(content_types_name)
+                            .ok_or("缺少 [Content_Types].xml，无法插入图片")?;
+                        String::from_utf8_lossy(raw).into_owned()
+                    }
+                };
+                let content_types = ensure_content_type(&content_types, &extension)?;
+                part_docs.insert(content_types_name.to_string(), content_types);
+                part_dirty.insert(content_types_name.to_string());
+
+                let rels_name = "word/_rels/document.xml.rels";
+                let rels = match part_docs.get(rels_name) {
+                    Some(xml) => xml.clone(),
+                    None => match parts.get(rels_name) {
+                        Some(raw) => String::from_utf8_lossy(raw).into_owned(),
+                        None => "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"></Relationships>".to_string(),
+                    },
+                };
+                let media_part = next_media_name(&parts, &extension);
+                let (rels, rid) = add_image_relationship(&rels, &media_part)?;
+                part_docs.insert(rels_name.to_string(), rels);
+                part_dirty.insert(rels_name.to_string());
+
+                let (cx, cy) = image_extent(&extension, &bytes, op.width_emu, op.height_emu);
+                let doc_pr_id = next_doc_pr_id(&document);
+                let file_name = media_part.rsplit('/').next().unwrap_or("image");
+                let drawing = inline_drawing(&rid, cx, cy, doc_pr_id, file_name);
+                let insert_at = match op.index {
+                    Some(index) => body_block_ranges(&document)
+                        .get(index)
+                        .map(|range| range.end)
+                        .ok_or_else(|| format!("块索引越界: {index}"))?,
+                    None => document
+                        .rfind("<w:sectPr")
+                        .or_else(|| document.rfind("</w:body>"))
+                        .unwrap_or(document.len()),
+                };
+                document.insert_str(insert_at, &drawing);
+                document_dirty = true;
+                replacements.insert(media_part.clone(), bytes.clone());
+                replaced_images.insert(media_part.clone());
+                summaries.push(format!(
+                    "已插入图片 {file_name}（{cx}×{cy} EMU，{rid}）"
+                ));
+            }
+            "delete_image" => {
+                let part = op.part.as_deref().ok_or("delete_image 需要 part")?;
+                if !part.starts_with("word/media/") {
+                    return Err(format!("只会删除 word/media/ 下的图片（收到 {part}）"));
+                }
+                if !parts.contains_key(part) {
+                    return Err(format!("找不到图片 part: {part}"));
+                }
+                let rels = parts
+                    .get("word/_rels/document.xml.rels")
+                    .map(|raw| String::from_utf8_lossy(raw).into_owned())
+                    .unwrap_or_default();
+                let ids: Vec<String> = relationship_targets(&rels)
+                    .into_iter()
+                    .filter(|(_, target)| media_part_from_target(target).as_deref() == Some(part))
+                    .map(|(id, _)| id)
+                    .collect();
+                if ids.is_empty() {
+                    return Err(format!("正文没有引用这张图片: {part}"));
+                }
+                let mut removed = 0usize;
+                for id in ids {
+                    if let Some(updated) = remove_media_reference(&document, &id) {
+                        document = updated;
+                        removed += 1;
+                    }
+                }
+                if removed == 0 {
+                    return Err(format!(
+                        "没找到引用该图片的 drawing/pict（图片可能在页眉页脚里）: {part}"
+                    ));
+                }
+                document_dirty = true;
+                summaries.push(format!("已删除图片引用 {part}（媒介文件保留）"));
+            }
             "insert_table_row" | "delete_table_row" | "insert_table_column"
             | "delete_table_column" => {
                 let index = op.index.ok_or("表格操作需要 index（表格所在块下标）")?;
@@ -3589,6 +4002,161 @@ mod tests {
         assert!(patch_bytes(&bytes, &ops).is_err());
     }
 
+    const CONTENT_TYPES: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#;
+    const DOC_RELS: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#;
+
+    fn fake_png(width: u32, height: u32) -> Vec<u8> {
+        let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        png.extend_from_slice(&13u32.to_be_bytes());
+        png.extend_from_slice(b"IHDR");
+        png.extend_from_slice(&width.to_be_bytes());
+        png.extend_from_slice(&height.to_be_bytes());
+        png.extend_from_slice(&[8, 2, 0, 0, 0]);
+        png
+    }
+
+    /// 按扩展名造一份“签名合法”的最小图片数据（语料回归里验证插入用）。
+    fn fake_image_bytes(extension: &str) -> Option<Vec<u8>> {
+        match extension {
+            "png" => Some(fake_png(16, 16)),
+            "jpg" | "jpeg" => Some(vec![0xFF, 0xD8, 0xFF, 0xE0]),
+            "gif" => Some(b"GIF89a".to_vec()),
+            "bmp" => Some(b"BM".to_vec()),
+            "svg" => Some(b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>".to_vec()),
+            "webp" => Some(b"RIFF\x00\x00\x00\x00WEBP".to_vec()),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn insert_image_adds_media_relationship_and_content_type() {
+        let bytes = build_docx_binary(
+            RICH_DOC,
+            STYLES,
+            &[
+                ("[Content_Types].xml", CONTENT_TYPES.as_bytes()),
+                ("word/_rels/document.xml.rels", DOC_RELS.as_bytes()),
+            ],
+        );
+        let png = fake_png(100, 50);
+        let data = base64::engine::general_purpose::STANDARD.encode(&png);
+        let ops = serde_json::json!([
+            { "op": "insert_image", "index": 0, "dataBase64": data, "extension": "png" }
+        ]);
+        let (patched, _, changed) = patch_bytes(&bytes, &ops).unwrap();
+        assert!(changed.contains(&"word/media/image1.png".to_string()));
+        assert!(changed.contains(&"word/_rels/document.xml.rels".to_string()));
+        assert!(changed.contains(&"[Content_Types].xml".to_string()));
+
+        let parts = read_zip(&patched).unwrap();
+        assert_eq!(parts["word/media/image1.png"], png);
+        let document = String::from_utf8(parts[DOCUMENT_PART].clone()).unwrap();
+        assert!(document.contains("<w:drawing>"));
+        assert!(document.contains("r:embed=\"rId2\""));
+        // 100px × 50px → 952500 × 476250 EMU
+        assert!(document.contains("cx=\"952500\""), "extent 宽度应换算成 EMU");
+        assert!(document.contains("cy=\"476250\""));
+        let rels = String::from_utf8(parts["word/_rels/document.xml.rels"].clone()).unwrap();
+        assert!(rels.contains("Id=\"rId2\""));
+        assert!(rels.contains("Target=\"media/image1.png\""));
+        let content_types = String::from_utf8(parts["[Content_Types].xml"].clone()).unwrap();
+        assert!(content_types.contains("Extension=\"png\""));
+        assert!(content_types.contains("image/png"));
+
+        let inspected = inspect_bytes(&patched).unwrap();
+        let image = inspected
+            .images
+            .iter()
+            .find(|image| image.part == "word/media/image1.png")
+            .unwrap();
+        assert!(image.used, "新插入的图片应被正文引用");
+        assert_eq!(image.extension, "png");
+
+        // 不带 index：插到 sectPr 之前（文末）
+        let ops = serde_json::json!([
+            { "op": "insert_image", "dataBase64": base64::engine::general_purpose::STANDARD.encode(&png), "extension": "png" }
+        ]);
+        let (patched, _, _) = patch_bytes(&bytes, &ops).unwrap();
+        let document = String::from_utf8(read_zip(&patched).unwrap()[DOCUMENT_PART].clone()).unwrap();
+        assert!(document.find("<w:drawing>").unwrap() < document.find("<w:sectPr").unwrap());
+    }
+
+    #[test]
+    fn insert_image_refuses_bad_input() {
+        let png = fake_png(10, 10);
+        let data = base64::engine::general_purpose::STANDARD.encode(&png);
+        let no_types = build_docx(RICH_DOC, STYLES, &[]);
+        for bytes in [no_types] {
+            let ops = serde_json::json!([
+                { "op": "insert_image", "dataBase64": data, "extension": "png" }
+            ]);
+            assert!(patch_bytes(&bytes, &ops).is_err(), "缺少 content types 应拒绝");
+        }
+
+        let bytes = build_docx_binary(
+            RICH_DOC,
+            STYLES,
+            &[("[Content_Types].xml", CONTENT_TYPES.as_bytes())],
+        );
+        let jpeg_data = base64::engine::general_purpose::STANDARD.encode([0xFFu8, 0xD8, 0xFF]);
+        for bad in [
+            serde_json::json!([{ "op": "insert_image", "dataBase64": jpeg_data, "extension": "png" }]),
+            serde_json::json!([{ "op": "insert_image", "dataBase64": data, "extension": "txt" }]),
+            serde_json::json!([{ "op": "insert_image", "dataBase64": "***", "extension": "png" }]),
+            serde_json::json!([{ "op": "insert_image", "dataBase64": data, "extension": "png", "index": 99 }]),
+        ] {
+            assert!(patch_bytes(&bytes, &bad).is_err(), "应当拒绝: {bad}");
+        }
+    }
+
+    #[test]
+    fn delete_image_removes_drawing_but_keeps_media() {
+        let png = fake_png(40, 30);
+        let document = RICH_DOC.replace(
+            "<w:sectPr/>",
+            &format!("{}{}", inline_drawing("rId2", 100, 100, 1, "image1.png"), "<w:sectPr/>"),
+        );
+        let rels = DOC_RELS.replace(
+            "</Relationships>",
+            "<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"media/image1.png\"/></Relationships>",
+        );
+        let bytes = build_docx_binary(
+            &document,
+            STYLES,
+            &[
+                ("[Content_Types].xml", CONTENT_TYPES.as_bytes()),
+                ("word/_rels/document.xml.rels", rels.as_bytes()),
+                ("word/media/image1.png", &png),
+            ],
+        );
+        let inspected = inspect_bytes(&bytes).unwrap();
+        assert!(inspected.images[0].used);
+
+        let ops = serde_json::json!([{ "op": "delete_image", "part": "word/media/image1.png" }]);
+        let (patched, _, _) = patch_bytes(&bytes, &ops).unwrap();
+        let parts = read_zip(&patched).unwrap();
+        let patched_document = String::from_utf8(parts[DOCUMENT_PART].clone()).unwrap();
+        assert!(!patched_document.contains("<w:drawing>"), "图片引用要删除");
+        assert_eq!(parts["word/media/image1.png"], png, "媒介文件保留（Word 会忽略未引用的图）");
+        let before = read_zip(&bytes).unwrap();
+        assert_eq!(
+            parts.get("word/_rels/document.xml.rels"),
+            before.get("word/_rels/document.xml.rels"),
+            "relationship 不动"
+        );
+        let rechecked = inspect_bytes(&patched).unwrap();
+        assert!(!rechecked.images[0].used, "删除后应标记为未引用");
+        assert_eq!(rechecked.blocks.len(), inspected.blocks.len(), "段落结构不变");
+
+        for bad in [
+            serde_json::json!([{ "op": "delete_image", "part": "word/media/image1.png" }]),
+            serde_json::json!([{ "op": "delete_image", "part": "word/document.xml" }]),
+        ] {
+            let target = if bad[0]["part"] == "word/document.xml" { bytes.clone() } else { patched.clone() };
+            assert!(patch_bytes(&target, &bad).is_err(), "应当拒绝: {bad}");
+        }
+    }
+
     #[test]
     fn comments_inspect_and_patch_keep_annotation_mark() {
         let comments = r#"<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
@@ -4051,6 +4619,42 @@ mod tests {
                 let rechecked = inspect_bytes(&patched).unwrap();
                 assert_eq!(rechecked.revisions, 0, "{}", file.display());
                 println!("  revisions {} -> 0", inspected.revisions);
+            }
+
+            // 11) 图片插入/删除：有图片时验证插入新增媒介、删除后引用消失
+            if let Some(image) = inspected.images.first() {
+                let sample = fake_image_bytes(&image.extension);
+                if let Some(sample) = sample {
+                    let data = base64::engine::general_purpose::STANDARD.encode(&sample);
+                    let ops = serde_json::json!([
+                        { "op": "insert_image", "dataBase64": data, "extension": image.extension }
+                    ]);
+                    if let Ok((patched, _, _)) = patch_bytes(&bytes, &ops) {
+                        let rechecked = inspect_bytes(&patched).unwrap();
+                        assert_eq!(
+                            rechecked.images.len(),
+                            inspected.images.len() + 1,
+                            "{} 插入图片应新增媒介文件",
+                            file.display()
+                        );
+                        println!("  image inserted ({})", image.extension);
+                    }
+                }
+                if image.used {
+                    let ops = serde_json::json!([
+                        { "op": "delete_image", "part": image.part }
+                    ]);
+                    let (patched, _, _) = patch_bytes(&bytes, &ops)
+                        .unwrap_or_else(|error| panic!("{} 删除图片失败: {error}", file.display()));
+                    let rechecked = inspect_bytes(&patched).unwrap();
+                    let after = rechecked
+                        .images
+                        .iter()
+                        .find(|item| item.part == image.part)
+                        .expect("删除后媒介文件应保留");
+                    assert!(!after.used, "{}", file.display());
+                    println!("  image deleted {}", image.part);
+                }
             }
 
             println!(

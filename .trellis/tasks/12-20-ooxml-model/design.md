@@ -126,6 +126,21 @@ Word 的字体优先级：**直接格式 > 样式 > docDefaults**，并可能被
 - 插入点落在两个 run 之间时归到后一个 run（在“加粗词”后面补字不会把新字变加粗）。
 - 改动跨越多个 run（例如删掉半个加粗词再改后面的正文）无法判断格式归属 → 明确拒绝。
 
+## 图片插入 / 删除（阶段十一）
+
+- `insert_image`（`dataBase64 + extension [+ index]`）：
+  - 新增 `word/media/image{N}.{ext}`（N 由包内已有图片名递增，不复用）；
+  - 在 `word/_rels/document.xml.rels` 追加 image 关系（rId 取当前最大值 +1，缺文件时新建最小 rels）；
+  - 在 `[Content_Types].xml` 补 `<Default Extension=...>`（已存在则跳过）；缺少该 part 时明确拒绝；
+  - 生成最小合法的 `<wp:inline>` drawing（命名空间就地声明，不依赖 document.xml 根），
+    `wp:docPr id` 取文档内最大值 +1；
+  - 尺寸优先用传入 EMU，否则解析 png/gif/bmp/jpeg 像素并换算（1px = 9525 EMU），超过页宽等比缩放；
+  - 插入位置：有 `index` 时插在该块之后，否则插在 `<w:sectPr>` 之前（文末，遵循 sectPr 必须是 body 最后一个子元素）。
+- `delete_image`（`part`）：通过 rels 找到引用该媒介的 rId，删除正文里包含 `r:embed/r:id` 的
+  `drawing`/`pict`/`object` 元素；媒介文件与关系保留（Word 忽略未引用图片），
+  `inspect` 用 `used` 标记正文是否还引用它。
+- 注意：`write_zip_replacing` 现在会在末尾补写 replacements 里新增的 part（之前只能替换已有条目）。
+
 ## 后续阶段
 
 1. 打开时用 inspect 结果初始化视图（blockId/styleId/directFormat），替换旧 import。

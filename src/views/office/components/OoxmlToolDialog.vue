@@ -233,6 +233,35 @@ async function replaceImage(image: OoxmlImage): Promise<void> {
   }
 }
 
+async function insertImage(): Promise<void> {
+  errorText.value = ''
+  try {
+    const selected = await officeOoxml.pickImageFile()
+    if (!selected) return
+    const name = selected.split(/[\\/]/).pop() ?? selected
+    const extension = name.includes('.') ? name.split('.').pop()!.toLowerCase() : ''
+    if (!extension) {
+      errorText.value = '无法识别图片格式（缺少扩展名）'
+      return
+    }
+    const dataBase64 = await officeOoxml.readBase64(selected)
+    stage(
+      { op: 'insert_image', dataBase64, extension },
+      `插入图片 ${name}（文末）`,
+    )
+  } catch (error) {
+    errorText.value = error instanceof Error ? error.message : String(error)
+  }
+}
+
+function deleteImage(image: OoxmlImage): void {
+  stage(
+    { op: 'delete_image', part: image.part },
+    `删除图片 ${image.part.replace('word/media/', '')}`,
+  )
+  errorText.value = ''
+}
+
 function addPartText(
   list: OoxmlPartParagraph[],
   key: string,
@@ -751,9 +780,21 @@ function close(): void {
           </p>
         </div>
 
-        <div v-if="images.length" class="grid gap-2 rounded-lg border border-line bg-white p-3">
-          <p class="text-caption font-medium text-neutral-700">图片</p>
-          <ul class="grid gap-1.5">
+        <div class="grid gap-2 rounded-lg border border-line bg-white p-3">
+          <div class="flex items-center justify-between">
+            <p class="text-caption font-medium text-neutral-700">图片（{{ images.length }}）</p>
+            <button
+              class="cursor-pointer rounded-lg border border-line bg-white px-2.5 py-1 text-caption text-neutral-700 transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:text-neutral-300"
+              :disabled="applying"
+              @click="insertImage"
+            >
+              插入图片（文末）
+            </button>
+          </div>
+          <p v-if="!images.length" class="text-caption text-neutral-400">
+            该文档还没有图片。
+          </p>
+          <ul v-else class="grid gap-1.5">
             <li
               v-for="image in images"
               :key="image.part"
@@ -762,22 +803,33 @@ function close(): void {
               <div class="min-w-0">
                 <p class="truncate text-caption text-neutral-700" :title="image.part">
                   {{ image.part.replace('word/media/', '') }}
+                  <span v-if="!image.used" class="ml-1 text-micro text-neutral-400">未引用</span>
                 </p>
                 <p class="text-micro text-neutral-400">
                   {{ image.extension.toUpperCase() }} · {{ formatBytes(image.size) }}
                 </p>
               </div>
-              <button
-                class="shrink-0 cursor-pointer rounded-lg border border-line bg-white px-2.5 py-1 text-caption text-neutral-700 transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:text-neutral-300"
-                :disabled="applying"
-                @click="replaceImage(image)"
-              >
-                选择替换
-              </button>
+              <div class="flex shrink-0 gap-1.5">
+                <button
+                  class="cursor-pointer rounded-lg border border-line bg-white px-2.5 py-1 text-caption text-neutral-700 transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:text-neutral-300"
+                  :disabled="applying"
+                  @click="replaceImage(image)"
+                >
+                  替换
+                </button>
+                <button
+                  class="cursor-pointer rounded-lg border border-line bg-white px-2.5 py-1 text-caption text-neutral-700 transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:text-neutral-300"
+                  :disabled="applying || !image.used"
+                  @click="deleteImage(image)"
+                >
+                  删除
+                </button>
+              </div>
             </li>
           </ul>
           <p class="text-micro text-neutral-400">
-            替换只换图片内容，位置、尺寸、环绕方式都保留；需要同格式图片（扩展名一致），否则会拒绝。
+            替换只换图片内容，位置、尺寸、环绕方式都保留；插入会新建媒介文件、关系和内容类型，尺寸按原图像素自动换算。
+            删除只移除正文引用，媒介文件会保留在包里（Word 会忽略未引用的图）。
           </p>
         </div>
 

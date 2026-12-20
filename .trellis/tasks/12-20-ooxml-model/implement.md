@@ -69,6 +69,9 @@
       新文字里找不到链接/控件文字时拒绝；复杂域（fldChar/instrText）仍拒绝
 - [x] 混合格式段落改文字：多个 run 格式不同时不再整段拒绝，只改写“改动落点”的 run，
       加粗/斜体等其它 run 原样保留；改动跨越多个 run 时仍拒绝
+- [x] 图片插入/删除（`insert_image` / `delete_image`）：插入会新增 `word/media/*`、document.xml.rels 关系、
+      `[Content_Types].xml` Default，并按像素尺寸换算 EMU（限制页宽）；删除只移除正文 drawing 引用，
+      媒介文件保留（`inspect` 标记 `used=false`）
 - [ ] 草稿存“原文件 + 补丁栈”（当前仍存完整 Tiptap JSON；补丁栈需先做撤销/崩溃恢复设计）
 - [ ] 批注、修订、域、比较红line
 - [x] 真实文档回归：`pnpm test:ooxml`（默认扫 `Downloads`，最多 20 份）
