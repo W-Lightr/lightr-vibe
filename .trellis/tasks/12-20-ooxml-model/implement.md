@@ -28,8 +28,8 @@
 
 ## 验证
 
-- `cargo test --lib office::`：12 passed
-- `cargo test --lib ooxml::`：4 passed（2 个真实文档测试 `#[ignore]`，已手动跑通）
+- `cargo test --lib office::`：13 passed
+- `cargo test --lib ooxml::`：9 passed（3 个 ignored 真实文档/语料测试，已手动跑通）
 - `cargo check --bins` / `vue-tsc --noEmit`：通过
 
 ## 未完成（下一阶段）
@@ -43,4 +43,7 @@
 - [ ] 草稿存“原文件 + 补丁栈”（当前仍存完整 Tiptap JSON；补丁栈需先做撤销/崩溃恢复设计）
 - [ ] 表格结构 / 图片 / 节 / 页眉页脚 / 脚注编辑
 - [ ] 批注、修订、域、比较红line
-- [ ] 20 份真实 docx 回归集（字节级）
+- [x] 真实文档回归：`pnpm test:ooxml`（默认扫 `Downloads`，最多 20 份）
+      - 解析 → 无操作保存字节一致 → 改标题样式字体生效 → 其它 part 不变
+      - 合成 fixture 覆盖页眉/页脚/批注/超链接/表格的保留
+- [ ] 把回归语料从 3 份扩到 20 份（需要更多真实文档：含页眉页脚、批注、修订、分节）

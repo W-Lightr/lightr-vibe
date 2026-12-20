@@ -967,10 +967,11 @@ pub(crate) fn patch_bytes(
                 let mut touched = 0usize;
                 // 默认同时刷新直接格式，否则已排版的文档看不到变化（Word 中直接格式优先）。
                 if op.include_direct.unwrap_or(true) {
-                    let indices: Vec<usize> = body_block_ranges(&document)
+                    let ranges = body_block_ranges(&document);
+                    let indices: Vec<usize> = ranges
                         .iter()
-                        .filter(|range| range.kind == "paragraph")
                         .enumerate()
+                        .filter(|(_, range)| range.kind == "paragraph")
                         .filter(|(_, range)| {
                             parse_paragraph(&document[range.start..range.end]).style_id.as_deref()
                                 == Some(style_id)
@@ -1181,8 +1182,7 @@ mod tests {
     }
 
     #[test]
-    fn patch_paragraph_text_rejects_mixed_runs_and_links() {
-        let mixed_doc = DOC.replace(
+    fn patch_paragraph_text_rejects_mixed_runs_and_links() {        let mixed_doc = DOC.replace(
             "<w:r><w:rPr><w:rFonts w:eastAsia=\"楷体\"/></w:rPr><w:t>正文一段</w:t></w:r>",
             "<w:r><w:rPr><w:rFonts w:eastAsia=\"楷体\"/></w:rPr><w:t>正文</w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>一段</w:t></w:r>",
         );
@@ -1264,5 +1264,159 @@ mod tests {
             }
             assert_eq!(after.get(name), Some(content), "part 丢失或被改写: {name}");
         }
+    }
+
+    const RICH_DOC: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>
+<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>标题</w:t></w:r></w:p>
+<w:p><w:r><w:rPr><w:rFonts w:eastAsia="宋体"/></w:rPr><w:t>正文</w:t></w:r></w:p>
+<w:p><w:hyperlink r:id="rId1"><w:r><w:t>链接</w:t></w:r></w:hyperlink></w:p>
+<w:tbl><w:tr><w:tc><w:p><w:r><w:t>单元格</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+<w:sectPr/>
+</w:body></w:document>"#;
+
+    const HEADER: &str = r#"<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t>页眉</w:t></w:r></w:p></w:hdr>"#;
+    const FOOTER: &str = r#"<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t>页脚</w:t></w:r></w:p></w:ftr>"#;
+    const COMMENTS: &str = r#"<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:comment w:id="1" w:author="tester"><w:p><w:r><w:t>批注</w:t></w:r></w:p></w:comment></w:comments>"#;
+
+    fn rich_docx() -> Vec<u8> {
+        build_docx(
+            RICH_DOC,
+            STYLES,
+            &[
+                ("word/header1.xml", HEADER),
+                ("word/footer1.xml", FOOTER),
+                ("word/comments.xml", COMMENTS),
+            ],
+        )
+    }
+
+    #[test]
+    fn inspect_reports_headers_comments_and_preserved_parts() {
+        let result = inspect_bytes(&rich_docx()).unwrap();
+        assert!(result.has_header);
+        assert!(result.has_footer);
+        assert_eq!(result.comments, 1);
+        assert!(result.preserved_parts.iter().any(|name| name.contains("header1.xml")));
+        assert!(result.preserved_parts.iter().any(|name| name.contains("comments.xml")));
+        assert_eq!(result.blocks.len(), 4);
+    }
+
+    #[test]
+    fn noop_save_roundtrips_every_part_byte_identical() {
+        let bytes = rich_docx();
+        let output = write_zip_replacing(&bytes, &HashMap::new()).unwrap();
+        let before = read_zip(&bytes).unwrap();
+        let after = read_zip(&output).unwrap();
+        assert_eq!(before.len(), after.len());
+        for (name, content) in before.iter() {
+            assert_eq!(after.get(name), Some(content), "part 被改写: {name}");
+        }
+    }
+
+    #[test]
+    fn patch_rich_document_keeps_header_footer_and_comments() {
+        let bytes = rich_docx();
+        let ops = serde_json::json!([
+            { "op": "set_paragraph_font", "index": 1, "font": "楷体" }
+        ]);
+        let (patched, _, _) = patch_bytes(&bytes, &ops).unwrap();
+        let before = read_zip(&bytes).unwrap();
+        let after = read_zip(&patched).unwrap();
+        for name in ["word/header1.xml", "word/footer1.xml", "word/comments.xml"] {
+            assert_eq!(after.get(name), before.get(name), "part 被改写: {name}");
+        }
+        let rechecked = inspect_bytes(&patched).unwrap();
+        assert_eq!(rechecked.blocks[1].font.as_deref(), Some("楷体"));
+        // 带超链接/表格的其它块不受影响
+        assert_eq!(rechecked.blocks[0].font.as_deref(), Some("黑体"));
+    }
+
+    /// 真实文档语料回归：`LIGHTR_OOXML_CORPUS` 指向目录（默认 Downloads），最多 20 份。
+    /// 断言：可解析、无操作保存字节一致、改样式/字体成功且其它 part 不变。
+    #[test]
+    #[ignore]
+    fn regression_corpus_from_env() {
+        let dir = std::env::var("LIGHTR_OOXML_CORPUS").unwrap_or_else(|_| {
+            format!(
+                "{}\\Downloads",
+                std::env::var("USERPROFILE").unwrap_or_default()
+            )
+        });
+        let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
+            .expect("语料目录不可读")
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("docx"))
+            .collect();
+        files.sort();
+        files.truncate(20);
+        assert!(!files.is_empty(), "语料目录没有 docx: {dir}");
+
+        let mut checked = 0usize;
+        for file in files {
+            let bytes = std::fs::read(&file).unwrap();
+            let inspected = inspect_bytes(&bytes).unwrap_or_else(|error| {
+                panic!("{} 解析失败: {error}", file.display())
+            });
+
+            // 1) 无操作保存：每个 part 字节一致
+            let noop = write_zip_replacing(&bytes, &HashMap::new()).unwrap();
+            let before = read_zip(&bytes).unwrap();
+            let after = read_zip(&noop).unwrap();
+            for (name, content) in before.iter() {
+                assert_eq!(
+                    after.get(name),
+                    Some(content),
+                    "{} 的 part 被改写: {name}",
+                    file.display()
+                );
+            }
+
+            // 2) 改第一个标题样式字体，验证生效且其它 part 不变
+            let heading_style = inspected
+                .blocks
+                .iter()
+                .find(|block| block.heading_level.is_some())
+                .and_then(|block| block.style_id.clone());
+            if let Some(style_id) = heading_style {
+                let ops = serde_json::json!([
+                    { "op": "set_style_font", "styleId": style_id, "font": "宋体" }
+                ]);
+                let (patched, _, _) = patch_bytes(&bytes, &ops).unwrap();
+                let rechecked = inspect_bytes(&patched).unwrap();
+                let heading = rechecked
+                    .blocks
+                    .iter()
+                    .find(|block| block.heading_level.is_some())
+                    .unwrap();
+                assert_eq!(heading.font.as_deref(), Some("宋体"), "{}", file.display());
+                let patched_parts = read_zip(&patched).unwrap();
+                for (name, content) in before.iter() {
+                    if name == DOCUMENT_PART || name == STYLES_PART {
+                        continue;
+                    }
+                    assert_eq!(
+                        patched_parts.get(name),
+                        Some(content),
+                        "{} 补丁后 part 被改写: {name}",
+                        file.display()
+                    );
+                }
+            }
+
+            println!(
+                "ok {} blocks={} styles={} header={} footer={} comments={} revisions={}",
+                file.file_name().unwrap().to_string_lossy(),
+                inspected.blocks.len(),
+                inspected.styles.len(),
+                inspected.has_header,
+                inspected.has_footer,
+                inspected.comments,
+                inspected.revisions
+            );
+            checked += 1;
+        }
+        println!("corpus checked={checked}");
     }
 }
