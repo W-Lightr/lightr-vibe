@@ -31,6 +31,7 @@ import {
   RectangleHorizontal,
   RectangleVertical,
   Redo2,
+  Layers,
   Ruler,
   Save,
   Scissors,
@@ -222,6 +223,47 @@ function blockTypeAtCursor(): 'heading' | 'paragraph' | null {
 }
 
 /** 无选区时把字体写到整块（块级字体），有选区时按原来的 run mark 处理。 */
+function applyToSameStyle(): void {
+  const current = props.editor
+  if (!current || current.isDestroyed) return
+  const node = current.state.selection.$from.parent
+  const type = node.type.name
+  if (type !== 'heading' && type !== 'paragraph') return
+  const styleId = (node.attrs as Record<string, unknown>).styleId
+  if (typeof styleId !== 'string' || !styleId) {
+    message.info('当前段落没有 docx 样式信息（仅导入的 Word 文档支持）')
+    return
+  }
+  const font = typography.value.font && typography.value.font !== '混合' ? typography.value.font : ''
+  const size = typography.value.size && typography.value.size !== '混合' ? typography.value.size : ''
+  if (!font && !size) return
+  const family = font ? fontStackFor(font) : ''
+  const fontSize = size ? `${size}pt` : ''
+  const mark = current.schema.marks.textStyle?.create({
+    ...(family ? { fontFamily: family } : {}),
+    ...(fontSize ? { fontSize } : {}),
+  })
+  const { tr } = current.state
+  let count = 0
+  current.state.doc.descendants((child, pos) => {
+    if (child.type.name !== type) return
+    if ((child.attrs as Record<string, unknown>).styleId !== styleId) return
+    tr.setNodeMarkup(pos, undefined, {
+      ...child.attrs,
+      ...(family ? { fontFamily: family } : {}),
+      ...(fontSize ? { fontSize } : {}),
+    })
+    if (mark) tr.addMark(pos + 1, pos + child.nodeSize - 1, mark)
+    count += 1
+  })
+  if (!count) {
+    message.info('没有找到同一样式的段落')
+    return
+  }
+  current.view.dispatch(tr)
+  message.success(`已应用到 ${count} 个「${styleId}」段落`)
+}
+
 function applyFontName(name: string): void {
   if (!name) {
     run((chain) => chain.unsetFontFamily())
@@ -599,6 +641,14 @@ onBeforeUnmount(() => {
                 @click="run((chain) => chain.unsetAllMarks().clearNodes())"
               >
                 <Eraser class="h-4 w-4" />
+              </button>
+              <button
+                class="small"
+                title="把当前字体/字号应用到所有同一样式的段落（如全部二级标题）"
+                @mousedown.prevent
+                @click="applyToSameStyle"
+              >
+                <Layers class="h-4 w-4" />
               </button>
             </div>
             <div class="row">

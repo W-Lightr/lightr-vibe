@@ -23,8 +23,8 @@
 - [x] 打开 docx 时用 `ooxml_inspect` 标注块：`ooxmlBlockIndex` / `styleId` / 生效字体字号
       （旧 Tiptap 导入保留为 fallback；页眉页脚/批注/修订在提示里说明“已原样保留、当前只读”）
 - [x] **Word 样式工具**（Office 首页入口）：选择 docx → OOXML 检查（块/样式/页眉页脚/批注/修订）→ 选样式改字体/字号 → 另存副本（不改原文件）
+- [x] “应用到所有同一样式段落”的编辑器入口（字体组「Layers」按钮；依赖导入时的 styleId）
 - [ ] 保存走 `ooxml_patch_format`（原文件 + patch 栈），草稿 schema v2
-- [ ] “应用到所有同一样式段落”在编辑器内的入口（可先复用样式工具，再做选区版本）
 
 ## 验证
 
