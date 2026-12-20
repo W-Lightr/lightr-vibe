@@ -1442,7 +1442,7 @@ fn run_rpr(run: &str) -> &str {
 }
 
 /// 单个顶层段落改文本：保留段落属性与 run 格式；
-/// 超链接/内容控件/图片原样保留，复杂域（fldChar/instrText）拒绝。
+/// 超链接/内容控件/图片/复杂域原样保留，只替换它们之间的普通文字。
 fn patch_paragraph_text(xml: &str, index: usize, text: &str) -> Result<String, String> {
     patch_part_paragraph_text(xml, b"body", index, &format!("第 {index} 块"), text)
 }
@@ -1550,6 +1550,63 @@ fn render_text_run(run: &str, text: &str) -> String {
     )
 }
 
+fn is_field_run(run: &str) -> bool {
+    run.contains("<w:fldChar")
+        || run.contains("<w:instrText")
+        || run.contains("<w:delInstrText")
+}
+
+/// 复杂域整体范围（`fldChar begin … end`）：域指令与结果必须一起保留。
+/// 结果文字（separate 之后）用来和新文本做匹配。嵌套域暂不支持。
+fn field_spans(
+    fragment: &str,
+    run_ranges: &[(usize, usize)],
+) -> Result<Vec<(usize, usize, String)>, String> {
+    let mut spans = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    let mut in_result = false;
+    let mut result = String::new();
+    for (run_start, run_end) in run_ranges {
+        let run = &fragment[*run_start..*run_end];
+        if !is_field_run(run) {
+            if depth == 1 && in_result {
+                result.push_str(&parse_paragraph(run).text);
+            }
+            continue;
+        }
+        let begin = run.contains("w:fldCharType=\"begin\"");
+        let separate = run.contains("w:fldCharType=\"separate\"");
+        let end = run.contains("w:fldCharType=\"end\"");
+        if begin {
+            if depth > 0 {
+                return Err("嵌套域暂不支持文本补丁；请改用「导出 Word」".into());
+            }
+            depth = 1;
+            start = *run_start;
+            in_result = false;
+            result.clear();
+            continue;
+        }
+        if depth == 0 {
+            continue;
+        }
+        if separate {
+            in_result = true;
+            continue;
+        }
+        if end {
+            depth = 0;
+            spans.push((start, *run_end, std::mem::take(&mut result)));
+            in_result = false;
+        }
+    }
+    if depth != 0 {
+        return Err("域结构不完整（缺少 fldChar end），暂不支持文本补丁".into());
+    }
+    Ok(spans)
+}
+
 /// 含超链接/域/内容控件/图片的段落：保留这些元素，只替换它们之间的普通文字。
 fn patch_paragraph_specials(
     fragment: &str,
@@ -1575,7 +1632,22 @@ fn patch_paragraph_specials(
             spans.push((*start, *end, String::new()));
         }
     }
+    // 复杂域整体保留（fldChar begin/separate/end + instrText + 域结果）
+    spans.extend(field_spans(fragment, run_ranges)?);
     spans.sort_by_key(|span| span.0);
+    // 去掉被其它 span 覆盖的（超链接里嵌域等），只保留最外层
+    let mut outer: Vec<(usize, usize, String)> = Vec::new();
+    for span in spans {
+        if outer
+            .last()
+            .map(|last: &(usize, usize, String)| span.0 < last.1)
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        outer.push(span);
+    }
+    let spans = outer;
 
     // 按保留内容的文字顺序切分新文本：段 0 = 第一个超链接前，段 i = 两个保留内容之间
     let mut segments: Vec<String> = Vec::new();
@@ -1601,15 +1673,20 @@ fn patch_paragraph_specials(
         .map(|(index, span)| (span.0, index))
         .collect();
 
-    // 每段是否已有普通 run 可以承载文字
+    // 每段是否已有普通 run 可以承载文字（span 覆盖的子 run 不算）
     let mut has_run = vec![false; segments.len()];
     let mut segment = 0usize;
+    let mut skip_until = 0usize;
     for (start, end) in &children {
+        if *start < skip_until {
+            continue;
+        }
         match span_index.get(start) {
             Some(index) => {
                 if !spans[*index].2.is_empty() {
                     segment += 1;
                 }
+                skip_until = spans[*index].1;
             }
             None => {
                 let child = &fragment[*start..*end];
@@ -1645,26 +1722,33 @@ fn patch_paragraph_specials(
     let mut cursor = 0usize;
     let mut segment = 0usize;
     let mut written = vec![false; segments.len()];
+    let mut skip_until = 0usize;
     for (start, end) in &children {
+        if *start < skip_until {
+            continue;
+        }
         out.push_str(&fragment[cursor..*start]);
         if let Some(extra) = inserts.get(start) {
             out.push_str(extra);
         }
         if let Some(index) = span_index.get(start) {
-            out.push_str(&fragment[*start..*end]);
+            let (_, span_end, _) = &spans[*index];
+            out.push_str(&fragment[*start..*span_end]);
+            cursor = *span_end;
+            skip_until = *span_end;
             if !spans[*index].2.is_empty() {
                 segment += 1;
             }
-        } else {
-            let child = &fragment[*start..*end];
-            let is_run = child.starts_with("<w:r>") || child.starts_with("<w:r ");
-            let segment_text = segments.get(segment).cloned().unwrap_or_default();
-            if is_run && !written[segment] && !segment_text.is_empty() {
-                out.push_str(&render_text_run(child, &segment_text));
-                written[segment] = true;
-            } else if !is_run {
-                out.push_str(child);
-            }
+            continue;
+        }
+        let child = &fragment[*start..*end];
+        let is_run = child.starts_with("<w:r>") || child.starts_with("<w:r ");
+        let segment_text = segments.get(segment).cloned().unwrap_or_default();
+        if is_run && !written[segment] && !segment_text.is_empty() {
+            out.push_str(&render_text_run(child, &segment_text));
+            written[segment] = true;
+        } else if !is_run {
+            out.push_str(child);
         }
         cursor = *end;
     }
@@ -1755,22 +1839,16 @@ fn patch_paragraph_fragment(
     label: &str,
     text: &str,
 ) -> Result<String, String> {
-    // 复杂域（fldChar/instrText）的显示文字与域指令混在一起，改动会破坏域，直接拒绝。
-    if fragment.contains("<w:fldChar")
-        || fragment.contains("<w:instrText")
-        || fragment.contains("<w:delInstrText")
-    {
-        return Err(format!(
-            "{label}包含域代码（fldChar/instrText），暂不支持文本补丁；请改用「导出 Word」"
-        ));
-    }
-
-    // 只收集段落的直接子 run：超链接/内容控件/修订里的 run 由 special 分支保留。
+    // 只收集段落的直接子 run：超链接/内容控件/修订/域里的 run 由 special 分支保留。
     let run_ranges: Vec<(usize, usize)> = direct_children(fragment, b"p", b"r");
 
-    // 超链接 / 简单域 / 内容控件 / 修订 / 图片：这些内容原样保留，只替换它们之间的普通文字。
+    // 超链接 / 简单域 / 内容控件 / 修订 / 图片 / 复杂域：这些内容原样保留，
+    // 只替换它们之间的普通文字。
     let specials = paragraph_specials(fragment);
-    if !specials.is_empty() {
+    let has_fields = run_ranges
+        .iter()
+        .any(|(start, end)| is_field_run(&fragment[*start..*end]));
+    if !specials.is_empty() || has_fields {
         return patch_paragraph_specials(fragment, label, text, &run_ranges, &specials);
     }
 
@@ -4100,16 +4178,43 @@ mod tests {
     }
 
     #[test]
-    fn text_patch_refuses_complex_fields() {
-        let doc = DOC.replace(
-            "<w:r><w:rPr><w:rFonts w:eastAsia=\"楷体\"/></w:rPr><w:t>正文一段</w:t></w:r>",
-            "<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText>PAGE</w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r>",
-        );
-        let bytes = build_docx(&doc, STYLES, &[]);
+    fn text_patch_keeps_complex_fields_and_refuses_dropping_result() {
+        let doc = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+<w:p><w:r><w:t>第</w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r><w:r><w:t>页</w:t></w:r></w:p>
+<w:sectPr/>
+</w:body></w:document>"#;
+        let bytes = build_docx(doc, STYLES, &[]);
+
         let ops = serde_json::json!([
-            { "op": "set_paragraph_text", "index": 1, "text": "改域文字" }
+            { "op": "set_paragraph_text", "index": 0, "text": "第1页（补丁）" }
         ]);
-        assert!(patch_bytes(&bytes, &ops).is_err());
+        let (patched, _, _) = patch_bytes(&bytes, &ops).unwrap();
+        let xml = String::from_utf8(read_zip(&patched).unwrap()[DOCUMENT_PART].clone()).unwrap();
+        assert!(xml.contains("w:fldCharType=\"begin\""), "域结构要保留");
+        assert!(xml.contains("w:fldCharType=\"separate\""));
+        assert!(xml.contains("w:fldCharType=\"end\""));
+        assert!(xml.contains("PAGE"), "域指令要保留");
+        assert!(xml.contains("<w:t>1</w:t>"), "域结果要保留");
+        let checked = inspect_bytes(&patched).unwrap();
+        assert_eq!(checked.blocks[0].text, "第1页（补丁）");
+
+        // 新文字里没有域结果 → 拒绝（否则域会显示成空）
+        let bad = serde_json::json!([
+            { "op": "set_paragraph_text", "index": 0, "text": "第X页" }
+        ]);
+        assert!(patch_bytes(&bytes, &bad).is_err());
+
+        // 嵌套域暂不支持
+        let nested = doc.replace(
+            "<w:r><w:t>1</w:t></w:r>",
+            "<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText>PAGEREF _Toc1 \\h</w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"separate\"/></w:r><w:r><w:t>2</w:t></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r>",
+        );
+        let nested_bytes = build_docx(&nested, STYLES, &[]);
+        let ops = serde_json::json!([
+            { "op": "set_paragraph_text", "index": 0, "text": "第1页" }
+        ]);
+        assert!(patch_bytes(&nested_bytes, &ops).is_err());
     }
 
     #[test]

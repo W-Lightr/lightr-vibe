@@ -74,6 +74,8 @@
       媒介文件保留（`inspect` 标记 `used=false`）
 - [x] 图片尺寸调整（`set_image_size`）：按 part 找到所有引用它的 drawing/pict，统一改写
       `wp:extent` 与 `a:ext`；只给宽或高时按原比例缩放
+- [x] 复杂域文字（页码/交叉引用等）：把 `fldChar begin/separate/end + instrText + 域结果`
+      作为一个整体保留，只用域结果文字和新文本做匹配；新文本里没有域结果、字段不完整或嵌套域时拒绝
 - [ ] 草稿存“原文件 + 补丁栈”（当前仍存完整 Tiptap JSON；补丁栈需先做撤销/崩溃恢复设计）
 - [ ] 批注、修订、域、比较红line
 - [x] 真实文档回归：`pnpm test:ooxml`（默认扫 `Downloads`，最多 20 份）
