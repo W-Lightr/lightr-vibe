@@ -1236,6 +1236,79 @@ fn patch_paragraph_specials(
     Ok(out)
 }
 
+/// 段落里多个 run 格式不同时的文字替换：
+/// 只改“改动落点”那个 run，其余 run（加粗、斜体、颜色…）原样保留。
+/// 改动跨多个 run 时无法无损判断格式归属，拒绝。
+fn patch_mixed_format_runs(
+    fragment: &str,
+    label: &str,
+    text: &str,
+    text_runs: &[(usize, usize)],
+) -> Result<String, String> {
+    let runs: Vec<(usize, usize, String)> = text_runs
+        .iter()
+        .map(|(start, end)| (*start, *end, parse_paragraph(&fragment[*start..*end]).text))
+        .collect();
+    let old: String = runs.iter().map(|run| run.2.as_str()).collect();
+    if old == text {
+        return Ok(fragment.to_string());
+    }
+
+    let old_chars: Vec<char> = old.chars().collect();
+    let new_chars: Vec<char> = text.chars().collect();
+    let mut prefix = 0usize;
+    while prefix < old_chars.len()
+        && prefix < new_chars.len()
+        && old_chars[prefix] == new_chars[prefix]
+    {
+        prefix += 1;
+    }
+    let mut suffix = 0usize;
+    while suffix < old_chars.len().saturating_sub(prefix)
+        && suffix < new_chars.len().saturating_sub(prefix)
+        && old_chars[old_chars.len() - 1 - suffix] == new_chars[new_chars.len() - 1 - suffix]
+    {
+        suffix += 1;
+    }
+    let old_end = old_chars.len() - suffix;
+    let new_middle: String = new_chars[prefix..new_chars.len() - suffix].iter().collect();
+
+    // 定位改动起点所在的 run（位置落在两个 run 之间时归到后一个 run）
+    let mut cursor = 0usize;
+    let mut target: Option<(usize, usize, usize)> = None; // run 下标、run 起始字符、run 内偏移
+    for (index, (_, _, run)) in runs.iter().enumerate() {
+        let len = run.chars().count();
+        if prefix < cursor + len || (index + 1 == runs.len() && prefix <= cursor + len) {
+            target = Some((index, cursor, prefix - cursor));
+            break;
+        }
+        cursor += len;
+    }
+    let Some((index, run_start, inside)) = target else {
+        return Err(format!("{label}的文本补丁定位失败；请改用「导出 Word」"));
+    };
+    let run_chars: Vec<char> = runs[index].2.chars().collect();
+    if old_end > run_start + run_chars.len() {
+        return Err(format!(
+            "{label}的改动跨越了多种文字的格式，无法无损写回；请改用「导出 Word」"
+        ));
+    }
+
+    let updated: String = run_chars[..inside]
+        .iter()
+        .chain(new_middle.chars().collect::<Vec<_>>().iter())
+        .chain(run_chars[old_end - run_start..].iter())
+        .collect();
+
+    let (start, end, _) = runs[index];
+    let replacement = render_text_run(&fragment[start..end], &updated);
+    let mut out = String::new();
+    out.push_str(&fragment[..start]);
+    out.push_str(&replacement);
+    out.push_str(&fragment[end..]);
+    Ok(out)
+}
+
 /// 段落片段（`<w:p>…</w:p>`）改文本：保留 pPr 与首个文字 run 的 rPr；其余文字 run 合并。
 /// `label` 只用于错误信息，例如“第 3 块”“表格 2 第 1 行第 2 列”。
 fn patch_paragraph_fragment(
@@ -1292,17 +1365,23 @@ fn patch_paragraph_fragment(
         .filter(|(start, end)| !is_marker(&fragment[*start..*end]))
         .collect();
 
-    // 多个文字 run 必须是同一套 rPr，否则无法无损合并
+    // 多个文字 run 的格式不同时，不做整段合并（会丢局部加粗/斜体），
+    // 改为只改写“改动落点所在的 run”，其余 run 原样保留。
     let signature = text_runs
         .first()
         .map(|(start, end)| run_rpr(&fragment[*start..*end]).to_string())
         .unwrap_or_default();
-    for (start, end) in text_runs.iter().skip(1) {
-        if run_rpr(&fragment[*start..*end]) != signature {
-            return Err(format!(
-                "{label}含多种 run 格式，暂不支持整段文本补丁；请改用「导出 Word」"
-            ));
-        }
+    let formats_differ = text_runs
+        .iter()
+        .skip(1)
+        .any(|(start, end)| run_rpr(&fragment[*start..*end]) != signature);
+    if formats_differ && marker_runs.is_empty() {
+        return patch_mixed_format_runs(fragment, label, text, &text_runs);
+    }
+    if formats_differ {
+        return Err(format!(
+            "{label}含多种 run 格式，暂不支持整段文本补丁；请改用「导出 Word」"
+        ));
     }
     let (open_tag, rpr) = match text_runs.first() {
         Some((start, end)) => {
@@ -3462,6 +3541,50 @@ mod tests {
         let bytes = build_docx(&doc, STYLES, &[]);
         let ops = serde_json::json!([
             { "op": "set_paragraph_text", "index": 1, "text": "改域文字" }
+        ]);
+        assert!(patch_bytes(&bytes, &ops).is_err());
+    }
+
+    #[test]
+    fn text_patch_in_mixed_format_paragraph_touches_only_target_run() {
+        let doc = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+<w:p><w:r><w:t>普通</w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>重点</w:t></w:r><w:r><w:t>结尾</w:t></w:r></w:p>
+<w:sectPr/>
+</w:body></w:document>"#;
+        let bytes = build_docx(doc, STYLES, &[]);
+
+        // 在“结尾”前插入文字：不应把新文字变成加粗
+        let ops = serde_json::json!([
+            { "op": "set_paragraph_text", "index": 0, "text": "普通重点新结尾" }
+        ]);
+        let (patched, _, _) = patch_bytes(&bytes, &ops).unwrap();
+        let xml = String::from_utf8(read_zip(&patched).unwrap()[DOCUMENT_PART].clone()).unwrap();
+        assert!(xml.contains("<w:b/>"), "加粗 run 的格式要保留");
+        let position = xml.find("重点").unwrap();
+        let bold_fragment = &xml[position.saturating_sub(120)..position];
+        assert!(bold_fragment.contains("<w:b/>"), "重点仍然在加粗 run 里");
+        assert!(
+            xml.contains(">新结尾</w:t>"),
+            "插入的文字应落在普通 run"
+        );
+        assert_eq!(inspect_bytes(&patched).unwrap().blocks[0].text, "普通重点新结尾");
+
+        // 改加粗 run 自己的文字：只换这一格，其它 run 不动
+        let ops = serde_json::json!([
+            { "op": "set_paragraph_text", "index": 0, "text": "普通着重结尾" }
+        ]);
+        let (patched, _, _) = patch_bytes(&bytes, &ops).unwrap();
+        let xml = String::from_utf8(read_zip(&patched).unwrap()[DOCUMENT_PART].clone()).unwrap();
+        assert!(xml.contains("<w:t>普通</w:t>"));
+        assert!(xml.contains("<w:t>结尾</w:t>"));
+        let position = xml.find("着重").unwrap();
+        let bold_fragment = &xml[position.saturating_sub(120)..position];
+        assert!(bold_fragment.contains("<w:b/>"), "替换后的文字仍在加粗 run 里");
+
+        // 改动跨两个不同格式的 run：拒绝
+        let ops = serde_json::json!([
+            { "op": "set_paragraph_text", "index": 0, "text": "普重结尾" }
         ]);
         assert!(patch_bytes(&bytes, &ops).is_err());
     }
