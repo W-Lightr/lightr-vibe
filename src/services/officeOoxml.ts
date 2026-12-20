@@ -30,6 +30,15 @@ export interface OoxmlPartParagraph {
   text: string
 }
 
+/** 脚注/尾注段落（可直接改文字） */
+export interface OoxmlNoteParagraph {
+  kind: 'footnote' | 'endnote' | string
+  /** Word 脚注 id */
+  id: string
+  index: number
+  text: string
+}
+
 export interface OoxmlStyle {  id: string
   name: string | null
   basedOn: string | null
@@ -51,6 +60,8 @@ export interface OoxmlInspect {
   /** 页眉/页脚里的顶层段落 */
   headerParagraphs: OoxmlPartParagraph[]
   footerParagraphs: OoxmlPartParagraph[]
+  /** 脚注/尾注段落（不含分隔符） */
+  notes: OoxmlNoteParagraph[]
   preservedParts: string[]
 }
 
@@ -73,6 +84,7 @@ export interface OoxmlFormatOp {
     | 'merge_table_cells'
     | 'split_table_cell'
     | 'set_part_text'
+    | 'set_note_text'
   styleId?: string
   index?: number
   font?: string
@@ -89,6 +101,10 @@ export interface OoxmlFormatOp {
   position?: 'before' | 'after'
   /** set_part_text：页眉/页脚 part 名 */
   part?: string
+  /** set_note_text：footnote | endnote */
+  noteKind?: 'footnote' | 'endnote'
+  /** set_note_text：Word 脚注 id */
+  noteId?: string
 }
 
 export const officeOoxml = {

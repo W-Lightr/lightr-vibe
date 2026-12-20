@@ -71,6 +71,16 @@ Word 的字体优先级：**直接格式 > 样式 > docDefaults**，并可能被
   多次改同一个 part 走内存缓存，不会互相覆盖；只替换目标 part，其余 part 字节不变。
 - 拒绝场景：part 不在页眉页脚白名单、块下标越界、目标不是段落、段落含域/超链接/修订。
 
+## 脚注 / 尾注文字（阶段五）
+
+- `note_elements(xml, element)`：扫 `word/footnotes.xml` / `word/endnotes.xml` 里的 `<w:footnote>` / `<w:endnote>`，
+  返回 id 与字节范围；跳过 `-1`/`0` 分隔符（`w:type="separator"` / `continuationSeparator`）。
+- `inspect` 返回 `notes`：`kind + id + 段下标 + 文本`，UI 里可选任意注释段落改字。
+- `set_note_text`：定位到具体 note 元素后复用段落文字补丁，只替换目标 part。
+- 段落里的 `<w:footnoteRef/>` / `<w:endnoteRef/>` 编号标记（一个 `w:r`）**原样保留**，
+  文字 run 合并成一个新 run 放在标记之后——否则补丁后脚注编号会消失。
+- 拒绝：分隔符 id、id 不存在、段下标越界、目标不是段落。
+
 ## 后续阶段
 
 1. 打开时用 inspect 结果初始化视图（blockId/styleId/directFormat），替换旧 import。

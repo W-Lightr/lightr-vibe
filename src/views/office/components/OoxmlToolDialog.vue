@@ -5,7 +5,7 @@ import { computed, ref, watch } from 'vue'
 import { NModal, useMessage } from 'naive-ui'
 import { FileText, LoaderCircle, Trash2, Wand2 } from 'lucide-vue-next'
 import AppSelect from '../../../components/AppSelect.vue'
-import { officeOoxml, type OoxmlFormatOp, type OoxmlInspect, type OoxmlPartParagraph } from '../../../services/officeOoxml'
+import { officeOoxml, type OoxmlFormatOp, type OoxmlInspect, type OoxmlNoteParagraph, type OoxmlPartParagraph } from '../../../services/officeOoxml'
 
 const props = defineProps<{ open: boolean }>()
 const emit = defineEmits<{ close: [] }>()
@@ -101,6 +101,54 @@ watch([footerKey, footerParagraphs], () => {
   footerText.value = findPart(footerParagraphs.value, footerKey.value)?.text ?? ''
 })
 
+// ---------- 脚注 / 尾注 ----------
+const notes = computed(() => inspected.value?.notes ?? [])
+const noteKey = ref('')
+const noteText = ref('')
+
+function noteOptions(list: OoxmlNoteParagraph[]): Array<{ label: string; value: string }> {
+  return list.map((item) => ({
+    label: `${item.kind === 'endnote' ? '尾注' : '脚注'} ${item.id} · 第 ${item.index + 1} 段 · ${
+      item.text.trim().slice(0, 16) || '（空）'
+    }`,
+    value: `${item.kind}#${item.id}#${item.index}`,
+  }))
+}
+
+function findNote(key: string): OoxmlNoteParagraph | null {
+  const [kind, id, index] = key.split('#')
+  const parsed = Number.parseInt(index ?? '', 10)
+  return notes.value.find(
+    (item) => item.kind === kind && item.id === id && item.index === parsed,
+  ) ?? null
+}
+
+watch([noteKey, notes], () => {
+  noteText.value = findNote(noteKey.value)?.text ?? ''
+})
+
+function addNoteText(): void {
+  const target = findNote(noteKey.value)
+  if (!target) {
+    errorText.value = '请先选择要修改的脚注/尾注段落'
+    return
+  }
+  const preview = noteText.value.replace(/\s+/g, ' ').slice(0, 20)
+  stage(
+    {
+      op: 'set_note_text',
+      noteKind: target.kind === 'endnote' ? 'endnote' : 'footnote',
+      noteId: target.id,
+      index: target.index,
+      text: noteText.value,
+    },
+    `${target.kind === 'endnote' ? '尾注' : '脚注'} ${target.id}：第 ${target.index + 1} 段 → ${
+      preview || '（空）'
+    }`,
+  )
+  errorText.value = ''
+}
+
 function addPartText(
   list: OoxmlPartParagraph[],
   key: string,
@@ -154,6 +202,8 @@ watch(
     footerKey.value = ''
     headerText.value = ''
     footerText.value = ''
+    noteKey.value = ''
+    noteText.value = ''
     position.value = 'after'
     pending.value = []
     report.value = null
@@ -177,6 +227,7 @@ async function pick(): Promise<void> {
     tableIndex.value = tableOptions.value[0]?.value ?? ''
     headerKey.value = partOptions(headerParagraphs.value)[0]?.value ?? ''
     footerKey.value = partOptions(footerParagraphs.value)[0]?.value ?? ''
+    noteKey.value = noteOptions(notes.value)[0]?.value ?? ''
   } catch (error) {
     errorText.value = error instanceof Error ? error.message : String(error)
   } finally {
@@ -521,6 +572,39 @@ function close(): void {
           </template>
           <p class="text-micro text-neutral-400">
             只替换选中段落的文字，页眉页脚里的表格、页码域、图片原样保留；多 run 不同格式或含域/超链接的段落会拒绝。
+          </p>
+        </div>
+
+        <div v-if="notes.length" class="grid gap-2 rounded-lg border border-line bg-white p-3">
+          <p class="text-caption font-medium text-neutral-700">脚注 / 尾注</p>
+          <label class="grid gap-1 text-caption text-neutral-500">
+            注释段落
+            <AppSelect
+              block
+              :model-value="noteKey"
+              :options="noteOptions(notes)"
+              aria-label="要修改的脚注或尾注段落"
+              @update:model-value="(value: string | number) => (noteKey = String(value))"
+            />
+          </label>
+          <div class="flex items-end gap-2">
+            <label class="grid flex-1 gap-1 text-caption text-neutral-500">
+              注释文字
+              <input
+                v-model="noteText"
+                class="field-focus h-8 rounded-lg border border-line px-2.5 text-body-sm text-neutral-800 outline-none"
+              />
+            </label>
+            <button
+              class="h-8 cursor-pointer rounded-lg border border-line bg-white px-2.5 text-caption text-neutral-700 transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:text-neutral-300"
+              :disabled="applying || !noteKey"
+              @click="addNoteText"
+            >
+              加入改动
+            </button>
+          </div>
+          <p class="text-micro text-neutral-400">
+            只替换选中段落的文字；脚注编号标记（footnoteRef）、脚注里的表格与格式原样保留。
           </p>
         </div>
 

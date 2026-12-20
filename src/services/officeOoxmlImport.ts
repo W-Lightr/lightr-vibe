@@ -98,6 +98,10 @@ export function annotateContentWithOoxml(
   }
   if (inspect.comments > 0) preserved.push(`${inspect.comments} 条批注`)
   if (inspect.revisions > 0) preserved.push(`${inspect.revisions} 处修订`)
+  if (inspect.notes?.length) {
+    preserved.push('脚注/尾注')
+    editable.push('脚注/尾注')
+  }
   const readOnly = preserved.filter((item) => !editable.includes(item))
   const editableNote = editable.length
     ? `${editable.join('、')}可在「Word 文档工具」里改文字`

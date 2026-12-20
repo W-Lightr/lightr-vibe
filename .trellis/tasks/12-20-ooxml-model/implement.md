@@ -55,8 +55,10 @@
 - [x] 页眉/页脚文字补丁（`set_part_text`）：`inspect` 返回 `headerParagraphs`/`footerParagraphs`，
       按 `part + 块下标` 只替换目标段落文字，保留页眉页脚里的表格/页码域/图片；其它 part 字节不变。
       Word 文档工具新增「页眉 / 页脚」面板（选择段落 → 改文字 → 加入待应用）
+- [x] 脚注/尾注文字补丁（`set_note_text`）：按 `footnote|endnote + id + 段下标` 只替换目标段落，
+      保留 `<w:footnoteRef/>` / `<w:endnoteRef/>` 编号标记与分隔符；其它 part 字节不变
 - [ ] 草稿存“原文件 + 补丁栈”（当前仍存完整 Tiptap JSON；补丁栈需先做撤销/崩溃恢复设计）
-- [ ] 图片 / 脚注编辑
+- [ ] 图片编辑
 - [ ] 批注、修订、域、比较红line
 - [x] 真实文档回归：`pnpm test:ooxml`（默认扫 `Downloads`，最多 20 份）
       - 解析 → 无操作保存字节一致 → 改标题样式字体生效 → 其它 part 不变

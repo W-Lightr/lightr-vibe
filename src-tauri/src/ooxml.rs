@@ -69,6 +69,18 @@ pub(crate) struct PartParagraph {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub(crate) struct NoteParagraph {
+    /// footnote | endnote
+    pub kind: String,
+    /// Word 的脚注 id（正文里 w:footnoteReference 的 w:id）
+    pub id: String,
+    /// 该脚注内第几段
+    pub index: usize,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct InspectResult {
     pub blocks: Vec<DocBlock>,
     pub styles: Vec<StyleInfo>,
@@ -82,6 +94,8 @@ pub(crate) struct InspectResult {
     /// 页眉/页脚里的顶层段落（可直接改文字，其它内容原样保留）
     pub header_paragraphs: Vec<PartParagraph>,
     pub footer_paragraphs: Vec<PartParagraph>,
+    /// 脚注/尾注段落（只列正文实际引用的脚注，跳过 -1/0 分隔符）
+    pub notes: Vec<NoteParagraph>,
     /// 解析时跳过的 part（原样保留，不在本阶段编辑）
     pub preserved_parts: Vec<String>,
 }
@@ -349,6 +363,43 @@ fn block_kind(name: &[u8]) -> &'static str {
     }
 }
 
+/// 脚注/尾注元素范围：返回 (id, 起, 止)。只匹配 `<w:footnote …>`，不会误匹配 `<w:footnoteRef/>`。
+fn note_elements(xml: &str, element: &str) -> Vec<(String, usize, usize)> {
+    let open = format!("<w:{element}");
+    let close = format!("</w:{element}>");
+    let mut out = Vec::new();
+    let mut cursor = 0usize;
+    while let Some(offset) = xml[cursor..].find(&open) {
+        let start = cursor + offset;
+        let after = &xml[start + open.len()..];
+        if !(after.starts_with(' ') || after.starts_with('>') || after.starts_with('/')) {
+            cursor = start + open.len();
+            continue;
+        }
+        let Some(tag_end) = xml[start..].find('>').map(|value| start + value + 1) else {
+            break;
+        };
+        let tag = &xml[start..tag_end];
+        let id = tag
+            .split("w:id=\"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .unwrap_or_default()
+            .to_string();
+        let end = if tag.ends_with("/>") {
+            tag_end
+        } else {
+            match xml[tag_end..].find(&close) {
+                Some(value) => tag_end + value + close.len(),
+                None => break,
+            }
+        };
+        out.push((id, start, end));
+        cursor = end;
+    }
+    out
+}
+
 fn heading_level(style_id: Option<&str>, outline: Option<u8>) -> Option<u8> {
     if let Some(style_id) = style_id {
         let lower = style_id.to_ascii_lowercase();
@@ -580,6 +631,35 @@ pub(crate) fn inspect_bytes(bytes: &[u8]) -> Result<InspectResult, String> {
     let header_paragraphs = collect_paragraphs("word/header", b"hdr");
     let footer_paragraphs = collect_paragraphs("word/footer", b"ftr");
 
+    // 脚注/尾注：跳过 -1 / 0 分隔符，只列正文真正引用的注释
+    let mut notes = Vec::new();
+    for (kind, part_name, element) in [
+        ("footnote", "word/footnotes.xml", "footnote"),
+        ("endnote", "word/endnotes.xml", "endnote"),
+    ] {
+        let Some(raw) = parts.get(part_name) else {
+            continue;
+        };
+        let xml = String::from_utf8_lossy(raw).into_owned();
+        for (id, start, end) in note_elements(&xml, element) {
+            if id.parse::<i64>().map(|value| value < 1).unwrap_or(true) {
+                continue;
+            }
+            let slice = &xml[start..end];
+            for (index, range) in root_block_ranges(slice, element.as_bytes()).iter().enumerate() {
+                if range.kind != "paragraph" {
+                    continue;
+                }
+                notes.push(NoteParagraph {
+                    kind: kind.to_string(),
+                    id: id.clone(),
+                    index,
+                    text: parse_paragraph(&slice[range.start..range.end]).text,
+                });
+            }
+        }
+    }
+
     Ok(InspectResult {
         blocks,
         styles: style_list,
@@ -592,6 +672,7 @@ pub(crate) fn inspect_bytes(bytes: &[u8]) -> Result<InspectResult, String> {
         sections,
         header_paragraphs,
         footer_paragraphs,
+        notes,
         preserved_parts,
     })
 }
@@ -684,6 +765,9 @@ struct PatchOp {
     cols: Option<usize>,
     /// set_part_text：页眉/页脚 part 名（word/header1.xml 等）
     part: Option<String>,
+    /// set_note_text：footnote | endnote 与脚注 id
+    note_kind: Option<String>,
+    note_id: Option<String>,
     /// set_style_font：是否同时刷新使用该样式的段落中已有的直接格式（默认 true）。
     /// Word 里“直接格式”优先于样式，只改 styles.xml 对已排版的文档不会生效。
     include_direct: Option<bool>,
@@ -914,29 +998,72 @@ fn patch_paragraph_fragment(
         ));
     }
 
-    // 多个 run 必须是同一套 rPr，否则无法无损合并
-    let signature = run_rpr(&fragment[run_ranges[0].0..run_ranges[0].1]);
-    for (start, end) in run_ranges.iter().skip(1) {
+    // 脚注/尾注段落里的 <w:footnoteRef/> / <w:endnoteRef/> 是编号标记，必须原样保留，
+    // 否则补丁后脚注编号会消失；文字 run 才是要被替换的。
+    let is_marker = |run: &str| run.contains("<w:footnoteRef") || run.contains("<w:endnoteRef");
+    let marker_runs: Vec<(usize, usize)> = run_ranges
+        .iter()
+        .copied()
+        .filter(|(start, end)| is_marker(&fragment[*start..*end]))
+        .collect();
+    let text_runs: Vec<(usize, usize)> = run_ranges
+        .iter()
+        .copied()
+        .filter(|(start, end)| !is_marker(&fragment[*start..*end]))
+        .collect();
+
+    // 多个文字 run 必须是同一套 rPr，否则无法无损合并
+    let signature = text_runs
+        .first()
+        .map(|(start, end)| run_rpr(&fragment[*start..*end]).to_string())
+        .unwrap_or_default();
+    for (start, end) in text_runs.iter().skip(1) {
         if run_rpr(&fragment[*start..*end]) != signature {
             return Err(format!(
                 "{label}含多种 run 格式，暂不支持整段文本补丁；请改用「导出 Word」"
             ));
         }
     }
-    let (first_start, first_end) = run_ranges[0];
-    let first_run = &fragment[first_start..first_end];
-    let open_end = first_run.find('>').map(|value| value + 1).unwrap_or(3);
-    let open_tag = &first_run[..open_end];
-    let new_run = format!("{open_tag}{signature}{new_content}</w:r>");
+    let (open_tag, rpr) = match text_runs.first() {
+        Some((start, end)) => {
+            let run = &fragment[*start..*end];
+            let open_end = run.find('>').map(|value| value + 1).unwrap_or(3);
+            (run[..open_end].to_string(), signature.clone())
+        }
+        None => ("<w:r>".to_string(), String::new()),
+    };
+    let new_run = format!("{open_tag}{rpr}{new_content}</w:r>");
 
+    if marker_runs.is_empty() {
+        // 普通段落：保留第一个 run 的位置与格式，其余 run 删除
+        let mut out = String::new();
+        let mut position = 0;
+        for (run_index, (start, end)) in run_ranges.iter().enumerate() {
+            out.push_str(&fragment[position..*start]);
+            if run_index == 0 {
+                out.push_str(&new_run);
+            }
+            position = *end;
+        }
+        out.push_str(&fragment[position..]);
+        return Ok(out);
+    }
+
+    // 带编号标记的段落：标记 run 原样保留，文字 run 合并成一个新 run 放在标记之后
+    let marker_end = marker_runs.last().map(|(_, end)| *end).unwrap_or(0);
     let mut out = String::new();
     let mut position = 0;
-    for (run_index, (start, end)) in run_ranges.iter().enumerate() {
+    let mut inserted = false;
+    for (start, end) in &run_ranges {
         out.push_str(&fragment[position..*start]);
-        if run_index == 0 {
-            out.push_str(&new_run);
+        if marker_runs.iter().any(|(m, _)| m == start) {
+            out.push_str(&fragment[*start..*end]);
         }
         position = *end;
+        if !inserted && *end >= marker_end {
+            out.push_str(&new_run);
+            inserted = true;
+        }
     }
     out.push_str(&fragment[position..]);
     Ok(out)
@@ -1627,6 +1754,48 @@ fn split_table_cell(
     ))
 }
 
+/// 改脚注/尾注里某一段的文字：保留编号标记（footnoteRef/endnoteRef）和其它内容。
+fn patch_note_text(
+    xml: &str,
+    element: &str,
+    note_id: &str,
+    index: usize,
+    text: &str,
+) -> Result<String, String> {
+    if note_id.parse::<i64>().map(|value| value < 1).unwrap_or(true) {
+        return Err(format!("不能修改分隔符或不存在的 note id: {note_id}"));
+    }
+    for (id, start, end) in note_elements(xml, element) {
+        if id != note_id {
+            continue;
+        }
+        let slice = &xml[start..end];
+        let ranges = root_block_ranges(slice, element.as_bytes());
+        let paragraph = ranges
+            .get(index)
+            .ok_or_else(|| format!("{element} {note_id} 没有第 {index} 段"))?;
+        if paragraph.kind != "paragraph" {
+            return Err(format!(
+                "{element} {note_id} 第 {index} 段不是段落（是 {}）",
+                paragraph.kind
+            ));
+        }
+        let patched = patch_paragraph_fragment(
+            &slice[paragraph.start..paragraph.end],
+            &format!("{element} {note_id} 第 {index} 段"),
+            text,
+        )?;
+        let new_slice = format!(
+            "{}{}{}",
+            &slice[..paragraph.start],
+            patched,
+            &slice[paragraph.end..]
+        );
+        return Ok(format!("{}{}{}", &xml[..start], new_slice, &xml[end..]));
+    }
+    Err(format!("找不到 {element} id={note_id}"))
+}
+
 /// 修改单个顶层段落的直接格式：pPr/rPr + 每个 run 的 rPr。
 fn patch_paragraph_xml(xml: &str, index: usize, font: Option<&str>, size_pt: Option<f32>) -> Result<String, String> {
     let ranges = body_block_ranges(xml);
@@ -1874,6 +2043,32 @@ pub(crate) fn patch_bytes(
                 part_docs.insert(part.to_string(), patched);
                 part_dirty.insert(part.to_string());
                 summaries.push(format!("{part}：第 {index} 段文本已更新"));
+            }
+            "set_note_text" => {
+                let kind = op.note_kind.as_deref().ok_or("set_note_text 需要 noteKind")?;
+                let note_id = op.note_id.as_deref().ok_or("set_note_text 需要 noteId")?;
+                let index = op.index.ok_or("set_note_text 需要 index")?;
+                let text = op.text.as_deref().ok_or("set_note_text 需要 text")?;
+                let (part, element) = match kind {
+                    "footnote" => ("word/footnotes.xml", "footnote"),
+                    "endnote" => ("word/endnotes.xml", "endnote"),
+                    other => {
+                        return Err(format!("noteKind 只能是 footnote 或 endnote（收到 {other}）"))
+                    }
+                };
+                let xml = match part_docs.get(part) {
+                    Some(xml) => xml.clone(),
+                    None => {
+                        let raw = parts
+                            .get(part)
+                            .ok_or_else(|| format!("文档没有{kind}（缺少 {part}）"))?;
+                        String::from_utf8_lossy(raw).into_owned()
+                    }
+                };
+                let patched = patch_note_text(&xml, element, note_id, index, text)?;
+                part_docs.insert(part.to_string(), patched);
+                part_dirty.insert(part.to_string());
+                summaries.push(format!("{element} {note_id}：第 {index} 段文本已更新"));
             }
             "insert_table_row" | "delete_table_row" | "insert_table_column"
             | "delete_table_column" => {
@@ -2455,6 +2650,15 @@ mod tests {
     const HEADER: &str = r#"<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t>页眉</w:t></w:r></w:p></w:hdr>"#;
     const FOOTER: &str = r#"<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t>页脚</w:t></w:r></w:p></w:ftr>"#;
     const COMMENTS: &str = r#"<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:comment w:id="1" w:author="tester"><w:p><w:r><w:t>批注</w:t></w:r></w:p></w:comment></w:comments>"#;
+    const FOOTNOTES: &str = r#"<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>
+<w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>
+<w:footnote w:id="1"><w:p><w:pPr><w:pStyle w:val="FootnoteText"/></w:pPr><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteRef/></w:r><w:r><w:t xml:space="preserve"> 脚注内容</w:t></w:r></w:p></w:footnote>
+</w:footnotes>"#;
+    const ENDNOTES: &str = r#"<w:endnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+<w:endnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:endnote>
+<w:endnote w:id="1"><w:p><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:endnoteRef/></w:r><w:r><w:t>尾注内容</w:t></w:r></w:p></w:endnote>
+</w:endnotes>"#;
 
     fn rich_docx() -> Vec<u8> {
         build_docx(
@@ -2466,6 +2670,75 @@ mod tests {
                 ("word/comments.xml", COMMENTS),
             ],
         )
+    }
+
+    #[test]
+    fn footnotes_inspect_and_patch_keeps_reference_mark() {
+        let bytes = build_docx(
+            RICH_DOC,
+            STYLES,
+            &[
+                ("word/footnotes.xml", FOOTNOTES),
+                ("word/endnotes.xml", ENDNOTES),
+            ],
+        );
+        let inspected = inspect_bytes(&bytes).unwrap();
+        assert_eq!(inspected.notes.len(), 2, "只列正文引用脚注/尾注，不含分隔符");
+        let footnote = inspected.notes.iter().find(|note| note.kind == "footnote").unwrap();
+        assert_eq!(footnote.id, "1");
+        assert_eq!(footnote.index, 0);
+        assert_eq!(footnote.text.trim(), "脚注内容");
+        let endnote = inspected.notes.iter().find(|note| note.kind == "endnote").unwrap();
+        assert_eq!(endnote.text.trim(), "尾注内容");
+
+        let ops = serde_json::json!([
+            { "op": "set_note_text", "noteKind": "footnote", "noteId": "1", "index": 0, "text": "新脚注" },
+            { "op": "set_note_text", "noteKind": "endnote", "noteId": "1", "index": 0, "text": "新尾注" }
+        ]);
+        let (patched, _, changed) = patch_bytes(&bytes, &ops).unwrap();
+        assert!(changed.contains(&"word/footnotes.xml".to_string()));
+        assert!(changed.contains(&"word/endnotes.xml".to_string()));
+        assert!(!changed.contains(&DOCUMENT_PART.to_string()));
+
+        let before = read_zip(&bytes).unwrap();
+        let after = read_zip(&patched).unwrap();
+        let footnotes = String::from_utf8(after["word/footnotes.xml"].clone()).unwrap();
+        assert!(footnotes.contains("<w:footnoteRef/>"), "脚注编号标记必须保留");
+        assert!(footnotes.contains("新脚注"));
+        assert!(!footnotes.contains("脚注内容"));
+        assert!(footnotes.contains("w:type=\"separator\""), "分隔符不能被改");
+        let endnotes = String::from_utf8(after["word/endnotes.xml"].clone()).unwrap();
+        assert!(endnotes.contains("<w:endnoteRef/>"));
+        assert!(endnotes.contains("新尾注"));
+        for (name, content) in before.iter() {
+            if name == "word/footnotes.xml" || name == "word/endnotes.xml" {
+                continue;
+            }
+            assert_eq!(after.get(name), Some(content), "part 被改写: {name}");
+        }
+
+        let rechecked = inspect_bytes(&patched).unwrap();
+        assert!(rechecked
+            .notes
+            .iter()
+            .any(|note| note.kind == "footnote" && note.text.trim() == "新脚注"));
+        assert!(rechecked
+            .notes
+            .iter()
+            .any(|note| note.kind == "endnote" && note.text.trim() == "新尾注"));
+    }
+
+    #[test]
+    fn set_note_text_refuses_separator_missing_id_and_bad_index() {
+        let bytes = build_docx(RICH_DOC, STYLES, &[("word/footnotes.xml", FOOTNOTES)]);
+        for bad in [
+            serde_json::json!([{ "op": "set_note_text", "noteKind": "footnote", "noteId": "-1", "index": 0, "text": "x" }]),
+            serde_json::json!([{ "op": "set_note_text", "noteKind": "footnote", "noteId": "7", "index": 0, "text": "x" }]),
+            serde_json::json!([{ "op": "set_note_text", "noteKind": "footnote", "noteId": "1", "index": 5, "text": "x" }]),
+            serde_json::json!([{ "op": "set_note_text", "noteKind": "endnote", "noteId": "1", "index": 0, "text": "x" }]),
+        ] {
+            assert!(patch_bytes(&bytes, &bad).is_err(), "应当拒绝: {bad}");
+        }
     }
 
     #[test]
@@ -2785,6 +3058,35 @@ mod tests {
                     file.display()
                 );
                 println!("  {label} {} 第 {} 段 -> {new_text}", target.part, target.index);
+            }
+
+            // 7) 脚注/尾注文字：只改 footnotes/endnotes part，正文不变
+            if let Some(note) = inspected.notes.first() {
+                let kind = if note.kind == "endnote" { "endnote" } else { "footnote" };
+                let part = if kind == "endnote" {
+                    "word/endnotes.xml"
+                } else {
+                    "word/footnotes.xml"
+                };
+                let new_text = format!("Lightr {}补丁", if kind == "endnote" { "尾注" } else { "脚注" });
+                let ops = serde_json::json!([{
+                    "op": "set_note_text",
+                    "noteKind": kind,
+                    "noteId": note.id,
+                    "index": note.index,
+                    "text": new_text
+                }]);
+                let (patched, _, changed) = patch_bytes(&bytes, &ops)
+                    .unwrap_or_else(|error| panic!("{} 脚注补丁失败: {error}", file.display()));
+                assert_eq!(changed, vec![part.to_string()], "{}", file.display());
+                let rechecked = inspect_bytes(&patched).unwrap();
+                let updated = rechecked
+                    .notes
+                    .iter()
+                    .find(|item| item.kind == kind && item.id == note.id && item.index == note.index)
+                    .expect("补丁后注释段落消失");
+                assert_eq!(updated.text.trim(), new_text, "{}", file.display());
+                println!("  {kind} {} 第 {} 段 -> {new_text}", note.id, note.index);
             }
 
             println!(
