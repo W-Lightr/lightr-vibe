@@ -17,6 +17,8 @@ export interface OoxmlBlock {
   rows: number | null
   cols: number | null
   merged: boolean
+  /** 表格块：单元格文本矩阵（与行列一一对应） */
+  cells?: string[][] | null
 }
 
 export interface OoxmlStyle {
@@ -56,6 +58,7 @@ export interface OoxmlFormatOp {
     | 'delete_table_row'
     | 'insert_table_column'
     | 'delete_table_column'
+    | 'set_cell_text'
   styleId?: string
   index?: number
   font?: string

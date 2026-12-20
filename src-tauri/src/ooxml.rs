@@ -40,6 +40,9 @@ pub(crate) struct DocBlock {
     pub rows: Option<usize>,
     pub cols: Option<usize>,
     pub merged: bool,
+    /// 表格块：单元格文本矩阵（与行列一一对应），供 UI 选择要改的格子、也用作编辑器补丁基线
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cells: Option<Vec<Vec<String>>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -438,13 +441,24 @@ pub(crate) fn inspect_bytes(bytes: &[u8]) -> Result<InspectResult, String> {
     for (index, range) in body_block_ranges(&document).iter().enumerate() {
         let fragment = &document[range.start..range.end];
         if range.kind == "table" {
-            let rows = direct_children(fragment, b"tbl", b"tr").len();
+            let row_ranges = direct_children(fragment, b"tbl", b"tr");
+            let rows = row_ranges.len();
             let mut cols = 0usize;
-            for (start, end) in direct_children(fragment, b"tbl", b"tr") {
-                cols = cols.max(direct_children(&fragment[start..end], b"tr", b"tc").len());
+            for (start, end) in &row_ranges {
+                cols = cols.max(direct_children(&fragment[*start..*end], b"tr", b"tc").len());
             }
             let merged =
                 fragment.contains("<w:gridSpan") || fragment.contains("<w:vMerge");
+            let cells: Vec<Vec<String>> = row_ranges
+                .iter()
+                .map(|(row_start, row_end)| {
+                    let row = &fragment[*row_start..*row_end];
+                    direct_children(row, b"tr", b"tc")
+                        .iter()
+                        .map(|(cell_start, cell_end)| cell_text_of(&row[*cell_start..*cell_end]))
+                        .collect()
+                })
+                .collect();
             blocks.push(DocBlock {
                 index,
                 kind: "table".into(),
@@ -461,6 +475,7 @@ pub(crate) fn inspect_bytes(bytes: &[u8]) -> Result<InspectResult, String> {
                 rows: Some(rows),
                 cols: Some(cols),
                 merged,
+                cells: Some(cells),
             });
             continue;
         }
@@ -486,6 +501,7 @@ pub(crate) fn inspect_bytes(bytes: &[u8]) -> Result<InspectResult, String> {
             rows: None,
             cols: None,
             merged: false,
+            cells: None,
         });
     }
 
@@ -779,6 +795,22 @@ fn patch_paragraph_text(xml: &str, index: usize, text: &str) -> Result<String, S
         ));
     }
     let fragment = &xml[paragraph.start..paragraph.end];
+    let patched = patch_paragraph_fragment(fragment, &format!("第 {index} 块"), text)?;
+    Ok(format!(
+        "{}{}{}",
+        &xml[..paragraph.start],
+        patched,
+        &xml[paragraph.end..]
+    ))
+}
+
+/// 段落片段（`<w:p>…</w:p>`）改文本：保留 pPr 与首 run 的 rPr；其余 run 删除。
+/// `label` 只用于错误信息，例如“第 3 块”“表格 2 第 1 行第 2 列”。
+fn patch_paragraph_fragment(
+    fragment: &str,
+    label: &str,
+    text: &str,
+) -> Result<String, String> {
     if fragment.contains("<w:hyperlink")
         || fragment.contains("<w:fldSimple")
         || fragment.contains("<w:sdt")
@@ -786,7 +818,7 @@ fn patch_paragraph_text(xml: &str, index: usize, text: &str) -> Result<String, S
         || fragment.contains("<w:del ")
     {
         return Err(format!(
-            "第 {index} 块包含超链接/域/内容控件/修订，暂不支持文本补丁；请改用「导出 Word」"
+            "{label}包含超链接/域/内容控件/修订，暂不支持文本补丁；请改用「导出 Word」"
         ));
     }
 
@@ -810,50 +842,43 @@ fn patch_paragraph_text(xml: &str, index: usize, text: &str) -> Result<String, S
     }
 
     let new_content = text_run_content(text);
-    let patched = if run_ranges.is_empty() {
+    if run_ranges.is_empty() {
         // 空段落：在 </w:p> 前插入一个 run
         let insert = fragment.len() - "</w:p>".len();
-        format!(
+        return Ok(format!(
             "{}{}{}",
             &fragment[..insert],
             format!("<w:r>{new_content}</w:r>"),
             &fragment[insert..]
-        )
-    } else {
-        // 多个 run 必须是同一套 rPr，否则无法无损合并
-        let signature = run_rpr(&fragment[run_ranges[0].0..run_ranges[0].1]);
-        for (start, end) in run_ranges.iter().skip(1) {
-            if run_rpr(&fragment[*start..*end]) != signature {
-                return Err(format!(
-                    "第 {index} 块含多种 run 格式，暂不支持整段文本补丁；请改用「导出 Word」"
-                ));
-            }
-        }
-        let (first_start, first_end) = run_ranges[0];
-        let first_run = &fragment[first_start..first_end];
-        let open_end = first_run.find('>').map(|value| value + 1).unwrap_or(3);
-        let open_tag = &first_run[..open_end];
-        let new_run = format!("{open_tag}{signature}{new_content}</w:r>");
+        ));
+    }
 
-        let mut out = String::new();
-        let mut position = 0;
-        for (run_index, (start, end)) in run_ranges.iter().enumerate() {
-            out.push_str(&fragment[position..*start]);
-            if run_index == 0 {
-                out.push_str(&new_run);
-            }
-            position = *end;
+    // 多个 run 必须是同一套 rPr，否则无法无损合并
+    let signature = run_rpr(&fragment[run_ranges[0].0..run_ranges[0].1]);
+    for (start, end) in run_ranges.iter().skip(1) {
+        if run_rpr(&fragment[*start..*end]) != signature {
+            return Err(format!(
+                "{label}含多种 run 格式，暂不支持整段文本补丁；请改用「导出 Word」"
+            ));
         }
-        out.push_str(&fragment[position..]);
-        out
-    };
+    }
+    let (first_start, first_end) = run_ranges[0];
+    let first_run = &fragment[first_start..first_end];
+    let open_end = first_run.find('>').map(|value| value + 1).unwrap_or(3);
+    let open_tag = &first_run[..open_end];
+    let new_run = format!("{open_tag}{signature}{new_content}</w:r>");
 
-    Ok(format!(
-        "{}{}{}",
-        &xml[..paragraph.start],
-        patched,
-        &xml[paragraph.end..]
-    ))
+    let mut out = String::new();
+    let mut position = 0;
+    for (run_index, (start, end)) in run_ranges.iter().enumerate() {
+        out.push_str(&fragment[position..*start]);
+        if run_index == 0 {
+            out.push_str(&new_run);
+        }
+        position = *end;
+    }
+    out.push_str(&fragment[position..]);
+    Ok(out)
 }
 
 /// 直接子元素的字节范围（按 XML 深度，跳过嵌套同名元素，例如单元格里的嵌套表格）。
@@ -1098,6 +1123,85 @@ fn delete_table_column(document: &str, index: usize, col: usize) -> Result<Strin
     Ok(splice(document, &layout, fragment))
 }
 
+/// 单元格文本：把格内各段文本用换行拼起来（表格单元格里可以有多段）。
+fn cell_text_of(cell: &str) -> String {
+    direct_children(cell, b"tc", b"p")
+        .iter()
+        .map(|(start, end)| parse_paragraph(&cell[*start..*end]).text)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// 定位单元格在文档里的绝对字节范围（文本编辑不要求表格无合并，合并单元格也可以改字）。
+fn cell_range(
+    document: &str,
+    index: usize,
+    row: usize,
+    col: usize,
+) -> Result<(usize, usize), String> {
+    let ranges = body_block_ranges(document);
+    let table = ranges
+        .get(index)
+        .ok_or_else(|| format!("块索引越界: {index}"))?;
+    if table.kind != "table" {
+        return Err(format!("块索引 {index} 不是表格（是 {}）", table.kind));
+    }
+    let fragment = &document[table.start..table.end];
+    let rows = direct_children(fragment, b"tbl", b"tr");
+    let (row_start, row_end) = *rows
+        .get(row)
+        .ok_or_else(|| format!("行号越界: {row}（共 {} 行）", rows.len()))?;
+    let cells = direct_children(&fragment[row_start..row_end], b"tr", b"tc");
+    let (cell_start, cell_end) = *cells.get(col).ok_or_else(|| {
+        format!(
+            "列号越界: {col}（表格 {index} 第 {row} 行共 {} 列）",
+            cells.len()
+        )
+    })?;
+    let base = table.start + row_start;
+    Ok((base + cell_start, base + cell_end))
+}
+
+/// 改单元格文本：只动目标格内的第一段（保留 tcPr、段落属性与 run 格式）。
+fn patch_cell_text(
+    document: &str,
+    index: usize,
+    row: usize,
+    col: usize,
+    text: &str,
+) -> Result<String, String> {
+    let (cell_start, cell_end) = cell_range(document, index, row, col)?;
+    let cell = &document[cell_start..cell_end];
+    let paragraphs = direct_children(cell, b"tc", b"p");
+    let Some((first_start, first_end)) = paragraphs.first().copied() else {
+        return Err(format!(
+            "表格 {index} 第 {row} 行第 {col} 列的单元格没有段落，暂不支持写入文本"
+        ));
+    };
+    // 多段单元格：只允许其它段是空段，否则写回会丢内容
+    for (start, end) in paragraphs.iter().skip(1) {
+        if !parse_paragraph(&cell[*start..*end]).text.trim().is_empty() {
+            return Err(format!(
+                "表格 {index} 第 {row} 行第 {col} 列的单元格有多个段落，暂不支持整体改文本；请用 Word 编辑"
+            ));
+        }
+    }
+    let label = format!("表格 {index} 第 {row} 行第 {col} 列的段落");
+    let patched_paragraph = patch_paragraph_fragment(&cell[first_start..first_end], &label, text)?;
+    let patched_cell = format!(
+        "{}{}{}",
+        &cell[..first_start],
+        patched_paragraph,
+        &cell[first_end..]
+    );
+    Ok(format!(
+        "{}{}{}",
+        &document[..cell_start],
+        patched_cell,
+        &document[cell_end..]
+    ))
+}
+
 /// 修改单个顶层段落的直接格式：pPr/rPr + 每个 run 的 rPr。
 fn patch_paragraph_xml(xml: &str, index: usize, font: Option<&str>, size_pt: Option<f32>) -> Result<String, String> {
     let ranges = body_block_ranges(xml);
@@ -1281,6 +1385,15 @@ pub(crate) fn patch_bytes(
                 document = patch_paragraph_text(&document, index, text)?;
                 document_dirty = true;
                 summaries.push(format!("第 {index} 段文本已更新"));
+            }
+            "set_cell_text" => {
+                let index = op.index.ok_or("set_cell_text 需要 index（表格所在块下标）")?;
+                let row = op.row.ok_or("set_cell_text 需要 row")?;
+                let col = op.col.ok_or("set_cell_text 需要 col")?;
+                let text = op.text.as_deref().ok_or("set_cell_text 需要 text")?;
+                document = patch_cell_text(&document, index, row, col, text)?;
+                document_dirty = true;
+                summaries.push(format!("表格 {index}：第 {row} 行第 {col} 列文本已更新"));
             }
             "insert_table_row" | "delete_table_row" | "insert_table_column"
             | "delete_table_column" => {
@@ -1568,6 +1681,65 @@ mod tests {
         let inserted = &table[rows[1].0..rows[1].1];
         assert!(inserted.contains("<w:tcPr/>"), "应保留自闭合 tcPr");
         assert!(inserted.contains("<w:p/>"), "应保留空段落占位");
+    }
+
+    #[test]
+    fn cell_text_patch_only_touches_target_cell() {
+        let document = patched_table_doc(serde_json::json!([
+            { "op": "set_cell_text", "index": 1, "row": 0, "col": 1, "text": "新内容" }
+        ]));
+        let table = table_fragment(&document);
+        let rows = direct_children(table, b"tbl", b"tr");
+        let row = &table[rows[0].0..rows[0].1];
+        let cells = direct_children(row, b"tr", b"tc");
+        let first = &row[cells[0].0..cells[0].1];
+        let second = &row[cells[1].0..cells[1].1];
+        assert!(first.contains("A1"), "其它单元格不能被改");
+        assert!(first.contains("w:fill=\"EEEEEE\""), "单元格底纹要保留");
+        assert!(second.contains("新内容"));
+        assert!(!second.contains("B1"));
+        assert!(table.contains("A2"));
+        assert!(table.contains("B2"));
+    }
+
+    #[test]
+    fn cell_text_patch_keeps_run_format() {
+        let source = TABLE_DOC.replace(
+            "<w:tc><w:p><w:r><w:t>B1</w:t></w:r></w:p></w:tc>",
+            "<w:tc><w:p><w:r><w:rPr><w:rFonts w:ascii=\"SimHei\"/></w:rPr><w:t>B1</w:t></w:r></w:p></w:tc>",
+        );
+        let bytes = build_docx(&source, STYLES, &[]);
+        let ops = serde_json::json!([
+            { "op": "set_cell_text", "index": 1, "row": 0, "col": 1, "text": "粗黑体" }
+        ]);
+        let (patched, _, _) = patch_bytes(&bytes, &ops).unwrap();
+        let document =
+            String::from_utf8(read_zip(&patched).unwrap()[DOCUMENT_PART].clone()).unwrap();
+        let table = table_fragment(&document);
+        assert!(table.contains("粗黑体"));
+        assert!(table.contains("w:ascii=\"SimHei\""), "应保留 run 字体");
+    }
+
+    #[test]
+    fn cell_text_patch_refuses_multi_paragraph_cells_and_bad_coords() {
+        let source = TABLE_DOC.replace(
+            "<w:tc><w:p><w:r><w:t>B1</w:t></w:r></w:p></w:tc>",
+            "<w:tc><w:p><w:r><w:t>B1</w:t></w:r></w:p><w:p><w:r><w:t>B1 续</w:t></w:r></w:p></w:tc>",
+        );
+        let bytes = build_docx(&source, STYLES, &[]);
+        let multi = serde_json::json!([
+            { "op": "set_cell_text", "index": 1, "row": 0, "col": 1, "text": "挤成一段" }
+        ]);
+        assert!(patch_bytes(&bytes, &multi).is_err(), "多段单元格应拒绝");
+
+        let ok_bytes = build_docx(TABLE_DOC, STYLES, &[]);
+        for bad in [
+            serde_json::json!([{ "op": "set_cell_text", "index": 1, "row": 9, "col": 0, "text": "x" }]),
+            serde_json::json!([{ "op": "set_cell_text", "index": 1, "row": 0, "col": 9, "text": "x" }]),
+            serde_json::json!([{ "op": "set_cell_text", "index": 0, "row": 0, "col": 0, "text": "x" }]),
+        ] {
+            assert!(patch_bytes(&ok_bytes, &bad).is_err(), "越界/非表格应拒绝: {bad}");
+        }
     }
 
     #[test]
@@ -1872,6 +2044,60 @@ mod tests {
                     updated.rows.unwrap_or(0),
                     updated.cols.unwrap_or(0)
                 );
+            }
+
+            // 4) 单元格文本补丁：改第一个有文字的单元格，其余 part 不变
+            for table in inspected.blocks.iter().filter(|block| block.kind == "table") {
+                let Some(cells) = table.cells.as_ref() else {
+                    continue;
+                };
+                let mut target: Option<(usize, usize)> = None;
+                for (row_index, row) in cells.iter().enumerate() {
+                    for (col_index, text) in row.iter().enumerate() {
+                        if !text.trim().is_empty() {
+                            target = Some((row_index, col_index));
+                            break;
+                        }
+                    }
+                    if target.is_some() {
+                        break;
+                    }
+                }
+                let Some((row, col)) = target else { continue };
+                let new_text = "Lightr 单元格补丁";
+                let ops = serde_json::json!([
+                    { "op": "set_cell_text", "index": table.index, "row": row, "col": col, "text": new_text }
+                ]);
+                let (patched, _, _) = patch_bytes(&bytes, &ops)
+                    .unwrap_or_else(|error| panic!("{} 单元格补丁失败: {error}", file.display()));
+                let rechecked = inspect_bytes(&patched).unwrap();
+                let updated = rechecked
+                    .blocks
+                    .iter()
+                    .find(|block| block.index == table.index)
+                    .expect("补丁后表格块消失");
+                let cell = updated
+                    .cells
+                    .as_ref()
+                    .and_then(|cells| cells.get(row))
+                    .and_then(|row| row.get(col))
+                    .cloned()
+                    .unwrap_or_default();
+                assert_eq!(cell, new_text, "{}", file.display());
+                let patched_parts = read_zip(&patched).unwrap();
+                for (name, content) in before.iter() {
+                    if name == DOCUMENT_PART {
+                        continue;
+                    }
+                    assert_eq!(
+                        patched_parts.get(name),
+                        Some(content),
+                        "{} 单元格补丁改写了 part: {name}",
+                        file.display()
+                    );
+                }
+                println!("  cell #{} [{row},{col}] -> {new_text}", table.index);
+                break;
             }
 
             println!(

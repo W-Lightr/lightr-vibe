@@ -46,7 +46,16 @@ Word 的字体优先级：**直接格式 > 样式 > docDefaults**，并可能被
   只把 `w:t` 文本清空；插入列时同步在 `w:tblGrid` 插一个 `gridCol`，保持列数一致。
 - `delete_table_row` / `delete_table_column`：删整行/整列，列删除同时删 `gridCol`。
 - 拒绝而不是猜：含 `gridSpan`/`vMerge`、各行单元格数不一致、网格列数与单元格数不一致时返回错误，
-  让用户改用 Word。单元格内文字改动暂不写回（下一步：单元格内段落路径）。
+  让用户改用 Word。
+- 单元格文本（`set_cell_text`）：定位 `tbl → tr → tc → p` 字节范围，只替换格内第一段；
+  多段且其它段有文字时拒绝。`inspect` 返回 `cells` 矩阵，既给工具 UI 展示，也作为编辑器的补丁基线。
+
+## 编辑器补丁导出的差异检测
+
+- 段落/标题：`ooxmlBlockIndex` + `blockTexts`/`blockFormats` 基线，文本或块级字体变了就生成 op。
+- 表格：`table` 节点带 `ooxmlBlockIndex` + `ooxmlCells`（导入时写入，随 Tiptap JSON 持久化）；
+  导出时逐格比较（忽略空白差异），只生成改过的 `set_cell_text`。
+  行/列数、表格数量与基线不一致时明确拒绝，避免静默丢改动。
 
 ## 后续阶段
 

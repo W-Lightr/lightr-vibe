@@ -95,6 +95,29 @@ export const AcademicFormat = Extension.create({
           },
         },
       },
+      {
+        // 表格也要锚到 docx 的 body 块下标，并记住导入时的单元格文本基线：
+        // 补丁导出靠它判断“改过哪些单元格”，从而只写 `<w:tc>` 里的文字。
+        types: ['table'],
+        attributes: {
+          ooxmlBlockIndex: {
+            default: null,
+            renderHTML: () => ({}),
+          },
+          ooxmlRows: {
+            default: null,
+            renderHTML: () => ({}),
+          },
+          ooxmlCols: {
+            default: null,
+            renderHTML: () => ({}),
+          },
+          ooxmlCells: {
+            default: null,
+            renderHTML: () => ({}),
+          },
+        },
+      },
     ]
   },
 })

@@ -44,6 +44,8 @@ export interface OfficeDocDraft {
   blockTexts?: string[]
   /** v2：导入时每块的生效字体/字号基线 */
   blockFormats?: Array<{ font: string | null; sizePt: number | null }>
+  /** v2：导入时文档里的表格块下标（检测表格被删除等结构改动） */
+  blockTables?: number[]
 }
 
 /** 幻灯片文本元素（与 Rust SlideDeckState 的 camelCase 字段一致） */

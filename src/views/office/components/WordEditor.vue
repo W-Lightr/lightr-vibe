@@ -80,6 +80,10 @@ const ooxmlBlockTexts = ref<string[] | undefined>(
 const ooxmlBlockFormats = ref<Array<{ font: string | null; sizePt: number | null }> | undefined>(
   props.initialImport?.blockFormats ?? initialDraft?.blockFormats,
 )
+/** 导入时文档里的表格块下标：用来判断“表格被删掉” */
+const ooxmlBlockTables = ref<number[] | undefined>(
+  props.initialImport?.blockTables ?? initialDraft?.blockTables,
+)
 const paperWidthPx = computed(() => twipsToPx(pageSetup.value.widthTwips))
 const paperHeightPx = computed(() => twipsToPx(pageSetup.value.heightTwips))
 const pagePadding = computed(() => {
@@ -260,6 +264,7 @@ function persistDraft(): boolean {
     ...(ooxmlSourcePath.value ? { sourcePath: ooxmlSourcePath.value } : {}),
     ...(ooxmlBlockTexts.value ? { blockTexts: ooxmlBlockTexts.value } : {}),
     ...(ooxmlBlockFormats.value ? { blockFormats: ooxmlBlockFormats.value } : {}),
+    ...(ooxmlBlockTables.value ? { blockTables: ooxmlBlockTables.value } : {}),
   }
   try {
     localStorage.setItem(DRAFT_KEY, JSON.stringify(draft))
@@ -349,6 +354,66 @@ function textOfNode(node: JSONContent): string {
   return (node.content ?? []).map(textOfNode).join('')
 }
 
+/** 比较单元格/文本时忽略空白差异：docx 与 Tiptap 对列表、换行的拆分方式不完全一致。 */
+function withoutSpace(value: string): string {
+  return value.replace(/\s+/g, '')
+}
+
+/** 单元格文本：格内各段用换行连接（与 Rust 的 `cell_text_of` 对齐）。 */
+function cellText(cell: JSONContent): string {
+  return (cell.content ?? []).map(textOfNode).join('\n')
+}
+
+/** 收集表格的单元格文本改动；结构改动（增删行/列/表格）返回错误提示。 */
+function collectTableOps(content: JSONContent): { ops: OoxmlFormatOp[]; error: string | null } {
+  const ops: OoxmlFormatOp[] = []
+  const tables = (content.content ?? []).filter((node) => node.type === 'table')
+  const baselineIndices = ooxmlBlockTables.value
+  if (tables.length && !baselineIndices) {
+    return { ops, error: '文档缺少表格基线信息，无法补丁保存；请重新打开该 docx' }
+  }
+  const seen: number[] = []
+  for (const table of tables) {
+    const attrs = (table.attrs ?? {}) as Record<string, unknown>
+    const index = attrs.ooxmlBlockIndex
+    const baseline = attrs.ooxmlCells
+    if (typeof index !== 'number' || !Array.isArray(baseline)) {
+      return { ops, error: '文档里有表格缺少 OOXML 映射（可能是新建或合并过的表格）：请改用「导出 Word」' }
+    }
+    seen.push(index)
+    const rows = table.content ?? []
+    const baselineRows = baseline as string[][]
+    if (rows.length !== baselineRows.length) {
+      return { ops, error: '表格结构有改动（增删行/列）：补丁保存暂不支持，请改用「导出 Word」' }
+    }
+    rows.forEach((row, rowIndex) => {
+      const cells = row.content ?? []
+      const baselineCells = baselineRows[rowIndex] ?? []
+      if (cells.length !== baselineCells.length) {
+        return // 行内单元格数不一致由下面的列数检查统一处理
+      }
+      cells.forEach((cell, colIndex) => {
+        const current = cellText(cell)
+        const before = baselineCells[colIndex] ?? ''
+        if (withoutSpace(current) === withoutSpace(before)) return
+        ops.push({ op: 'set_cell_text', index, row: rowIndex, col: colIndex, text: current })
+      })
+    })
+    const colCounts = rows.map((row) => (row.content ?? []).length)
+    const baselineCols = baselineRows.map((row) => row.length)
+    if (colCounts.join(',') !== baselineCols.join(',')) {
+      return { ops, error: '表格结构有改动（增删行/列）：补丁保存暂不支持，请改用「导出 Word」' }
+    }
+  }
+  if (baselineIndices) {
+    const missing = baselineIndices.filter((index) => !seen.includes(index))
+    if (missing.length) {
+      return { ops, error: '表格被删除或替换：补丁保存暂不支持，请改用「导出 Word」' }
+    }
+  }
+  return { ops, error: null }
+}
+
 async function exportOoxmlCopy(): Promise<void> {
   const current = editor.value
   const sourcePath = ooxmlSourcePath.value
@@ -395,6 +460,15 @@ async function exportOoxmlCopy(): Promise<void> {
       })
     }
   }
+
+  // 表格只支持“改单元格文字”，结构变化明确拒绝
+  const table = collectTableOps(current.getJSON())
+  if (table.error) {
+    message.warning(table.error)
+    return
+  }
+  ops.push(...table.ops)
+
   if (!ops.length) {
     message.info('没有需要写入的改动')
     return

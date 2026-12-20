@@ -26,6 +26,8 @@ export interface OoxmlAnnotation {
   texts: string[]
   /** 导入时的生效字体/字号，用于判断格式是否被改过 */
   formats: Array<{ font: string | null; sizePt: number | null }>
+  /** 文档里的表格块下标，用于检测“表格被删掉”这类结构改动 */
+  tables: number[]
 }
 
 function textOf(node: JSONContent): string {
@@ -63,6 +65,27 @@ export function annotateContentWithOoxml(
     matched += 1
   })
 
+  // 顶层表格按文档顺序对应 inspect 的表格块：形状一致才标注，
+  // 这样补丁导出能只改“动过的单元格”，形状对不上时宁可不标（导出会明确拒绝而不是猜）。
+  const tableSources = inspect.blocks.filter((block) => block.kind === 'table')
+  const tables: number[] = []
+  let tableCursor = 0
+  for (const node of content.content ?? []) {
+    if (node.type !== 'table') continue
+    const meta = tableSources[tableCursor]
+    tableCursor += 1
+    if (!meta) break
+    tables.push(meta.index)
+    const rows = node.content ?? []
+    const cols = rows.reduce((max, row) => Math.max(max, (row.content ?? []).length), 0)
+    if (!meta.cells || meta.rows !== rows.length || meta.cols !== cols) continue
+    const attrs = (node.attrs ??= {}) as Record<string, unknown>
+    attrs.ooxmlBlockIndex = meta.index
+    attrs.ooxmlRows = meta.rows
+    attrs.ooxmlCols = meta.cols
+    attrs.ooxmlCells = meta.cells
+  }
+
   const preserved: string[] = []
   if (inspect.hasHeader) preserved.push('页眉')
   if (inspect.hasFooter) preserved.push('页脚')
@@ -73,5 +96,6 @@ export function annotateContentWithOoxml(
     note: preserved.length ? `${preserved.join('、')}已原样保留（当前只读）` : null,
     texts,
     formats,
+    tables,
   }
 }

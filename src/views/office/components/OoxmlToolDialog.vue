@@ -49,6 +49,23 @@ const selectedTable = computed(() => {
 /** 合并单元格表格的结构改动会破坏布局，直接禁止（提示改用 Word 编辑）。 */
 const tableLocked = computed(() => !selectedTable.value || selectedTable.value.merged)
 
+const cellText = ref('')
+const cellRow = computed(() => Number.parseInt(rowInput.value, 10) - 1)
+const cellCol = computed(() => Number.parseInt(colInput.value, 10) - 1)
+/** 当前单元格在原件里的文本（用于回填输入框） */
+const currentCellText = computed(() => {
+  const cells = selectedTable.value?.cells
+  return cells?.[cellRow.value]?.[cellCol.value] ?? ''
+})
+/** 多段单元格（文本里带换行）整体改文本会丢内容，Rust 侧会拒绝，这里提前禁用。 */
+const cellTextWritable = computed(
+  () => !!selectedTable.value && !currentCellText.value.includes('\n'),
+)
+
+watch([tableIndex, rowInput, colInput, selectedTable], () => {
+  cellText.value = currentCellText.value
+})
+
 const positionOptions = [
   { label: '前', value: 'before' },
   { label: '后', value: 'after' },
@@ -182,6 +199,31 @@ function tableOp(kind: 'row' | 'col', action: 'insert' | 'delete'): void {
       `表格 #${target.index}：删除第 ${raw} ${where}`,
     )
   }
+  errorText.value = ''
+}
+
+function addCellText(): void {
+  const table = selectedTable.value
+  if (!table) {
+    errorText.value = '请先选择表格'
+    return
+  }
+  if (!cellTextWritable.value) {
+    errorText.value = '该单元格有多个段落，暂不支持整体改文本；请用 Word 编辑'
+    return
+  }
+  const row = cellRow.value
+  const col = cellCol.value
+  if (!Number.isInteger(row) || !Number.isInteger(col) || row < 0 || col < 0) {
+    errorText.value = '请填写有效的行号和列号'
+    return
+  }
+  const text = cellText.value
+  const preview = text.replace(/\s+/g, ' ').slice(0, 20)
+  stage(
+    { op: 'set_cell_text', index: table.index, row, col, text },
+    `表格 #${table.index}：第 ${row + 1} 行第 ${col + 1} 列文本 → ${preview || '（空）'}`,
+  )
   errorText.value = ''
 }
 
@@ -379,11 +421,34 @@ function close(): void {
               </button>
             </div>
             <p v-if="selectedTable?.merged" class="text-micro text-amber-600">
-              该表格含合并单元格，结构补丁会破坏布局，暂不支持；单元格内容也请用 Word 编辑。
+              该表格含合并单元格：行/列结构改动会破坏布局，暂不支持；下面的单元格文本仍可修改。
             </p>
             <p v-else class="text-micro text-neutral-400">
-              新插入的行/列沿用相邻单元格的格式，文本为空；单元格内文字改动暂不写回，请用 Word 编辑。
+              新插入的行/列沿用相邻单元格的格式，文本为空。
             </p>
+
+            <div class="mt-1 grid gap-1 border-t border-line pt-2">
+              <label class="grid gap-1 text-caption text-neutral-500">
+                单元格文本（第 {{ rowInput || '?' }} 行第 {{ colInput || '?' }} 列）
+                <textarea
+                  v-model="cellText"
+                  rows="2"
+                  class="field-focus resize-none rounded-lg border border-line px-2.5 py-1.5 text-body-sm text-neutral-800 outline-none"
+                  :disabled="applying || !cellTextWritable"
+                  placeholder="单元格内容"
+                />
+              </label>
+              <p v-if="!cellTextWritable" class="text-micro text-amber-600">
+                该单元格有多个段落，暂不支持整体改文本；请用 Word 编辑。
+              </p>
+              <button
+                class="flex w-fit cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-white px-2.5 py-1 text-caption text-neutral-700 transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:text-neutral-300"
+                :disabled="applying || !cellTextWritable"
+                @click="addCellText"
+              >
+                写入单元格文本
+              </button>
+            </div>
           </template>
         </div>
 
