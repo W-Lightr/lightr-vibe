@@ -72,6 +72,8 @@
 - [x] 图片插入/删除（`insert_image` / `delete_image`）：插入会新增 `word/media/*`、document.xml.rels 关系、
       `[Content_Types].xml` Default，并按像素尺寸换算 EMU（限制页宽）；删除只移除正文 drawing 引用，
       媒介文件保留（`inspect` 标记 `used=false`）
+- [x] 图片尺寸调整（`set_image_size`）：按 part 找到所有引用它的 drawing/pict，统一改写
+      `wp:extent` 与 `a:ext`；只给宽或高时按原比例缩放
 - [ ] 草稿存“原文件 + 补丁栈”（当前仍存完整 Tiptap JSON；补丁栈需先做撤销/崩溃恢复设计）
 - [ ] 批注、修订、域、比较红line
 - [x] 真实文档回归：`pnpm test:ooxml`（默认扫 `Downloads`，最多 20 份）

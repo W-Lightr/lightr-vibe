@@ -262,6 +262,32 @@ function deleteImage(image: OoxmlImage): void {
   errorText.value = ''
 }
 
+const imageWidthCm = ref('')
+const imageHeightCm = ref('')
+
+function resizeImage(image: OoxmlImage): void {
+  const width = Number.parseFloat(imageWidthCm.value)
+  const height = Number.parseFloat(imageHeightCm.value)
+  const widthEmu = Number.isFinite(width) && width > 0 ? Math.round(width * 360000) : undefined
+  const heightEmu = Number.isFinite(height) && height > 0 ? Math.round(height * 360000) : undefined
+  if (!widthEmu && !heightEmu) {
+    errorText.value = '请填写宽度或高度（cm），留空的一项按比例缩放'
+    return
+  }
+  stage(
+    {
+      op: 'set_image_size',
+      part: image.part,
+      ...(widthEmu ? { widthEmu } : {}),
+      ...(heightEmu ? { heightEmu } : {}),
+    },
+    `图片 ${image.part.replace('word/media/', '')} 尺寸 → ${widthEmu ? imageWidthCm.value : '按比例'} × ${
+      heightEmu ? imageHeightCm.value : '按比例'
+    } cm`,
+  )
+  errorText.value = ''
+}
+
 function addPartText(
   list: OoxmlPartParagraph[],
   key: string,
@@ -319,6 +345,8 @@ watch(
     noteText.value = ''
     commentKey.value = ''
     commentText.value = ''
+    imageWidthCm.value = ''
+    imageHeightCm.value = ''
     position.value = 'after'
     pending.value = []
     report.value = null
@@ -794,6 +822,27 @@ function close(): void {
           <p v-if="!images.length" class="text-caption text-neutral-400">
             该文档还没有图片。
           </p>
+          <div v-if="images.length" class="flex flex-wrap items-end gap-2">
+            <label class="grid gap-1 text-caption text-neutral-500">
+              宽（cm）
+              <input
+                v-model="imageWidthCm"
+                inputmode="decimal"
+                class="field-focus h-8 w-24 rounded-lg border border-line px-2.5 text-body-sm text-neutral-800 outline-none"
+                placeholder="留空按比例"
+              />
+            </label>
+            <label class="grid gap-1 text-caption text-neutral-500">
+              高（cm）
+              <input
+                v-model="imageHeightCm"
+                inputmode="decimal"
+                class="field-focus h-8 w-24 rounded-lg border border-line px-2.5 text-body-sm text-neutral-800 outline-none"
+                placeholder="留空按比例"
+              />
+            </label>
+            <span class="pb-1.5 text-micro text-neutral-400">填好后点图片行的「尺寸」</span>
+          </div>
           <ul v-else class="grid gap-1.5">
             <li
               v-for="image in images"
@@ -816,6 +865,13 @@ function close(): void {
                   @click="replaceImage(image)"
                 >
                   替换
+                </button>
+                <button
+                  class="cursor-pointer rounded-lg border border-line bg-white px-2.5 py-1 text-caption text-neutral-700 transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:text-neutral-300"
+                  :disabled="applying || !image.used"
+                  @click="resizeImage(image)"
+                >
+                  尺寸
                 </button>
                 <button
                   class="cursor-pointer rounded-lg border border-line bg-white px-2.5 py-1 text-caption text-neutral-700 transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:text-neutral-300"

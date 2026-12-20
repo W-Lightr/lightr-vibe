@@ -141,6 +141,13 @@ Word 的字体优先级：**直接格式 > 样式 > docDefaults**，并可能被
   `inspect` 用 `used` 标记正文是否还引用它。
 - 注意：`write_zip_replacing` 现在会在末尾补写 replacements 里新增的 part（之前只能替换已有条目）。
 
+## 图片尺寸调整（阶段十二）
+
+- `set_image_size`（`part [+ widthEmu] [+ heightEmu]`）：通过 rels 找到该媒介的所有 rId，
+  再定位正文里引用它们的 `drawing`/`pict`/`object`，统一改写 `wp:extent` 与 `a:ext` 的 cx/cy。
+- 只给宽或高时按第一个实例的现有宽高比缩放；两个都不给、宽高为 0、图片未被引用都明确拒绝。
+- 只改尺寸标签，不动位置/环绕方式；插入图片时生成的尺寸同样可以用它再调整。
+
 ## 后续阶段
 
 1. 打开时用 inspect 结果初始化视图（blockId/styleId/directFormat），替换旧 import。

@@ -1152,6 +1152,134 @@ fn is_supported_image_extension(extension: &str) -> bool {
     )
 }
 
+/// 把 drawing 片段里 `<wp:extent>` / `<a:ext>` 的尺寸改成新的 EMU。
+fn set_drawing_extent(fragment: &str, cx: u64, cy: u64) -> String {
+    let mut current = fragment.to_string();
+    for tag in ["<wp:extent", "<a:ext"] {
+        let mut out = String::new();
+        let mut position = 0usize;
+        let mut finder = 0usize;
+        while let Some(offset) = current[finder..].find(tag) {
+            let start = finder + offset;
+            let after = &current[start + tag.len()..];
+            if !(after.starts_with(' ') || after.starts_with('/')) {
+                finder = start + tag.len();
+                continue;
+            }
+            let Some(end) = current[start..].find('>').map(|value| start + value + 1) else {
+                break;
+            };
+            let original = &current[start..end];
+            if !(original.contains("cx=") && original.contains("cy=")) {
+                finder = end;
+                continue;
+            }
+            out.push_str(&current[position..start]);
+            out.push_str(&format!("{tag} cx=\"{cx}\" cy=\"{cy}\"/>"));
+            position = end;
+            finder = end;
+        }
+        out.push_str(&current[position..]);
+        current = out;
+    }
+    current
+}
+
+/// 调整图片显示尺寸：按 part 找到所有引用它的 drawing/pict，统一改写 extent。
+/// 只给宽或高时按第一个实例的宽高比缩放。
+fn resize_images(
+    document: &str,
+    rels: &str,
+    part: &str,
+    width_emu: Option<u64>,
+    height_emu: Option<u64>,
+) -> Result<(String, usize), String> {
+    if width_emu.is_none() && height_emu.is_none() {
+        return Err("需要宽或高其中一项".into());
+    }
+    let ids: Vec<String> = relationship_targets(rels)
+        .into_iter()
+        .filter(|(_, target)| media_part_from_target(target).as_deref() == Some(part))
+        .map(|(id, _)| id)
+        .collect();
+    if ids.is_empty() {
+        return Err(format!("正文没有引用这张图片: {part}"));
+    }
+
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    for id in &ids {
+        for reference in [format!("r:embed=\"{id}\""), format!("r:id=\"{id}\"")] {
+            let mut cursor = 0usize;
+            while let Some(offset) = document[cursor..].find(&reference) {
+                let position = cursor + offset;
+                let enclosing = enclosing_element(document, position, "drawing")
+                    .or_else(|| enclosing_element(document, position, "pict"))
+                    .or_else(|| enclosing_element(document, position, "object"));
+                match enclosing {
+                    Some((start, end)) => {
+                        if !ranges.iter().any(|(existing, _)| *existing == start) {
+                            ranges.push((start, end));
+                        }
+                        cursor = end;
+                    }
+                    None => cursor = position + reference.len(),
+                }
+            }
+        }
+    }
+    ranges.sort_unstable();
+    if ranges.is_empty() {
+        return Err(format!("没找到引用该图片的 drawing: {part}"));
+    }
+
+    let (base_cx, base_cy) = current_extent(&document[ranges[0].0..ranges[0].1])
+        .ok_or_else(|| format!("图片 {part} 缺少 wp:extent，无法调整尺寸"))?;
+    let (cx, cy) = match (width_emu, height_emu) {
+        (Some(width), Some(height)) => (width, height),
+        (Some(width), None) => (width, (base_cy * width / base_cx.max(1)).max(1)),
+        (None, Some(height)) => ((base_cx * height / base_cy.max(1)).max(1), height),
+        (None, None) => (0, 0),
+    };
+    if cx == 0 || cy == 0 {
+        return Err("新的宽/高必须大于 0".into());
+    }
+
+    let mut out = document.to_string();
+    let mut resized = 0usize;
+    for (start, end) in ranges.iter().rev() {
+        let replaced = set_drawing_extent(&out[*start..*end], cx, cy);
+        if replaced != out[*start..*end] {
+            resized += 1;
+        }
+        out.replace_range(*start..*end, &replaced);
+    }
+    if resized == 0 {
+        return Err(format!("图片 {part} 的尺寸标签结构异常，无法调整"));
+    }
+    Ok((out, resized))
+}
+
+/// 读取 drawing 里第一个带 cx/cy 的尺寸标签。
+fn current_extent(drawing: &str) -> Option<(u64, u64)> {
+    for tag in ["<wp:extent", "<a:ext"] {
+        let mut finder = 0usize;
+        while let Some(offset) = drawing[finder..].find(tag) {
+            let start = finder + offset;
+            let after = &drawing[start + tag.len()..];
+            if !(after.starts_with(' ') || after.starts_with('/')) {
+                finder = start + tag.len();
+                continue;
+            }
+            let end = drawing[start..].find('>').map(|value| start + value + 1)?;
+            let tag_text = &drawing[start..end];
+            let cx = attr_of(tag_text, "cx=\"")?.parse::<u64>().ok()?;
+            let cy = attr_of(tag_text, "cy=\"")?.parse::<u64>().ok()?;
+            return Some((cx, cy));
+        }
+    }
+    None
+}
+
 /// 检查图片二进制是否与扩展名匹配（至少挡住“把 jpg 改名成 png”这类错误）。
 fn matches_image_signature(extension: &str, bytes: &[u8]) -> bool {
     match extension {
@@ -3072,6 +3200,24 @@ pub(crate) fn patch_bytes(
                 document_dirty = true;
                 summaries.push(format!("已删除图片引用 {part}（媒介文件保留）"));
             }
+            "set_image_size" => {
+                let part = op.part.as_deref().ok_or("set_image_size 需要 part")?;
+                if !part.starts_with("word/media/") {
+                    return Err(format!("只会调整 word/media/ 下的图片（收到 {part}）"));
+                }
+                if !parts.contains_key(part) {
+                    return Err(format!("找不到图片 part: {part}"));
+                }
+                let rels = parts
+                    .get("word/_rels/document.xml.rels")
+                    .map(|raw| String::from_utf8_lossy(raw).into_owned())
+                    .unwrap_or_default();
+                let (updated, count) =
+                    resize_images(&document, &rels, part, op.width_emu, op.height_emu)?;
+                document = updated;
+                document_dirty = true;
+                summaries.push(format!("图片 {part} 尺寸已调整（{count} 处）"));
+            }
             "insert_table_row" | "delete_table_row" | "insert_table_column"
             | "delete_table_column" => {
                 let index = op.index.ok_or("表格操作需要 index（表格所在块下标）")?;
@@ -4154,6 +4300,57 @@ mod tests {
         ] {
             let target = if bad[0]["part"] == "word/document.xml" { bytes.clone() } else { patched.clone() };
             assert!(patch_bytes(&target, &bad).is_err(), "应当拒绝: {bad}");
+        }
+    }
+
+    #[test]
+    fn resize_image_scales_ratio_and_updates_both_extents() {
+        let png = fake_png(40, 30);
+        let document = RICH_DOC.replace(
+            "<w:sectPr/>",
+            &format!(
+                "{}{}",
+                inline_drawing("rId2", 1000, 2000, 1, "image1.png"),
+                "<w:sectPr/>"
+            ),
+        );
+        let rels = DOC_RELS.replace(
+            "</Relationships>",
+            "<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"media/image1.png\"/></Relationships>",
+        );
+        let bytes = build_docx_binary(
+            &document,
+            STYLES,
+            &[
+                ("[Content_Types].xml", CONTENT_TYPES.as_bytes()),
+                ("word/_rels/document.xml.rels", rels.as_bytes()),
+                ("word/media/image1.png", &png),
+            ],
+        );
+
+        // 只给宽度：高度按 1000:2000 的比例变成 2000
+        let ops = serde_json::json!([
+            { "op": "set_image_size", "part": "word/media/image1.png", "widthEmu": 1500 }
+        ]);
+        let (patched, _, _) = patch_bytes(&bytes, &ops).unwrap();
+        let xml = String::from_utf8(read_zip(&patched).unwrap()[DOCUMENT_PART].clone()).unwrap();
+        assert!(xml.contains("<wp:extent cx=\"1500\" cy=\"3000\"/>"), "wp:extent 要更新: {xml}");
+        assert!(xml.contains("<a:ext cx=\"1500\" cy=\"3000\"/>"), "a:ext 也要更新");
+
+        // 宽高都给：直接使用
+        let ops = serde_json::json!([
+            { "op": "set_image_size", "part": "word/media/image1.png", "widthEmu": 800, "heightEmu": 600 }
+        ]);
+        let (patched, _, _) = patch_bytes(&bytes, &ops).unwrap();
+        let xml = String::from_utf8(read_zip(&patched).unwrap()[DOCUMENT_PART].clone()).unwrap();
+        assert!(xml.contains("<wp:extent cx=\"800\" cy=\"600\"/>"));
+
+        for bad in [
+            serde_json::json!([{ "op": "set_image_size", "part": "word/media/image1.png" }]),
+            serde_json::json!([{ "op": "set_image_size", "part": "word/media/image9.png", "widthEmu": 100 }]),
+            serde_json::json!([{ "op": "set_image_size", "part": "word/document.xml", "widthEmu": 100 }]),
+        ] {
+            assert!(patch_bytes(&bytes, &bad).is_err(), "应当拒绝: {bad}");
         }
     }
 

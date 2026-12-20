@@ -109,6 +109,7 @@ export interface OoxmlFormatOp {
     | 'replace_image'
     | 'insert_image'
     | 'delete_image'
+    | 'set_image_size'
     | 'accept_revisions'
     | 'reject_revisions'
   styleId?: string
