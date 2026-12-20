@@ -308,7 +308,7 @@ export function buildImitationPrompt(profile: DocProfile, options: ImitationOpti
     `- 同类条目（模块职责、参数、对比数据）用原生表格，不要写 Markdown 管道表格。`,
     ``,
     `## 执行方式`,
-    `1. 先调用 office_get_document 读取当前文档；当前为空时直接开始。`,
+    `1. 先调用 office_get_document 读取当前文档片段（block 索引 + 文本，长文档分页读）；当前为空时直接开始。`,
     `2. 用 replace_document 写入标题与全部章节骨架（只写标题，不写正文）。`,
     `3. 再逐节用 office_apply_ops 补全正文，每节写完核对篇幅；需要时插入表格。`,
     `4. 全部写完后通读一遍，检查标题层级、编号与表格是否与画像一致。`,

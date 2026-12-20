@@ -39,8 +39,9 @@ export interface OfficeAgentMessage {
 
 const SYSTEM_PROMPTS: Record<OfficeAgentMode, string> = {
   doc:
-    '你正在编辑 Lightr 的 Office 文档。请先调用 office_get_document 读取当前 Tiptap JSON，' +
-    '再用 office_apply_ops 做结构化修改。优先使用块索引定位；不要编造不存在的块。' +
+    '你正在编辑 Lightr 的 Office 文档。请先调用 office_get_document 读取当前文档片段（block 索引 + 文本；' +
+    '默认 40 块 / 8000 字，长文档用 {from,count} 分页继续读），再用 office_apply_ops 做结构化修改。' +
+    'office_apply_ops 只返回改动摘要与大纲，不要期待它回传全文。优先使用块索引定位；不要编造不存在的块。' +
     '新写短文可用 replace_document。大型任务先按模块梳理，再按章节分批写入并核对进度，不要等全部分析完才写入。' +
     '改已有段落/标题的字体、字号、颜色、对齐用 set_block_format（index 为顶层块下标），不要用 replace_paragraph 重写（会丢原格式与其他属性）。' +
     'fontFamily 可传单个字体名（如 "宋体"）或 CSS 字体栈；fontSize 形如 "12pt"；color 形如 "#333333"；textAlign 为 left/center/right/justify。' +

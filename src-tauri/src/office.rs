@@ -781,7 +781,7 @@ fn apply_ops_and_emit(
     app: &AppHandle,
     doc_id: Option<String>,
     ops: &Value,
-) -> Result<OfficeDocumentState, String> {
+) -> Result<(OfficeDocumentState, Vec<String>), String> {
     let doc_id = doc_id
         .or_else(active_doc_id)
         .ok_or_else(|| "没有打开的 Office 文档".to_string())?;
@@ -791,7 +791,7 @@ fn apply_ops_and_emit(
         .clone();
     let mut state = state_for(&doc_id).ok_or_else(|| format!("文档不存在：{doc_id}"))?;
     let previous = state.clone();
-    apply_ops(&mut state, &ops)?;
+    let summaries = apply_ops(&mut state, &ops)?;
     if let Ok(value) = serde_json::to_value(previous) {
         push_history(history_key("doc", &doc_id), value);
     }
@@ -803,7 +803,7 @@ fn apply_ops_and_emit(
     }
     set_active_doc(&doc_id);
     let _ = app.emit("office://document", &state);
-    Ok(state)
+    Ok((state, summaries))
 }
 
 #[tauri::command]
@@ -867,7 +867,7 @@ pub fn office_doc_apply_ops(
     doc_id: Option<String>,
     ops: Value,
 ) -> Result<OfficeDocumentState, String> {
-    apply_ops_and_emit(&app, doc_id, &ops)
+    apply_ops_and_emit(&app, doc_id, &ops).map(|(state, _)| state)
 }
 
 fn active_sheet_id() -> Option<String> {
@@ -1241,6 +1241,162 @@ fn tab_target<'a>(conn_id: &'a str, tool: &str) -> Result<Option<&'a str>, Strin
     Ok(Some(resource))
 }
 
+/// 从 Tiptap 节点里递归取纯文本（表格行用 “ | ”，块之间换行）。
+fn json_text(node: &Value) -> String {
+    if let Some(text) = node.get("text").and_then(Value::as_str) {
+        return text.to_string();
+    }
+    let kind = node.get("type").and_then(Value::as_str).unwrap_or("");
+    let Some(children) = node.get("content").and_then(Value::as_array) else {
+        return String::new();
+    };
+    let parts: Vec<String> = children
+        .iter()
+        .map(json_text)
+        .filter(|part| !part.is_empty())
+        .collect();
+    match kind {
+        "tableRow" => parts.join(" | "),
+        "table" | "bulletList" | "orderedList" | "listItem" | "blockquote" | "tableCell"
+        | "doc" => parts.join("\n"),
+        _ => parts.concat(),
+    }
+}
+
+/// 按字符截断，返回 (文本, 是否被截断)。
+fn truncate_chars(text: &str, max: usize) -> (String, bool) {
+    if text.chars().count() <= max {
+        return (text.to_string(), false);
+    }
+    (text.chars().take(max).collect(), true)
+}
+
+fn compact_outline(blocks: &[Value]) -> Vec<Value> {
+    let mut outline = Vec::new();
+    for (index, node) in blocks.iter().enumerate() {
+        let kind = node.get("type").and_then(Value::as_str).unwrap_or("");
+        if kind != "heading" {
+            continue;
+        }
+        let level = node
+            .get("attrs")
+            .and_then(|attrs| attrs.get("level"))
+            .and_then(Value::as_u64)
+            .unwrap_or(1);
+        let (text, _) = truncate_chars(&json_text(node), 40);
+        outline.push(json!({ "index": index, "level": level, "text": text }));
+        if outline.len() >= 30 {
+            break;
+        }
+    }
+    outline
+}
+
+fn doc_char_count(blocks: &[Value]) -> usize {
+    blocks.iter().map(|node| json_text(node).chars().count()).sum()
+}
+
+/// 紧凑文档视图：只给块索引 + 文本片段，避免整篇 JSON 把上下文撑爆。
+fn compact_document(
+    state: &OfficeDocumentState,
+    from: usize,
+    count: usize,
+    max_chars: usize,
+) -> Value {
+    let blocks = state
+        .content
+        .get("content")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut budget = max_chars;
+    let mut entries: Vec<Value> = Vec::new();
+    let mut truncated = false;
+
+    for (index, node) in blocks.iter().enumerate().skip(from).take(count) {
+        if budget == 0 {
+            truncated = true;
+            break;
+        }
+        let kind = node.get("type").and_then(Value::as_str).unwrap_or("unknown");
+        let raw = json_text(node);
+        let (text, cut) = truncate_chars(&raw, budget.min(4000));
+        budget = budget.saturating_sub(text.chars().count());
+        if cut {
+            truncated = true;
+        }
+        let mut entry = json!({ "index": index, "type": kind, "text": text });
+        if kind == "heading" {
+            if let Some(level) = node
+                .get("attrs")
+                .and_then(|attrs| attrs.get("level"))
+                .and_then(Value::as_u64)
+            {
+                entry["level"] = json!(level);
+            }
+        }
+        if kind == "table" {
+            let rows = node
+                .get("content")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let cols = rows
+                .iter()
+                .filter_map(|row| row.get("content").and_then(Value::as_array).map(Vec::len))
+                .max()
+                .unwrap_or(0);
+            entry["rows"] = json!(rows.len());
+            entry["cols"] = json!(cols);
+        }
+        entries.push(entry);
+        if cut {
+            break;
+        }
+    }
+
+    let end = from + entries.len();
+    json!({
+        "docId": state.doc_id,
+        "title": state.title,
+        "blockCount": blocks.len(),
+        "charCount": doc_char_count(&blocks),
+        "range": { "from": from, "to": end },
+        "blocks": entries,
+        "outline": compact_outline(&blocks),
+        "truncated": truncated || end < blocks.len(),
+        "note": "只返回文档片段（默认 40 块 / 8000 字）。继续读用 {from,count}；写回用 office_apply_ops，index 就是这里的块索引。"
+    })
+}
+
+/// apply_ops 的紧凑返回：摘要 + 大纲，不回传整篇 JSON。
+fn compact_apply_result(state: &OfficeDocumentState, summaries: &[String]) -> Value {
+    let blocks = state
+        .content
+        .get("content")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    json!({
+        "docId": state.doc_id,
+        "title": state.title,
+        "blockCount": blocks.len(),
+        "charCount": doc_char_count(&blocks),
+        "applied": summaries,
+        "outline": compact_outline(&blocks),
+        "note": "已应用。这里只返回摘要；需要正文请用 office_get_document（支持 from/count 分页）。"
+    })
+}
+
+fn arg_usize(arguments: &Value, key: &str, default: usize, min: usize, max: usize) -> usize {
+    arguments
+        .get(key)
+        .and_then(Value::as_u64)
+        .map(|value| value as usize)
+        .unwrap_or(default)
+        .clamp(min, max)
+}
+
 pub fn call_tool(app: &AppHandle, conn_id: &str, tool: &str, arguments: &Value) -> Value {
     // Pin a tab's connection to its resource. Never fall back to a different tab on lookup failure.
     let result = tab_target(conn_id, tool).and_then(|target| {
@@ -1250,12 +1406,16 @@ pub fn call_tool(app: &AppHandle, conn_id: &str, tool: &str, arguments: &Value) 
                 .as_deref()
                 .map_or_else(active_state, state_for)
                 .ok_or_else(|| "没有打开的 Office 文档".to_string())
-                .and_then(|state| serde_json::to_value(state).map_err(|error| error.to_string())),
+                .map(|state| {
+                    let from = arg_usize(arguments, "from", 0, 0, 100_000);
+                    let count = arg_usize(arguments, "count", 40, 1, 200);
+                    let max_chars = arg_usize(arguments, "maxChars", 8_000, 200, 60_000);
+                    compact_document(&state, from, count, max_chars)
+                }),
             "office_apply_ops" => {
                 let ops = arguments.get("ops").cloned().unwrap_or(Value::Null);
-                apply_ops_and_emit(app, target, &ops).and_then(|state| {
-                    serde_json::to_value(state).map_err(|error| error.to_string())
-                })
+                apply_ops_and_emit(app, target, &ops)
+                    .map(|(state, summaries)| compact_apply_result(&state, &summaries))
             }
             "slide_get" => target
                 .as_deref()
@@ -1325,6 +1485,68 @@ mod tests {
             }),
             updated_at: 0,
         }
+    }
+
+    #[test]
+    fn compact_document_pages_and_budgets_chars() {
+        let mut blocks = vec![json!({ "type": "heading", "attrs": { "level": 2 }, "content": [{ "type": "text", "text": "第一节" }] })];
+        for index in 0..60 {
+            blocks.push(json!({
+                "type": "paragraph",
+                "content": [{ "type": "text", "text": format!("第 {index} 段正文，{}", "内容".repeat(50)) }]
+            }));
+        }
+        blocks.push(json!({
+            "type": "table",
+            "content": [
+                { "type": "tableRow", "content": [
+                    { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "A" }] }] },
+                    { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "B" }] }] }
+                ] }
+            ]
+        }));
+        let state = OfficeDocumentState {
+            doc_id: "doc".into(),
+            title: "长文档".into(),
+            content: json!({ "type": "doc", "content": blocks }),
+            updated_at: 0,
+        };
+
+        let page = compact_document(&state, 0, 10, 2_000);
+        assert_eq!(page["blockCount"], json!(62));
+        assert_eq!(page["range"]["from"], json!(0));
+        assert_eq!(page["range"]["to"], json!(10));
+        assert_eq!(page["truncated"], json!(true));
+        assert_eq!(page["outline"].as_array().unwrap().len(), 1);
+        // 整页文字必须被预算压住（不会把整篇 JSON 塞回去）
+        let text_size: usize = page["blocks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|block| block["text"].as_str().unwrap_or("").chars().count())
+            .sum();
+        assert!(text_size <= 2_000, "字符预算失效: {text_size}");
+
+        let tail = compact_document(&state, 60, 40, 8_000);
+        assert_eq!(tail["range"]["from"], json!(60));
+        assert_eq!(tail["range"]["to"], json!(62));
+        assert_eq!(tail["truncated"], json!(false));
+        let table = &tail["blocks"][1];
+        assert_eq!(table["type"], json!("table"));
+        assert_eq!(table["rows"], json!(1));
+        assert_eq!(table["cols"], json!(2));
+        assert_eq!(table["text"], json!("A | B"));
+    }
+
+    #[test]
+    fn compact_apply_result_stays_small() {
+        let state = sample_state();
+        let result = compact_apply_result(&state, &["已替换第 0 块".to_string()]);
+        assert_eq!(result["blockCount"], json!(2));
+        assert_eq!(result["applied"][0], json!("已替换第 0 块"));
+        // 不再回传整篇 content
+        assert!(result.get("content").is_none());
+        assert!(result["note"].as_str().unwrap().contains("office_get_document"));
     }
 
     #[test]

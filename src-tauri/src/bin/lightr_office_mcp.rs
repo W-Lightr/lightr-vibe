@@ -166,12 +166,19 @@ fn tool_defs() -> Vec<serde_json::Value> {
     vec![
         serde_json::json!({
             "name": "office_get_document",
-            "description": "Read the Tiptap JSON of the Office document currently open in the Office window. Call this before editing so you know block indexes, headings and existing text.",
-            "inputSchema": { "type": "object", "properties": {} }
+            "description": "Read the open Office document in compact form: { docId, title, blockCount, charCount, range, blocks: [{index,type,text,level?,rows?,cols?}], outline, truncated }. Call this before editing so you know block indexes and existing text. Returns at most 40 blocks / 8000 chars by default; pass {from,count} to page through longer documents. Use office_apply_ops to write back (index = block index here).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "from": { "type": "integer", "minimum": 0, "description": "Start block index (default 0)." },
+                    "count": { "type": "integer", "minimum": 1, "maximum": 200, "description": "Max blocks to return (default 40)." },
+                    "maxChars": { "type": "integer", "minimum": 200, "maximum": 60000, "description": "Char budget for block text (default 8000)." }
+                }
+            }
         }),
         serde_json::json!({
             "name": "office_apply_ops",
-            "description": "Apply structured edit operations to the currently open Office document. Use block indexes from office_get_document. Ops: replace_paragraph {index,text,level?}, insert_paragraph {index,text,level?}, append_paragraph {text,level?}, insert_table {index?,headers,rows}, replace_text {find,replace,all?}, replace_document {content}, set_title {title}, set_block_format {index,fontFamily?,fontSize?,bold?,color?,textAlign?}. set_block_format changes an existing paragraph/heading in place (font family takes a CSS font stack or a single family name; size is e.g. \"12pt\"; color is #rrggbb) and keeps the block text. Use insert_table for editable comparisons and structured records. It inserts one block before index or appends when omitted. Returns the updated document JSON.",
+            "description": "Apply structured edit operations to the currently open Office document. Use block indexes from office_get_document. Ops: replace_paragraph {index,text,level?}, insert_paragraph {index,text,level?}, append_paragraph {text,level?}, insert_table {index?,headers,rows}, replace_text {find,replace,all?}, replace_document {content}, set_title {title}, set_block_format {index,fontFamily?,fontSize?,bold?,color?,textAlign?}. set_block_format changes an existing paragraph/heading in place (font family takes a CSS font stack or a single family name; size is e.g. \"12pt\"; color is #rrggbb) and keeps the block text. Use insert_table for editable comparisons and structured records. It inserts one block before index or appends when omitted. Returns a compact summary (applied ops, counts, outline) — call office_get_document if you need the full text again.",
             "inputSchema": {
                 "type": "object",
                 "required": ["ops"],

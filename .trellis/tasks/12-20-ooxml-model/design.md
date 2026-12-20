@@ -179,6 +179,15 @@ Word 的字体优先级：**直接格式 > 样式 > docDefaults**，并可能被
 - 页面设置随重放结果同步；`persistDraft` 延后一拍执行（`onCreate` 时 `editor.value` 尚未赋值）。
 - 补丁栈只用于“重开恢复”，不替代 Tiptap 的撤销历史；图片 op 不会进栈（编辑器没有图片编辑入口）。
 
+## Office 工具返回值瘦身（上下文膨胀修复）
+
+- 背景：`office_get_document` / `office_apply_ops` 原来回传整篇 Tiptap JSON，写文档 Agent 每轮工具调用都会把
+  整篇文档塞进上下文，几轮后请求体可达 MB 级，被模型网关截断 → `Stream decode error: error decoding response body`。
+- `office_get_document` 改为紧凑视图：`{docId,title,blockCount,charCount,range,blocks:[{index,type,text,level?,rows?,cols?}],outline,truncated}`，
+  支持 `from / count / maxChars`（默认 40 块 / 8000 字），表格输出行列数 + 文本预览。
+- `office_apply_ops` 只返回 `applied` 摘要 + 计数 + 大纲，不再回传正文；要继续读用 `office_get_document`。
+- 工具描述与 Office Agent 提示词同步更新；`call_tool` 的 socket 协议与前端快照事件不变。
+
 ## 后续阶段
 
 1. 打开时用 inspect 结果初始化视图（blockId/styleId/directFormat），替换旧 import。
