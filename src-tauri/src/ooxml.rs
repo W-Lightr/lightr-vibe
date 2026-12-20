@@ -1002,7 +1002,8 @@ fn run_rpr(run: &str) -> &str {
     }
 }
 
-/// 单个顶层段落改文本：保留段落属性与 run 格式；多 run 不同格式/域/超链接时拒绝。
+/// 单个顶层段落改文本：保留段落属性与 run 格式；
+/// 超链接/内容控件/图片原样保留，复杂域（fldChar/instrText）拒绝。
 fn patch_paragraph_text(xml: &str, index: usize, text: &str) -> Result<String, String> {
     patch_part_paragraph_text(xml, b"body", index, &format!("第 {index} 块"), text)
 }
@@ -1035,41 +1036,230 @@ fn patch_part_paragraph_text(
     ))
 }
 
-/// 段落片段（`<w:p>…</w:p>`）改文本：保留 pPr 与首 run 的 rPr；其余 run 删除。
+/// 段落的所有直接子元素范围（保持文档顺序）。
+fn direct_children_all(xml: &str, parent: &[u8]) -> Vec<(usize, usize)> {
+    let mut reader = Reader::from_str(xml);
+    let mut depth = 0usize;
+    let mut parent_depth = 0usize;
+    let mut in_parent = false;
+    let mut open: Option<(usize, usize)> = None;
+    let mut out = Vec::new();
+    loop {
+        let position = reader.buffer_position() as usize;
+        match reader.read_event() {
+            Ok(Event::Start(event)) => {
+                depth += 1;
+                let name = event.local_name();
+                if name.as_ref() == parent && !in_parent {
+                    in_parent = true;
+                    parent_depth = depth;
+                } else if in_parent && depth == parent_depth + 1 {
+                    open = Some((position, depth));
+                }
+            }
+            Ok(Event::Empty(_)) => {
+                if open.is_none() && in_parent && depth == parent_depth {
+                    out.push((position, reader.buffer_position() as usize));
+                }
+            }
+            Ok(Event::End(event)) => {
+                if let Some((start, open_depth)) = open {
+                    if depth == open_depth {
+                        out.push((start, reader.buffer_position() as usize));
+                        open = None;
+                    }
+                }
+                if in_parent && depth == parent_depth && event.local_name().as_ref() == parent {
+                    in_parent = false;
+                }
+                depth = depth.saturating_sub(1);
+            }
+            Ok(Event::Eof) => break,
+            Err(_) => break,
+            _ => {}
+        }
+    }
+    out
+}
+
+/// 段落里需要原样保留的容器：超链接、简单域、内容控件、修订、智能标记等。
+fn paragraph_specials(fragment: &str) -> Vec<(usize, usize)> {
+    let names: [&[u8]; 7] = [
+        b"hyperlink",
+        b"fldSimple",
+        b"sdt",
+        b"ins",
+        b"del",
+        b"smartTag",
+        b"customXml",
+    ];
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    for name in names {
+        out.extend(direct_children(fragment, b"p", name));
+    }
+    out.sort_unstable();
+    out
+}
+
+fn render_text_run(run: &str, text: &str) -> String {
+    let open_end = run.find('>').map(|value| value + 1).unwrap_or(3);
+    format!(
+        "{}{}{}</w:r>",
+        &run[..open_end],
+        run_rpr(run),
+        text_run_content(text)
+    )
+}
+
+/// 含超链接/域/内容控件/图片的段落：保留这些元素，只替换它们之间的普通文字。
+fn patch_paragraph_specials(
+    fragment: &str,
+    label: &str,
+    text: &str,
+    run_ranges: &[(usize, usize)],
+    specials: &[(usize, usize)],
+) -> Result<String, String> {
+    let mut spans: Vec<(usize, usize, String)> = specials
+        .iter()
+        .map(|(start, end)| {
+            (
+                *start,
+                *end,
+                parse_paragraph(&fragment[*start..*end]).text,
+            )
+        })
+        .collect();
+    // 图片/对象 run 也是“保留内容”，但没有文字，不参与文字匹配
+    for (start, end) in run_ranges {
+        let run = &fragment[*start..*end];
+        if run.contains("<w:drawing") || run.contains("<w:pict") || run.contains("<w:object") {
+            spans.push((*start, *end, String::new()));
+        }
+    }
+    spans.sort_by_key(|span| span.0);
+
+    // 按保留内容的文字顺序切分新文本：段 0 = 第一个超链接前，段 i = 两个保留内容之间
+    let mut segments: Vec<String> = Vec::new();
+    let mut remainder = text;
+    for (_, _, special_text) in &spans {
+        if special_text.is_empty() {
+            continue;
+        }
+        let Some(position) = remainder.find(special_text.as_str()) else {
+            return Err(format!(
+                "{label}里的超链接/域/内容控件文字被改动（找不到“{special_text}”），暂不支持；请改用「导出 Word」"
+            ));
+        };
+        segments.push(remainder[..position].to_string());
+        remainder = &remainder[position + special_text.len()..];
+    }
+    segments.push(remainder.to_string());
+
+    let children = direct_children_all(fragment, b"p");
+    let span_index: std::collections::HashMap<usize, usize> = spans
+        .iter()
+        .enumerate()
+        .map(|(index, span)| (span.0, index))
+        .collect();
+
+    // 每段是否已有普通 run 可以承载文字
+    let mut has_run = vec![false; segments.len()];
+    let mut segment = 0usize;
+    for (start, end) in &children {
+        match span_index.get(start) {
+            Some(index) => {
+                if !spans[*index].2.is_empty() {
+                    segment += 1;
+                }
+            }
+            None => {
+                let child = &fragment[*start..*end];
+                let is_run = child.starts_with("<w:r>") || child.starts_with("<w:r ");
+                if is_run {
+                    has_run[segment] = true;
+                }
+            }
+        }
+    }
+
+    // 段尾边界：第 i 个有文字的保留内容的起点；最后一段是 </w:p> 之前
+    let mut boundaries: Vec<usize> = spans
+        .iter()
+        .filter(|span| !span.2.is_empty())
+        .map(|span| span.0)
+        .collect();
+    boundaries.push(fragment.len() - "</w:p>".len());
+
+    let mut inserts: std::collections::HashMap<usize, String> = std::collections::HashMap::new();
+    for (index, segment_text) in segments.iter().enumerate() {
+        if segment_text.is_empty() || has_run.get(index).copied().unwrap_or(false) {
+            continue;
+        }
+        let offset = boundaries.get(index).copied().unwrap_or(fragment.len());
+        inserts.insert(
+            offset,
+            format!("<w:r>{}</w:r>", text_run_content(segment_text)),
+        );
+    }
+
+    let mut out = String::new();
+    let mut cursor = 0usize;
+    let mut segment = 0usize;
+    let mut written = vec![false; segments.len()];
+    for (start, end) in &children {
+        out.push_str(&fragment[cursor..*start]);
+        if let Some(extra) = inserts.get(start) {
+            out.push_str(extra);
+        }
+        if let Some(index) = span_index.get(start) {
+            out.push_str(&fragment[*start..*end]);
+            if !spans[*index].2.is_empty() {
+                segment += 1;
+            }
+        } else {
+            let child = &fragment[*start..*end];
+            let is_run = child.starts_with("<w:r>") || child.starts_with("<w:r ");
+            let segment_text = segments.get(segment).cloned().unwrap_or_default();
+            if is_run && !written[segment] && !segment_text.is_empty() {
+                out.push_str(&render_text_run(child, &segment_text));
+                written[segment] = true;
+            } else if !is_run {
+                out.push_str(child);
+            }
+        }
+        cursor = *end;
+    }
+    if let Some(extra) = inserts.get(&(fragment.len() - "</w:p>".len())) {
+        out.push_str(extra);
+    }
+    out.push_str(&fragment[cursor..]);
+    Ok(out)
+}
+
+/// 段落片段（`<w:p>…</w:p>`）改文本：保留 pPr 与首个文字 run 的 rPr；其余文字 run 合并。
 /// `label` 只用于错误信息，例如“第 3 块”“表格 2 第 1 行第 2 列”。
 fn patch_paragraph_fragment(
     fragment: &str,
     label: &str,
     text: &str,
 ) -> Result<String, String> {
-    if fragment.contains("<w:hyperlink")
-        || fragment.contains("<w:fldSimple")
-        || fragment.contains("<w:sdt")
-        || fragment.contains("<w:ins ")
-        || fragment.contains("<w:del ")
+    // 复杂域（fldChar/instrText）的显示文字与域指令混在一起，改动会破坏域，直接拒绝。
+    if fragment.contains("<w:fldChar")
+        || fragment.contains("<w:instrText")
+        || fragment.contains("<w:delInstrText")
     {
         return Err(format!(
-            "{label}包含超链接/域/内容控件/修订，暂不支持文本补丁；请改用「导出 Word」"
+            "{label}包含域代码（fldChar/instrText），暂不支持文本补丁；请改用「导出 Word」"
         ));
     }
 
-    // 收集直接子级 run 范围
-    let mut run_ranges: Vec<(usize, usize)> = Vec::new();
-    let mut cursor = 0;
-    while let Some(offset) = fragment[cursor..].find("<w:r") {
-        let start = cursor + offset;
-        let after = &fragment[start..];
-        let is_run_tag = after.starts_with("<w:r>") || after.starts_with("<w:r ");
-        if !is_run_tag {
-            cursor = start + 4;
-            continue;
-        }
-        let Some(close_offset) = fragment[start..].find("</w:r>") else {
-            break;
-        };
-        let end = start + close_offset + "</w:r>".len();
-        run_ranges.push((start, end));
-        cursor = end;
+    // 只收集段落的直接子 run：超链接/内容控件/修订里的 run 由 special 分支保留。
+    let run_ranges: Vec<(usize, usize)> = direct_children(fragment, b"p", b"r");
+
+    // 超链接 / 简单域 / 内容控件 / 修订 / 图片：这些内容原样保留，只替换它们之间的普通文字。
+    let specials = paragraph_specials(fragment);
+    if !specials.is_empty() {
+        return patch_paragraph_specials(fragment, label, text, &run_ranges, &specials);
     }
 
     let new_content = text_run_content(text);
@@ -3212,6 +3402,68 @@ mod tests {
         let patched = patch_bytes(&bytes, &serde_json::json!([{ "op": "accept_revisions" }])).unwrap().0;
         let xml = String::from_utf8(read_zip(&patched).unwrap()[DOCUMENT_PART].clone()).unwrap();
         assert!(!xml.contains("<w:ins"));
+    }
+
+    #[test]
+    fn text_patch_keeps_hyperlinks_and_their_text() {
+        let doc = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+<w:p><w:r><w:t>前</w:t></w:r><w:hyperlink r:id="rId1"><w:r><w:rPr><w:u w:val="single"/></w:rPr><w:t>链接</w:t></w:r></w:hyperlink><w:r><w:t>后</w:t></w:r></w:p>
+<w:sectPr/>
+</w:body></w:document>"#;
+        let bytes = build_docx(doc, STYLES, &[]);
+        let ops = serde_json::json!([
+            { "op": "set_paragraph_text", "index": 0, "text": "前缀链接后缀" }
+        ]);
+        let (patched, _, _) = patch_bytes(&bytes, &ops).unwrap();
+        let xml = String::from_utf8(read_zip(&patched).unwrap()[DOCUMENT_PART].clone()).unwrap();
+        assert!(xml.contains("<w:hyperlink r:id=\"rId1\">"), "超链接元素要保留");
+        assert!(xml.contains("<w:t>链接</w:t>"), "链接文字要保留");
+        assert!(xml.contains("前缀") && xml.contains("后缀"));
+        assert!(!xml.contains("<w:t>前</w:t>"), "旧文字要被替换");
+        let checked = inspect_bytes(&patched).unwrap();
+        assert_eq!(checked.blocks[0].text, "前缀链接后缀");
+
+        // 链接文字被改掉（新文字里不再出现链接文字）→ 拒绝，否则会丢链接目标
+        let bad = serde_json::json!([
+            { "op": "set_paragraph_text", "index": 0, "text": "前缀另一个网址后缀" }
+        ]);
+        assert!(patch_bytes(&bytes, &bad).is_err());
+    }
+
+    #[test]
+    fn text_patch_keeps_drawings_and_content_controls() {
+        let doc = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+<w:p><w:r><w:t>文字</w:t></w:r><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="100" cy="100"/></wp:inline></w:drawing></w:r><w:sdt><w:sdtPr/><w:sdtContent><w:r><w:t>控件</w:t></w:r></w:sdtContent></w:sdt></w:p>
+<w:sectPr/>
+</w:body></w:document>"#;
+        let bytes = build_docx(doc, STYLES, &[]);
+        let ops = serde_json::json!([
+            { "op": "set_paragraph_text", "index": 0, "text": "新文字控件" }
+        ]);
+        let (patched, _, _) = patch_bytes(&bytes, &ops).unwrap();
+        let xml = String::from_utf8(read_zip(&patched).unwrap()[DOCUMENT_PART].clone()).unwrap();
+        assert!(xml.contains("<w:drawing>"), "图片不能丢");
+        assert!(xml.contains("<w:sdtContent>"), "内容控件不能丢");
+        assert!(xml.contains("<w:t>控件</w:t>"));
+        assert!(xml.contains("新文字"));
+        assert!(!xml.contains("<w:t>文字</w:t>"));
+        let checked = inspect_bytes(&patched).unwrap();
+        assert_eq!(checked.blocks[0].text, "新文字控件");
+    }
+
+    #[test]
+    fn text_patch_refuses_complex_fields() {
+        let doc = DOC.replace(
+            "<w:r><w:rPr><w:rFonts w:eastAsia=\"楷体\"/></w:rPr><w:t>正文一段</w:t></w:r>",
+            "<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText>PAGE</w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r>",
+        );
+        let bytes = build_docx(&doc, STYLES, &[]);
+        let ops = serde_json::json!([
+            { "op": "set_paragraph_text", "index": 1, "text": "改域文字" }
+        ]);
+        assert!(patch_bytes(&bytes, &ops).is_err());
     }
 
     #[test]

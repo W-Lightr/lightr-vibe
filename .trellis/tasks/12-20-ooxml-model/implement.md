@@ -65,6 +65,8 @@
 - [x] 修订接受/拒绝（`accept_revisions` / `reject_revisions`）：内联 ins/del、`*Change` 属性、
       被删行/单元格（trPr del、tcPr cellDel）都处理；拒绝时 `delText` 还原为 `t`；
       有处理不了的修订结构会明确拒绝，避免留下半成品
+- [x] 段落文本补丁支持超链接/内容控件/图片：保留这些元素，只替换它们之间的普通文字；
+      新文字里找不到链接/控件文字时拒绝；复杂域（fldChar/instrText）仍拒绝
 - [ ] 草稿存“原文件 + 补丁栈”（当前仍存完整 Tiptap JSON；补丁栈需先做撤销/崩溃恢复设计）
 - [ ] 批注、修订、域、比较红line
 - [x] 真实文档回归：`pnpm test:ooxml`（默认扫 `Downloads`，最多 20 份）
