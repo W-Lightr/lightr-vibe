@@ -56,6 +56,7 @@ const SYSTEM_PROMPTS: Record<OfficeAgentMode, string> = {
     '示例仅说明结构，请使用真实内容。index 为当前顶层块的插入位置，省略则追加；表格占一个块，连续操作按更新后的位置计算。' +
     '表格样式（斑马纹、表头底纹）用 set_table_style：{"op":"set_table_style","index":N,"zebra":true,"fill":"F7F7F7","headerFill":"EDEDED"}，clear:true 清除；单个单元格用 set_table_cell_style {index,row,col,fill}。' +
     '块顺序用 delete_block / move_block；表格增删行列用 insert_table_row/delete_table_row/insert_table_column/delete_table_column，单元格对齐与列宽用 set_table_cell_align / set_table_column_widths。' +
+    '插入/替换段落可以用 runs 表达局部加粗/斜体/颜色/链接；链接用 set_link/remove_link，图片用 insert_image/delete_image/resize_image，列表用 set_list（from/to/type），分页符用 insert_page_break。' +
     '先核对已有表格，避免重复插入。不要把 Markdown 管道表格写进段落，不要编造数据、图片链接或占位图。' +
     '用户请求：',
   slide:

@@ -178,7 +178,7 @@ fn tool_defs() -> Vec<serde_json::Value> {
         }),
         serde_json::json!({
             "name": "office_apply_ops",
-            "description": "Apply structured edit operations to the currently open Office document. Use block indexes from office_get_document (blocks carry a `format` summary: fontFamily/fontSize/bold/italic/underline/strike/highlight/align/lineHeight/indent). Ops: replace_paragraph {index,text,level?}, insert_paragraph {index,text,level?}, append_paragraph {text,level?}, delete_block {index}, move_block {from,to}, insert_table {index?,headers,rows}, replace_text {find,replace,all?}, replace_document {content}, set_title {title}, set_block_format {index,fontFamily?,fontSize?,bold?,italic?,underline?,strike?,highlight?,superscript?,subscript?,color?,textAlign?,lineHeight?,indent?,firstLineIndent?}. Tables: set_table_style {index,zebra?,fill?,headerFill?,clear?}, set_table_cell_style {index,row,col,fill?}, insert_table_row/delete_table_row {index,row,position?}, insert_table_column/delete_table_column {index,col,position?}, set_table_cell_align {index,row,col,align}, set_table_column_widths {index,widths}, set_table_header_row {index,enabled}. Returns a compact summary (applied ops, counts, outline) — call office_get_document if you need text again.",
+            "description": "Apply structured edit operations to the currently open Office document. Use block indexes from office_get_document (blocks carry a `format` summary). Paragraphs: replace_paragraph/insert_paragraph/append_paragraph accept text or runs [{text,bold?,italic?,underline?,strike?,color?,highlight?,href?}]; delete_block {index}; move_block {from,to}; insert_page_break {index?}; set_list {from,to,type:bullet|ordered|none}. Formatting: set_block_format {index,fontFamily?,fontSize?,bold?,italic?,underline?,strike?,highlight?,superscript?,subscript?,color?,textAlign?,lineHeight?,indent?,firstLineIndent?}. Links: set_link {index,find,href,all?}, remove_link {index,find?}. Images: insert_image {image:{src|dataUrl,alt?,width?,height?},index?}, delete_image {index}, resize_image {index,width?,height?}. Tables: insert_table, set_table_style, set_table_cell_style, insert/delete row/column, set_table_cell_align, set_table_column_widths, set_table_header_row. Also replace_text, replace_document, set_title. Returns a compact summary.",
             "inputSchema": {
                 "type": "object",
                 "required": ["ops"],
@@ -190,7 +190,7 @@ fn tool_defs() -> Vec<serde_json::Value> {
                             "type": "object",
                             "required": ["op"],
                             "properties": {
-                                "op": { "type": "string", "enum": ["replace_paragraph", "insert_paragraph", "append_paragraph", "insert_table", "replace_text", "replace_document", "set_title", "set_block_format", "set_table_style", "set_table_cell_style", "delete_block", "move_block", "insert_table_row", "delete_table_row", "insert_table_column", "delete_table_column", "set_table_cell_align", "set_table_column_widths", "set_table_header_row"] },
+                                "op": { "type": "string", "enum": ["replace_paragraph", "insert_paragraph", "append_paragraph", "insert_table", "replace_text", "replace_document", "set_title", "set_block_format", "set_table_style", "set_table_cell_style", "delete_block", "move_block", "insert_table_row", "delete_table_row", "insert_table_column", "delete_table_column", "set_table_cell_align", "set_table_column_widths", "set_table_header_row", "insert_image", "delete_image", "resize_image", "set_link", "remove_link", "set_list", "insert_page_break"] },
                                 "headers": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "Required for insert_table. Non-empty column names." },
                                 "rows": { "type": "array", "minItems": 1, "items": { "type": "array", "items": { "type": "string" } }, "description": "Required for insert_table. Data rows only, one string per column." },
                                 "index": { "type": "integer", "minimum": 0 },
@@ -221,7 +221,12 @@ fn tool_defs() -> Vec<serde_json::Value> {
                                 "subscript": { "type": "boolean" },
                                 "lineHeight": { "type": "string", "description": "e.g. \"1.5\" or \"18pt\"." },
                                 "indent": { "type": "integer", "minimum": 0, "maximum": 8, "description": "Paragraph indent level (2em each)." },
-                                "firstLineIndent": { "type": "number", "minimum": 0, "description": "First-line indent in em." }
+                                "firstLineIndent": { "type": "number", "minimum": 0, "description": "First-line indent in em." },
+                                "runs": { "type": "array", "description": "insert/replace_paragraph: rich text runs.", "items": { "type": "object", "required": ["text"], "properties": { "text": { "type": "string" }, "bold": { "type": "boolean" }, "italic": { "type": "boolean" }, "underline": { "type": "boolean" }, "strike": { "type": "boolean" }, "color": { "type": "string" }, "highlight": { "type": "string" }, "href": { "type": "string" } } } },
+                                "image": { "type": "object", "description": "insert_image: {src|dataUrl, alt?, width?, height?}.", "properties": { "src": { "type": "string" }, "dataUrl": { "type": "string" }, "alt": { "type": "string" }, "width": { "type": "integer" }, "height": { "type": "integer" } } },
+                                "src": { "type": "string" },
+                                "href": { "type": "string", "description": "set_link: target URL." },
+                                "type": { "type": "string", "enum": ["bullet", "ordered", "none"], "description": "set_list: list type (none unwraps an existing list)." }
                             }
                         }
                     }

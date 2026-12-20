@@ -14,12 +14,13 @@
 
 ## 阶段 P1：内容元素
 
-- [ ] 图片：`insert_image {image:{dataUrl|path}, width?, height?, align?}`、`delete_image {index}`、`resize_image {index,width,height}`、`set_image_align`
-- [ ] 超链接：`set_link {index, from, to, href}` / `remove_link`
-- [ ] 行内富文本：`insert_paragraph` / `replace_paragraph` 支持 `runs:[{text,bold?,italic?,color?,link?}]`
-- [ ] 列表：`set_list {index, type: bullet|ordered|none}`
+- [x] 图片：`insert_image {image:{src|dataUrl, alt?, width?, height?}, index?}`、`delete_image {index}`、`resize_image {index,width?,height?}`
+- [x] 超链接：`set_link {index, find, href, all?}` / `remove_link {index, find?}`
+- [x] 行内富文本：`insert_paragraph` / `replace_paragraph` 支持 `runs:[{text,bold?,italic?,underline?,strike?,color?,highlight?,href?}]`
+- [x] 列表：`set_list {from,to,type: bullet|ordered|none}`
+- [x] 分页符：`insert_page_break {index}`
 - [ ] 页面：`set_page_setup {marginTop..., widthTwips, orientation}`（pageSetup 纳入文档状态）
-- [ ] 分页符：`insert_page_break {index}`
+- [ ] 图片对齐/环绕（编辑器 image 节点只有 width/height）
 
 ## 阶段 P2：文档级
 

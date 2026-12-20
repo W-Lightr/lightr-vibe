@@ -619,16 +619,34 @@ fn apply_inline_style(node: &mut Value, style: &InlineStyle) {
                 set_mark(node, key, present, None);
             }
         }
+        // 高亮在编辑器里是 textStyle.backgroundColor（功能区 setBackgroundColor）。
         if let Some(highlight) = &style.highlight {
-            if highlight.trim().is_empty() {
-                set_mark(node, "highlight", false, None);
-            } else {
-                set_mark(
-                    node,
-                    "highlight",
-                    true,
-                    Some(json!({ "color": highlight })),
-                );
+            let Some(object) = node.as_object_mut() else { return };
+            let marks = object.entry("marks").or_insert_with(|| json!([]));
+            if !marks.is_array() {
+                *marks = json!([]);
+            }
+            let Some(marks) = marks.as_array_mut() else { return };
+            let existing = mark_index(marks, "textStyle");
+            let index = match (existing, highlight.trim().is_empty()) {
+                (Some(index), _) => Some(index),
+                (None, true) => None,
+                (None, false) => {
+                    marks.push(json!({ "type": "textStyle", "attrs": {} }));
+                    Some(marks.len() - 1)
+                }
+            };
+            if let Some(index) = index {
+                if !marks[index].get("attrs").is_some_and(Value::is_object) {
+                    marks[index]["attrs"] = json!({});
+                }
+                if let Some(attrs) = marks[index].get_mut("attrs").and_then(Value::as_object_mut) {
+                    if highlight.trim().is_empty() {
+                        attrs.remove("backgroundColor");
+                    } else {
+                        attrs.insert("backgroundColor".into(), Value::String(highlight.clone()));
+                    }
+                }
             }
         }
         // 上下标互斥：打开一个就关掉另一个
@@ -726,12 +744,9 @@ fn apply_ops(state: &mut OfficeDocumentState, ops: &[Value]) -> Result<Vec<Strin
                 summaries.push(format!("已插入表格（索引 {index}）"));
             }
             "append_paragraph" | "insert_paragraph" => {
-                let text = op
-                    .get("text")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| format!("{kind} 缺少 text"))?;
+                let content = paragraph_op_content(op)?;
                 let level = op.get("level").and_then(Value::as_u64);
-                let mut node = paragraph_node(text, level);
+                let mut node = paragraph_with_content(content, level);
                 let children = state
                     .content
                     .get_mut("content")
@@ -753,16 +768,13 @@ fn apply_ops(state: &mut OfficeDocumentState, ops: &[Value]) -> Result<Vec<Strin
                     .and_then(Value::as_u64)
                     .ok_or_else(|| "replace_paragraph 缺少 index".to_string())?
                     as usize;
-                let text = op
-                    .get("text")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| "replace_paragraph 缺少 text".to_string())?;
+                let content = paragraph_op_content(op)?;
                 let level = op.get("level").and_then(Value::as_u64);
                 let children = state
                     .content
                     .get_mut("content")
                     .and_then(Value::as_array_mut)
-                    .ok_or_else(|| "当前文档缺少 content 数组".to_string())?;
+                    .ok_or("当前文档缺少 content 数组")?;
                 if index >= children.len() {
                     return Err(format!(
                         "replace_paragraph 索引越界：{index}（共 {} 个块）",
@@ -771,7 +783,7 @@ fn apply_ops(state: &mut OfficeDocumentState, ops: &[Value]) -> Result<Vec<Strin
                 }
                 let previous = &children[index];
                 let previous_level = previous.pointer("/attrs/level").and_then(Value::as_u64);
-                let mut node = paragraph_node(text, level.or(previous_level));
+                let mut node = paragraph_with_content(content, level.or(previous_level));
                 if previous["type"] == node["type"] && level.or(previous_level) == previous_level {
                     node["attrs"] = previous["attrs"].clone();
                 }
@@ -880,6 +892,239 @@ fn apply_ops(state: &mut OfficeDocumentState, ops: &[Value]) -> Result<Vec<Strin
                 let target = to.min(blocks.len());
                 blocks.insert(target, block);
                 summaries.push(format!("已把第 {from} 块移动到第 {target} 位"));
+            }
+            "insert_image" => {
+                let image = op.get("image").cloned().unwrap_or(Value::Null);
+                let src = image
+                    .get("src")
+                    .or_else(|| image.get("dataUrl"))
+                    .and_then(Value::as_str)
+                    .or_else(|| op.get("src").and_then(Value::as_str))
+                    .ok_or("insert_image 缺少 image.src / image.dataUrl")?;
+                let mut attrs = serde_json::Map::new();
+                attrs.insert("src".into(), json!(src));
+                for key in ["alt", "title"] {
+                    if let Some(value) = image.get(key).and_then(Value::as_str) {
+                        attrs.insert(key.into(), json!(value));
+                    }
+                }
+                for key in ["width", "height"] {
+                    if let Some(value) = image.get(key).and_then(Value::as_u64) {
+                        attrs.insert(key.into(), json!(value));
+                    }
+                }
+                let node = json!({ "type": "image", "attrs": Value::Object(attrs) });
+                let children = state
+                    .content
+                    .get_mut("content")
+                    .and_then(Value::as_array_mut)
+                    .ok_or("当前文档缺少 content 数组")?;
+                let index = op
+                    .get("index")
+                    .and_then(Value::as_u64)
+                    .map(|value| value as usize)
+                    .unwrap_or(children.len())
+                    .min(children.len());
+                children.insert(index, node);
+                summaries.push(format!("已插入图片（索引 {index}）"));
+            }
+            "delete_image" => {
+                let index = op
+                    .get("index")
+                    .and_then(Value::as_u64)
+                    .ok_or("delete_image 缺少 index")? as usize;
+                let children = state
+                    .content
+                    .get_mut("content")
+                    .and_then(Value::as_array_mut)
+                    .ok_or("当前文档缺少 content 数组")?;
+                let kind = children
+                    .get(index)
+                    .and_then(|block| block.get("type"))
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| format!("块索引越界：{index}"))?;
+                if kind != "image" {
+                    return Err(format!("delete_image 只支持图片块（第 {index} 块是 {kind}）"));
+                }
+                children.remove(index);
+                if children.is_empty() {
+                    children.push(json!({ "type": "paragraph" }));
+                }
+                summaries.push(format!("已删除第 {index} 张图片"));
+            }
+            "resize_image" => {
+                let index = op
+                    .get("index")
+                    .and_then(Value::as_u64)
+                    .ok_or("resize_image 缺少 index")? as usize;
+                let width = op.get("width").and_then(Value::as_u64);
+                let height = op.get("height").and_then(Value::as_u64);
+                if width.is_none() && height.is_none() {
+                    return Err("resize_image 需要 width 或 height".into());
+                }
+                let children = state
+                    .content
+                    .get_mut("content")
+                    .and_then(Value::as_array_mut)
+                    .ok_or("当前文档缺少 content 数组")?;
+                let block = children
+                    .get_mut(index)
+                    .ok_or_else(|| format!("块索引越界：{index}"))?;
+                if block.get("type").and_then(Value::as_str) != Some("image") {
+                    return Err(format!("resize_image 只支持图片块（第 {index} 块不是图片）"));
+                }
+                if !block.get("attrs").is_some_and(Value::is_object) {
+                    block["attrs"] = json!({});
+                }
+                let attrs = block["attrs"].as_object_mut().unwrap();
+                if let Some(width) = width {
+                    attrs.insert("width".into(), json!(width.max(16)));
+                }
+                if let Some(height) = height {
+                    attrs.insert("height".into(), json!(height.max(16)));
+                }
+                summaries.push(format!("已调整第 {index} 张图片尺寸"));
+            }
+            "set_link" => {
+                let index = op
+                    .get("index")
+                    .and_then(Value::as_u64)
+                    .ok_or("set_link 缺少 index")? as usize;
+                let find = op
+                    .get("find")
+                    .and_then(Value::as_str)
+                    .filter(|text| !text.is_empty())
+                    .ok_or("set_link 缺少 find（要加链接的文字）")?;
+                let href = op
+                    .get("href")
+                    .and_then(Value::as_str)
+                    .filter(|href| !href.trim().is_empty())
+                    .ok_or("set_link 缺少 href")?;
+                let all = op.get("all").and_then(Value::as_bool).unwrap_or(false);
+                let children = state
+                    .content
+                    .get_mut("content")
+                    .and_then(Value::as_array_mut)
+                    .ok_or("当前文档缺少 content 数组")?;
+                let block = children
+                    .get_mut(index)
+                    .ok_or_else(|| format!("块索引越界：{index}"))?;
+                let mut count = 0usize;
+                if let Some(content) = block.get_mut("content").and_then(Value::as_array_mut) {
+                    apply_link_in_content(content, find, Some(href), all, &mut count);
+                }
+                if count == 0 {
+                    return Err(format!("第 {index} 块里找不到文字：{find}"));
+                }
+                summaries.push(format!("已为第 {index} 块 {count} 处文字添加链接"));
+            }
+            "remove_link" => {
+                let index = op
+                    .get("index")
+                    .and_then(Value::as_u64)
+                    .ok_or("remove_link 缺少 index")? as usize;
+                let find = op.get("find").and_then(Value::as_str).unwrap_or("");
+                let all = op.get("all").and_then(Value::as_bool).unwrap_or(true);
+                let children = state
+                    .content
+                    .get_mut("content")
+                    .and_then(Value::as_array_mut)
+                    .ok_or("当前文档缺少 content 数组")?;
+                let block = children
+                    .get_mut(index)
+                    .ok_or_else(|| format!("块索引越界：{index}"))?;
+                let mut count = 0usize;
+                if let Some(content) = block.get_mut("content").and_then(Value::as_array_mut) {
+                    apply_link_in_content(content, find, None, all, &mut count);
+                }
+                if !find.is_empty() && count == 0 {
+                    return Err(format!("第 {index} 块里找不到带链接的文字：{find}"));
+                }
+                summaries.push(format!("已移除第 {index} 块 {count} 处链接"));
+            }
+            "set_list" => {
+                let from = op
+                    .get("from")
+                    .or_else(|| op.get("index"))
+                    .and_then(Value::as_u64)
+                    .ok_or("set_list 缺少 from（或 index）")? as usize;
+                let to = op.get("to").and_then(Value::as_u64).map(|value| value as usize).unwrap_or(from);
+                let list_type = op.get("type").and_then(Value::as_str).unwrap_or("bullet");
+                let blocks = state
+                    .content
+                    .get_mut("content")
+                    .and_then(Value::as_array_mut)
+                    .ok_or("当前文档缺少 content 数组")?;
+                if from > to || to >= blocks.len() {
+                    return Err(format!(
+                        "set_list 范围越界：{from}..{to}（共 {} 个块）",
+                        blocks.len()
+                    ));
+                }
+                match list_type {
+                    "none" => {
+                        let block = &blocks[from];
+                        let kind = block.get("type").and_then(Value::as_str).unwrap_or("");
+                        if kind != "bulletList" && kind != "orderedList" {
+                            return Err(format!("第 {from} 块不是列表（是 {kind}），不能取消列表"));
+                        }
+                        let mut unwrapped: Vec<Value> = Vec::new();
+                        for item in block.get("content").and_then(Value::as_array).into_iter().flatten() {
+                            for child in item.get("content").and_then(Value::as_array).into_iter().flatten() {
+                                unwrapped.push(child.clone());
+                            }
+                        }
+                        if unwrapped.is_empty() {
+                            unwrapped.push(json!({ "type": "paragraph" }));
+                        }
+                        blocks.splice(from..=from, unwrapped);
+                        summaries.push(format!("已取消第 {from} 块的列表"));
+                    }
+                    "bullet" | "ordered" => {
+                        let selected = blocks[from..=to].to_vec();
+                        let mut items_out: Vec<Value> = Vec::new();
+                        for node in selected {
+                            let kind = node.get("type").and_then(Value::as_str).unwrap_or("");
+                            if kind != "paragraph" && kind != "heading" {
+                                return Err(format!("set_list 只支持把段落/标题转成列表（遇到 {kind}）"));
+                            }
+                            let content = node.get("content").cloned().unwrap_or(json!([]));
+                            let mut paragraph = json!({ "type": "paragraph", "content": content });
+                            if let Some(attrs) = node.get("attrs").and_then(Value::as_object) {
+                                let mut attrs = attrs.clone();
+                                attrs.remove("level");
+                                attrs.remove("academicRole");
+                                attrs.remove("styleId");
+                                if !attrs.is_empty() {
+                                    paragraph["attrs"] = Value::Object(attrs);
+                                }
+                            }
+                            items_out.push(json!({ "type": "listItem", "content": [paragraph] }));
+                        }
+                        let list = json!({
+                            "type": if list_type == "ordered" { "orderedList" } else { "bulletList" },
+                            "content": items_out
+                        });
+                        blocks.splice(from..=to, std::iter::once(list));
+                        summaries.push(format!("已把第 {from}..{to} 块转成列表"));
+                    }
+                    other => return Err(format!("set_list.type 只能是 bullet/ordered/none（收到 {other}）")),
+                }
+            }
+            "insert_page_break" => {
+                let children = state
+                    .content
+                    .get_mut("content")
+                    .and_then(Value::as_array_mut)
+                    .ok_or("当前文档缺少 content 数组")?;
+                let index = op
+                    .get("index")
+                    .and_then(Value::as_u64)
+                    .map(|value| value as usize)
+                    .unwrap_or(children.len())
+                    .min(children.len());
+                children.insert(index, json!({ "type": "pageBreak" }));
+                summaries.push(format!("已在索引 {index} 插入分页符"));
             }
             "insert_table_row" | "delete_table_row" | "insert_table_column"
             | "delete_table_column" => {
@@ -1567,18 +1812,33 @@ fn doc_char_count(blocks: &[Value]) -> usize {
     blocks.iter().map(|node| json_text(node).chars().count()).sum()
 }
 
-const MARK_KEYS: [&str; 7] = [
+const MARK_KEYS: [&str; 6] = [
     "bold",
     "italic",
     "underline",
     "strike",
     "superscript",
     "subscript",
-    "highlight",
 ];
 
+fn text_background(node: &Value) -> Option<String> {
+    node.get("marks")
+        .and_then(Value::as_array)?
+        .iter()
+        .find(|mark| mark.get("type").and_then(Value::as_str) == Some("textStyle"))
+        .and_then(|mark| mark.get("attrs"))
+        .and_then(|attrs| attrs.get("backgroundColor"))
+        .and_then(Value::as_str)
+        .map(str::to_string)
+}
+
 /// 统计文字节点里各 mark 的出现次数（用于判断“整段都是加粗”等）。
-fn collect_mark_stats(node: &Value, counts: &mut [usize; MARK_KEYS.len()], total: &mut usize) {
+fn collect_mark_stats(
+    node: &Value,
+    counts: &mut [usize; MARK_KEYS.len()],
+    total: &mut usize,
+    highlighted: &mut usize,
+) {
     if node.get("type").and_then(Value::as_str) == Some("text") {
         *total += 1;
         let marks = node.get("marks").and_then(Value::as_array);
@@ -1594,11 +1854,14 @@ fn collect_mark_stats(node: &Value, counts: &mut [usize; MARK_KEYS.len()], total
                 counts[index] += 1;
             }
         }
+        if text_background(node).is_some() {
+            *highlighted += 1;
+        }
         return;
     }
     if let Some(children) = node.get("content").and_then(Value::as_array) {
         for child in children {
-            collect_mark_stats(child, counts, total);
+            collect_mark_stats(child, counts, total, highlighted);
         }
     }
 }
@@ -1630,11 +1893,13 @@ fn block_format_json(node: &Value) -> Value {
     }
     let mut counts = [0usize; MARK_KEYS.len()];
     let mut total = 0usize;
-    collect_mark_stats(node, &mut counts, &mut total);
+    let mut highlighted = 0usize;
+    collect_mark_stats(node, &mut counts, &mut total, &mut highlighted);
     if total > 0 {
         for (index, key) in MARK_KEYS.iter().enumerate() {
             out.insert(key.to_string(), json!(counts[index] == total));
         }
+        out.insert("highlight".into(), json!(highlighted == total));
     }
     Value::Object(out)
 }
@@ -1933,6 +2198,154 @@ fn apply_table_cell_style(block: &mut Value, op: &Value) -> Result<String, Strin
     })
 }
 
+fn text_node(text: &str, marks: Vec<Value>) -> Value {
+    let mut node = json!({ "type": "text", "text": text });
+    if !marks.is_empty() {
+        node["marks"] = Value::Array(marks);
+    }
+    node
+}
+
+/// `runs: [{text, bold?, italic?, underline?, strike?, color?, highlight?, href?}]`
+fn runs_content(op: &Value) -> Result<Option<Vec<Value>>, String> {
+    let Some(runs) = op.get("runs") else {
+        return Ok(None);
+    };
+    let runs = runs.as_array().ok_or("runs 必须是数组")?;
+    let mut content = Vec::new();
+    for run in runs {
+        let text = run
+            .get("text")
+            .and_then(Value::as_str)
+            .ok_or("runs[].text 必须是字符串")?;
+        if text.is_empty() {
+            continue;
+        }
+        let mut marks = Vec::new();
+        for (key, kind) in [
+            ("bold", "bold"),
+            ("italic", "italic"),
+            ("underline", "underline"),
+            ("strike", "strike"),
+        ] {
+            if run.get(key).and_then(Value::as_bool).unwrap_or(false) {
+                marks.push(json!({ "type": kind }));
+            }
+        }
+        let color = run.get("color").and_then(Value::as_str);
+        let highlight = run.get("highlight").and_then(Value::as_str);
+        if color.is_some() || highlight.is_some() {
+            let mut attrs = serde_json::Map::new();
+            if let Some(color) = color {
+                attrs.insert("color".into(), json!(color));
+            }
+            if let Some(highlight) = highlight {
+                attrs.insert("backgroundColor".into(), json!(highlight));
+            }
+            marks.push(json!({ "type": "textStyle", "attrs": Value::Object(attrs) }));
+        }
+        if let Some(href) = run.get("href").and_then(Value::as_str) {
+            marks.push(json!({ "type": "link", "attrs": { "href": href } }));
+        }
+        content.push(text_node(text, marks));
+    }
+    Ok(Some(content))
+}
+
+fn paragraph_op_content(op: &Value) -> Result<Vec<Value>, String> {
+    if let Some(content) = runs_content(op)? {
+        return Ok(content);
+    }
+    let text = op
+        .get("text")
+        .and_then(Value::as_str)
+        .ok_or("需要 text 或 runs")?;
+    Ok(if text.is_empty() {
+        Vec::new()
+    } else {
+        vec![json!({ "type": "text", "text": text })]
+    })
+}
+
+fn paragraph_with_content(content: Vec<Value>, level: Option<u64>) -> Value {
+    match level {
+        Some(level) => json!({
+            "type": "heading",
+            "attrs": { "level": level, "textAlign": null },
+            "content": content
+        }),
+        None => json!({
+            "type": "paragraph",
+            "attrs": { "textAlign": null },
+            "content": content
+        }),
+    }
+}
+
+/// 给 `content` 里包含 `find` 的文本节点加/去 link mark；返回命中次数。
+fn apply_link_in_content(
+    content: &mut Vec<Value>,
+    find: &str,
+    href: Option<&str>,
+    all: bool,
+    count: &mut usize,
+) {
+    let mut index = 0usize;
+    while index < content.len() {
+        let Some(text) = content[index].get("text").and_then(Value::as_str).map(str::to_string) else {
+            if let Some(children) = content[index].get_mut("content").and_then(Value::as_array_mut) {
+                apply_link_in_content(children, find, href, all, count);
+                if !all && *count > 0 {
+                    return;
+                }
+            }
+            index += 1;
+            continue;
+        };
+        let some_match = if find.is_empty() { 0 } else { match text.find(find) { Some(pos) => pos, None => { index += 1; continue } } };
+        let length = if find.is_empty() { text.len() } else { find.len() };
+        let mut marks: Vec<Value> = content[index]
+            .get("marks")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        marks.retain(|mark| mark.get("type").and_then(Value::as_str) != Some("link"));
+        if let Some(href) = href {
+            marks.push(json!({ "type": "link", "attrs": { "href": href } }));
+        }
+        let before = &text[..some_match];
+        let matched = &text[some_match..some_match + length];
+        let after = &text[some_match + length..];
+        let mut replacement: Vec<Value> = Vec::new();
+        if !before.is_empty() {
+            let mut plain = content[index].clone();
+            plain["text"] = json!(before);
+            if let Some(array) = plain.get("marks").and_then(Value::as_array) {
+                let mut filtered = array.clone();
+                filtered.retain(|mark| mark.get("type").and_then(Value::as_str) != Some("link"));
+                if filtered.is_empty() {
+                    plain.as_object_mut().map(|object| object.remove("marks"));
+                } else {
+                    plain["marks"] = Value::Array(filtered);
+                }
+            }
+            replacement.push(plain);
+        }
+        replacement.push(text_node(matched, marks.clone()));
+        if !after.is_empty() {
+            let mut plain = content[index].clone();
+            plain["text"] = json!(after);
+            replacement.push(plain);
+        }
+        let replacement_len = replacement.len();
+        content.splice(index..=index, replacement);
+        *count += 1;
+        index += replacement_len;
+        if !all {
+            return;
+        }
+    }
+}
 fn clear_node_text(node: &mut Value) {
     let Some(object) = node.as_object_mut() else { return };
     object.remove("content");
@@ -2512,13 +2925,17 @@ mod tests {
         let marks = block["content"][0]["marks"].as_array().unwrap();
         assert!(marks.iter().any(|mark| mark["type"] == json!("italic")));
         assert!(marks.iter().any(|mark| mark["type"] == json!("underline")));
-        let highlight = marks.iter().find(|mark| mark["type"] == json!("highlight")).unwrap();
-        assert_eq!(highlight["attrs"]["color"], json!("FFFF00"));
+        let style = marks
+            .iter()
+            .find(|mark| mark["type"] == json!("textStyle"))
+            .expect("应有 textStyle");
+        assert_eq!(style["attrs"]["backgroundColor"], json!("FFFF00"));
 
-        // 高亮用空字符串清除
+        // 高亮用空字符串清除（backgroundColor 移除）
         apply_ops(&mut state, &[json!({ "op": "set_block_format", "index": 0, "highlight": "" })]).unwrap();
         let marks = state.content["content"][0]["content"][0]["marks"].as_array().unwrap();
-        assert!(!marks.iter().any(|mark| mark["type"] == json!("highlight")));
+        assert!(!marks.iter().any(|mark| mark["type"] == json!("textStyle")
+            && mark["attrs"].get("backgroundColor").is_some()));
 
         // 上下标互斥
         apply_ops(&mut state, &[
@@ -2562,6 +2979,86 @@ mod tests {
         assert_eq!(table["colWidths"], json!([120, 240]));
         assert_eq!(table["cellAlign"], json!("center"));
         assert_eq!(table["headerRow"], json!(true));
+    }
+
+    #[test]
+    fn rich_runs_links_images_lists_and_page_breaks() {
+        let mut state = sample_state();
+        state.content = json!({ "type": "doc", "content": [
+            { "type": "paragraph", "content": [{ "type": "text", "text": "第一段" }] }
+        ] });
+
+        // rich runs：局部加粗 + 颜色 + 链接
+        let op = json!({
+            "op": "append_paragraph",
+            "runs": [
+                { "text": "普通 " },
+                { "text": "重点", "bold": true, "color": "#C00000" },
+                { "text": "官网", "href": "https://lightr.cn" }
+            ]
+        });
+        apply_ops(&mut state, &[op]).unwrap();
+        let block = &state.content["content"][1];
+        assert_eq!(block["content"][1]["text"], json!("重点"));
+        assert!(block["content"][1]["marks"].as_array().unwrap().iter().any(|m| m["type"] == json!("bold")));
+        assert!(block["content"][2]["marks"].as_array().unwrap().iter().any(|m| m["type"] == json!("link")));
+
+        // set_link：拆分文本并加链接
+        apply_ops(&mut state, &[
+            json!({ "op": "set_link", "index": 0, "find": "第一", "href": "https://example.com" })
+        ]).unwrap();
+        let block = &state.content["content"][0];
+        let texts: Vec<&str> = block["content"].as_array().unwrap().iter().map(|n| n["text"].as_str().unwrap()).collect();
+        assert_eq!(texts, vec!["第一", "段"]);
+        let link = block["content"][0]["marks"].as_array().unwrap().iter()
+            .find(|m| m["type"] == json!("link")).unwrap();
+        assert_eq!(link["attrs"]["href"], json!("https://example.com"));
+
+        // remove_link
+        apply_ops(&mut state, &[json!({ "op": "remove_link", "index": 0, "find": "第一" })]).unwrap();
+        let block = &state.content["content"][0];
+        let has_link = block["content"][0]
+            .get("marks")
+            .and_then(Value::as_array)
+            .map(|marks| marks.iter().any(|mark| mark["type"] == json!("link")))
+            .unwrap_or(false);
+        assert!(!has_link);
+
+        // 图片：插入 / 调整 / 删除
+        apply_ops(&mut state, &[
+            json!({ "op": "insert_image", "image": { "dataUrl": "data:image/png;base64,AAA", "width": 320, "height": 200 } })
+        ]).unwrap();
+        let last = state.content["content"].as_array().unwrap().last().unwrap().clone();
+        assert_eq!(last["type"], json!("image"));
+        assert_eq!(last["attrs"]["width"], json!(320));
+        let image_index = state.content["content"].as_array().unwrap().len() - 1;
+        apply_ops(&mut state, &[json!({ "op": "resize_image", "index": image_index, "width": 480 })]).unwrap();
+        assert_eq!(state.content["content"][image_index]["attrs"]["width"], json!(480));
+        apply_ops(&mut state, &[json!({ "op": "delete_image", "index": image_index })]).unwrap();
+        assert!(!state.content["content"].as_array().unwrap().iter().any(|b| b["type"] == json!("image")));
+
+        // 列表：两段转成有序列表，再取消
+        apply_ops(&mut state, &[json!({ "op": "set_list", "from": 0, "to": 1, "type": "ordered" })]).unwrap();
+        let blocks = state.content["content"].as_array().unwrap();
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0]["type"], json!("orderedList"));
+        assert_eq!(blocks[0]["content"].as_array().unwrap().len(), 2);
+        apply_ops(&mut state, &[json!({ "op": "set_list", "from": 0, "type": "none" })]).unwrap();
+        assert_eq!(state.content["content"].as_array().unwrap().len(), 2);
+
+        // 分页符
+        apply_ops(&mut state, &[json!({ "op": "insert_page_break", "index": 1 })]).unwrap();
+        assert_eq!(state.content["content"][1]["type"], json!("pageBreak"));
+
+        for bad in [
+            json!({ "op": "insert_image", "image": {} }),
+            json!({ "op": "resize_image", "index": 0 }),
+            json!({ "op": "delete_image", "index": 0 }),
+            json!({ "op": "set_link", "index": 0, "find": "不存在", "href": "https://x" }),
+            json!({ "op": "set_list", "from": 0, "type": "wat" }),
+        ] {
+            assert!(apply_ops(&mut state, &[bad]).is_err(), "应当拒绝");
+        }
     }
 
     #[test]
