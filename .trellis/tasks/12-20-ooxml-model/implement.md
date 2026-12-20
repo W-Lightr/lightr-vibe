@@ -57,8 +57,10 @@
       Word 文档工具新增「页眉 / 页脚」面板（选择段落 → 改文字 → 加入待应用）
 - [x] 脚注/尾注文字补丁（`set_note_text`）：按 `footnote|endnote + id + 段下标` 只替换目标段落，
       保留 `<w:footnoteRef/>` / `<w:endnoteRef/>` 编号标记与分隔符；其它 part 字节不变
+- [x] 图片替换（`replace_image`）：`inspect` 列出 `word/media/*`（part/大小/扩展名），
+      按 part 整体替换图片字节；校验扩展名与文件签名（png/jpg/gif/bmp/tiff/svg/webp）一致，
+      位置/尺寸/环绕方式保留，其它 part 字节不变
 - [ ] 草稿存“原文件 + 补丁栈”（当前仍存完整 Tiptap JSON；补丁栈需先做撤销/崩溃恢复设计）
-- [ ] 图片编辑
 - [ ] 批注、修订、域、比较红line
 - [x] 真实文档回归：`pnpm test:ooxml`（默认扫 `Downloads`，最多 20 份）
       - 解析 → 无操作保存字节一致 → 改标题样式字体生效 → 其它 part 不变

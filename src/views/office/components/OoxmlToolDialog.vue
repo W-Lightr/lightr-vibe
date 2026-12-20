@@ -5,7 +5,7 @@ import { computed, ref, watch } from 'vue'
 import { NModal, useMessage } from 'naive-ui'
 import { FileText, LoaderCircle, Trash2, Wand2 } from 'lucide-vue-next'
 import AppSelect from '../../../components/AppSelect.vue'
-import { officeOoxml, type OoxmlFormatOp, type OoxmlInspect, type OoxmlNoteParagraph, type OoxmlPartParagraph } from '../../../services/officeOoxml'
+import { officeOoxml, type OoxmlFormatOp, type OoxmlImage, type OoxmlInspect, type OoxmlNoteParagraph, type OoxmlPartParagraph } from '../../../services/officeOoxml'
 
 const props = defineProps<{ open: boolean }>()
 const emit = defineEmits<{ close: [] }>()
@@ -147,6 +147,30 @@ function addNoteText(): void {
     }`,
   )
   errorText.value = ''
+}
+
+// ---------- 图片 ----------
+const images = computed(() => inspected.value?.images ?? [])
+
+function formatBytes(size: number): string {
+  if (size >= 1024 * 1024) return `${(size / 1024 / 1024).toFixed(1)} MB`
+  return `${Math.max(1, Math.round(size / 1024))} KB`
+}
+
+async function replaceImage(image: OoxmlImage): Promise<void> {
+  errorText.value = ''
+  try {
+    const selected = await officeOoxml.pickImage(image.extension)
+    if (!selected) return
+    const dataBase64 = await officeOoxml.readBase64(selected)
+    const name = selected.split(/[\\/]/).pop() ?? selected
+    stage(
+      { op: 'replace_image', part: image.part, dataBase64 },
+      `图片 ${image.part.replace('word/media/', '')} → ${name}`,
+    )
+  } catch (error) {
+    errorText.value = error instanceof Error ? error.message : String(error)
+  }
 }
 
 function addPartText(
@@ -605,6 +629,36 @@ function close(): void {
           </div>
           <p class="text-micro text-neutral-400">
             只替换选中段落的文字；脚注编号标记（footnoteRef）、脚注里的表格与格式原样保留。
+          </p>
+        </div>
+
+        <div v-if="images.length" class="grid gap-2 rounded-lg border border-line bg-white p-3">
+          <p class="text-caption font-medium text-neutral-700">图片</p>
+          <ul class="grid gap-1.5">
+            <li
+              v-for="image in images"
+              :key="image.part"
+              class="flex items-center justify-between gap-2 rounded-lg border border-line px-2.5 py-1.5"
+            >
+              <div class="min-w-0">
+                <p class="truncate text-caption text-neutral-700" :title="image.part">
+                  {{ image.part.replace('word/media/', '') }}
+                </p>
+                <p class="text-micro text-neutral-400">
+                  {{ image.extension.toUpperCase() }} · {{ formatBytes(image.size) }}
+                </p>
+              </div>
+              <button
+                class="shrink-0 cursor-pointer rounded-lg border border-line bg-white px-2.5 py-1 text-caption text-neutral-700 transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:text-neutral-300"
+                :disabled="applying"
+                @click="replaceImage(image)"
+              >
+                选择替换
+              </button>
+            </li>
+          </ul>
+          <p class="text-micro text-neutral-400">
+            替换只换图片内容，位置、尺寸、环绕方式都保留；需要同格式图片（扩展名一致），否则会拒绝。
           </p>
         </div>
 

@@ -14,6 +14,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Read, Write};
 
+use base64::Engine;
 use quick_xml::events::Event;
 use quick_xml::Reader;
 use serde::{Deserialize, Serialize};
@@ -81,6 +82,16 @@ pub(crate) struct NoteParagraph {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub(crate) struct ImagePart {
+    /// part 名，例如 word/media/image1.png
+    pub part: String,
+    pub size: usize,
+    /// 小写扩展名（png/jpeg/emf…）
+    pub extension: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct InspectResult {
     pub blocks: Vec<DocBlock>,
     pub styles: Vec<StyleInfo>,
@@ -96,6 +107,8 @@ pub(crate) struct InspectResult {
     pub footer_paragraphs: Vec<PartParagraph>,
     /// 脚注/尾注段落（只列正文实际引用的脚注，跳过 -1/0 分隔符）
     pub notes: Vec<NoteParagraph>,
+    /// 包内图片（word/media/*），可直接整体替换
+    pub images: Vec<ImagePart>,
     /// 解析时跳过的 part（原样保留，不在本阶段编辑）
     pub preserved_parts: Vec<String>,
 }
@@ -660,6 +673,21 @@ pub(crate) fn inspect_bytes(bytes: &[u8]) -> Result<InspectResult, String> {
         }
     }
 
+    let mut images: Vec<ImagePart> = parts
+        .keys()
+        .filter(|name| name.starts_with("word/media/"))
+        .map(|name| ImagePart {
+            part: name.clone(),
+            size: parts[name].len(),
+            extension: name
+                .rsplit('.')
+                .next()
+                .unwrap_or_default()
+                .to_ascii_lowercase(),
+        })
+        .collect();
+    images.sort_by(|a, b| a.part.cmp(&b.part));
+
     Ok(InspectResult {
         blocks,
         styles: style_list,
@@ -673,6 +701,7 @@ pub(crate) fn inspect_bytes(bytes: &[u8]) -> Result<InspectResult, String> {
         header_paragraphs,
         footer_paragraphs,
         notes,
+        images,
         preserved_parts,
     })
 }
@@ -768,13 +797,32 @@ struct PatchOp {
     /// set_note_text：footnote | endnote 与脚注 id
     note_kind: Option<String>,
     note_id: Option<String>,
+    /// replace_image：新图片的 base64（与 part 扩展名一致）
+    data_base64: Option<String>,
     /// set_style_font：是否同时刷新使用该样式的段落中已有的直接格式（默认 true）。
     /// Word 里“直接格式”优先于样式，只改 styles.xml 对已排版的文档不会生效。
     include_direct: Option<bool>,
 }
 
-fn xml_escape(value: &str) -> String {
-    value
+/// 检查图片二进制是否与扩展名匹配（至少挡住“把 jpg 改名成 png”这类错误）。
+fn matches_image_signature(extension: &str, bytes: &[u8]) -> bool {
+    match extension {
+        "png" => bytes.starts_with(&[0x89, b'P', b'N', b'G']),
+        "jpg" | "jpeg" => bytes.starts_with(&[0xFF, 0xD8, 0xFF]),
+        "gif" => bytes.starts_with(b"GIF8"),
+        "bmp" => bytes.starts_with(b"BM"),
+        "tif" | "tiff" => bytes.starts_with(b"II*") || bytes.starts_with(b"MM\0*"),
+        "svg" => {
+            let head = String::from_utf8_lossy(&bytes[..bytes.len().min(512)]);
+            head.contains("<svg")
+        }
+        "webp" => bytes.starts_with(b"RIFF") && bytes.len() > 12 && &bytes[8..12] == b"WEBP",
+        // emf/wmf 等矢量格式不做签名校验
+        _ => true,
+    }
+}
+
+fn xml_escape(value: &str) -> String {    value
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
@@ -1923,6 +1971,8 @@ pub(crate) fn patch_bytes(
     // 页眉/页脚等 part 的文本缓存：多次改同一个 part 不会互相覆盖
     let mut part_docs: HashMap<String, String> = HashMap::new();
     let mut part_dirty: HashSet<String> = HashSet::new();
+    // 整体替换的图片 part
+    let mut replaced_images: HashSet<String> = HashSet::new();
 
     for op in ops {
         match op.op.as_str() {
@@ -2070,6 +2120,38 @@ pub(crate) fn patch_bytes(
                 part_dirty.insert(part.to_string());
                 summaries.push(format!("{element} {note_id}：第 {index} 段文本已更新"));
             }
+            "replace_image" => {
+                let part = op.part.as_deref().ok_or("replace_image 需要 part")?;
+                let data = op
+                    .data_base64
+                    .as_deref()
+                    .ok_or("replace_image 需要 dataBase64")?;
+                if !part.starts_with("word/media/") {
+                    return Err(format!("只会替换 word/media/ 下的图片（收到 {part}）"));
+                }
+                if !parts.contains_key(part) {
+                    return Err(format!("找不到图片 part: {part}"));
+                }
+                let extension = part
+                    .rsplit('.')
+                    .next()
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
+                let bytes = base64::engine::general_purpose::STANDARD
+                    .decode(data.trim())
+                    .map_err(|error| format!("图片数据不是合法的 base64: {error}"))?;
+                if bytes.is_empty() {
+                    return Err("图片数据为空".into());
+                }
+                if !matches_image_signature(&extension, &bytes) {
+                    return Err(format!(
+                        "新图片内容和扩展名 .{extension} 不匹配；请选择同格式图片"
+                    ));
+                }
+                replacements.insert(part.to_string(), bytes.clone());
+                replaced_images.insert(part.to_string());
+                summaries.push(format!("图片 {part} 已替换（{} 字节）", bytes.len()));
+            }
             "insert_table_row" | "delete_table_row" | "insert_table_column"
             | "delete_table_column" => {
                 let index = op.index.ok_or("表格操作需要 index（表格所在块下标）")?;
@@ -2126,6 +2208,11 @@ pub(crate) fn patch_bytes(
             changed_parts.push(name.clone());
         }
     }
+    let mut image_names: Vec<&String> = replaced_images.iter().collect();
+    image_names.sort();
+    for name in image_names {
+        changed_parts.push(name.clone());
+    }
     let output = write_zip_replacing(bytes, &replacements)?;
     Ok((output, summaries, changed_parts))
 }
@@ -2174,6 +2261,14 @@ mod tests {
     use super::*;
 
     fn build_docx(document: &str, styles: &str, extra: &[(&str, &str)]) -> Vec<u8> {
+        let binary: Vec<(&str, &[u8])> = extra
+            .iter()
+            .map(|(name, content)| (*name, content.as_bytes()))
+            .collect();
+        build_docx_binary(document, styles, &binary)
+    }
+
+    fn build_docx_binary(document: &str, styles: &str, extra: &[(&str, &[u8])]) -> Vec<u8> {
         let cursor = Cursor::new(Vec::new());
         let mut writer = zip::ZipWriter::new(cursor);
         let options = zip::write::SimpleFileOptions::default();
@@ -2183,7 +2278,7 @@ mod tests {
         writer.write_all(styles.as_bytes()).unwrap();
         for (name, content) in extra {
             writer.start_file(*name, options).unwrap();
-            writer.write_all(content.as_bytes()).unwrap();
+            writer.write_all(content).unwrap();
         }
         writer.finish().unwrap().into_inner()
     }
@@ -2742,6 +2837,56 @@ mod tests {
     }
 
     #[test]
+    fn inspect_lists_media_and_replace_image() {
+        let png: [u8; 11] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3];
+        let bytes = build_docx_binary(RICH_DOC, STYLES, &[("word/media/image1.png", &png)]);
+        let inspected = inspect_bytes(&bytes).unwrap();
+        assert_eq!(inspected.images.len(), 1);
+        assert_eq!(inspected.images[0].part, "word/media/image1.png");
+        assert_eq!(inspected.images[0].extension, "png");
+        assert_eq!(inspected.images[0].size, png.len());
+
+        let new_png = [0x89u8, b'P', b'N', b'G', 9, 9, 9];
+        let data = base64::engine::general_purpose::STANDARD.encode(new_png);
+        let ops = serde_json::json!([
+            { "op": "replace_image", "part": "word/media/image1.png", "dataBase64": data }
+        ]);
+        let (patched, _, changed) = patch_bytes(&bytes, &ops).unwrap();
+        assert_eq!(changed, vec!["word/media/image1.png".to_string()]);
+
+        let before = read_zip(&bytes).unwrap();
+        let after = read_zip(&patched).unwrap();
+        assert_eq!(after["word/media/image1.png"], new_png.to_vec());
+        for (name, content) in before.iter() {
+            if name == "word/media/image1.png" {
+                continue;
+            }
+            assert_eq!(after.get(name), Some(content), "part 被改写: {name}");
+        }
+        assert_eq!(inspect_bytes(&patched).unwrap().images[0].size, new_png.len());
+    }
+
+    #[test]
+    fn replace_image_refuses_wrong_signature_and_bad_parts() {
+        let png: [u8; 5] = [0x89, b'P', b'N', b'G', 1];
+        let bytes = build_docx_binary(RICH_DOC, STYLES, &[("word/media/image1.png", &png)]);
+        let jpeg = base64::engine::general_purpose::STANDARD.encode([0xFFu8, 0xD8, 0xFF, 0x00]);
+        let not_base64 = "***".to_string();
+        for bad in [
+            // jpg 数据冒充 png
+            serde_json::json!([{ "op": "replace_image", "part": "word/media/image1.png", "dataBase64": jpeg }]),
+            // 非法 base64
+            serde_json::json!([{ "op": "replace_image", "part": "word/media/image1.png", "dataBase64": not_base64 }]),
+            // 不是 media part
+            serde_json::json!([{ "op": "replace_image", "part": "word/document.xml", "dataBase64": "" }]),
+            // 不存在的图片
+            serde_json::json!([{ "op": "replace_image", "part": "word/media/image9.png", "dataBase64": "" }]),
+        ] {
+            assert!(patch_bytes(&bytes, &bad).is_err(), "应当拒绝: {bad}");
+        }
+    }
+
+    #[test]
     fn inspect_reports_headers_comments_and_preserved_parts() {
         let result = inspect_bytes(&rich_docx()).unwrap();
         assert!(result.has_header);
@@ -3087,6 +3232,39 @@ mod tests {
                     .expect("补丁后注释段落消失");
                 assert_eq!(updated.text.trim(), new_text, "{}", file.display());
                 println!("  {kind} {} 第 {} 段 -> {new_text}", note.id, note.index);
+            }
+
+            // 8) 图片：有媒介文件时替换第一张，其它 part 不变
+            if let Some(image) = inspected.images.first() {
+                let sample = match image.extension.as_str() {
+                    "png" => Some(vec![0x89u8, b'P', b'N', b'G', 0, 0, 0, 0]),
+                    "jpg" | "jpeg" => Some(vec![0xFFu8, 0xD8, 0xFF, 0xE0]),
+                    "gif" => Some(b"GIF89a".to_vec()),
+                    "bmp" => Some(b"BM".to_vec()),
+                    "svg" => Some(b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>".to_vec()),
+                    "webp" => Some(b"RIFF\x00\x00\x00\x00WEBP".to_vec()),
+                    _ => None,
+                };
+                if let Some(sample) = sample {
+                    let data = base64::engine::general_purpose::STANDARD.encode(&sample);
+                    let ops = serde_json::json!([{
+                        "op": "replace_image",
+                        "part": image.part,
+                        "dataBase64": data
+                    }]);
+                    let (patched, _, changed) = patch_bytes(&bytes, &ops)
+                        .unwrap_or_else(|error| panic!("{} 图片替换失败: {error}", file.display()));
+                    assert_eq!(changed, vec![image.part.clone()], "{}", file.display());
+                    let after_image = read_zip(&patched).unwrap();
+                    assert_eq!(after_image[&image.part], sample, "{}", file.display());
+                    for (name, content) in before.iter() {
+                        if *name == image.part {
+                            continue;
+                        }
+                        assert_eq!(after_image.get(name), Some(content), "part 被改写: {name}");
+                    }
+                    println!("  image {} -> {} 字节", image.part, sample.len());
+                }
             }
 
             println!(

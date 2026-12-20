@@ -30,6 +30,13 @@ export interface OoxmlPartParagraph {
   text: string
 }
 
+/** 包内图片 part（可直接整体替换） */
+export interface OoxmlImage {
+  part: string
+  size: number
+  extension: string
+}
+
 /** 脚注/尾注段落（可直接改文字） */
 export interface OoxmlNoteParagraph {
   kind: 'footnote' | 'endnote' | string
@@ -62,6 +69,8 @@ export interface OoxmlInspect {
   footerParagraphs: OoxmlPartParagraph[]
   /** 脚注/尾注段落（不含分隔符） */
   notes: OoxmlNoteParagraph[]
+  /** 包内图片（word/media/*） */
+  images: OoxmlImage[]
   preservedParts: string[]
 }
 
@@ -85,6 +94,7 @@ export interface OoxmlFormatOp {
     | 'split_table_cell'
     | 'set_part_text'
     | 'set_note_text'
+    | 'replace_image'
   styleId?: string
   index?: number
   font?: string
@@ -105,6 +115,17 @@ export interface OoxmlFormatOp {
   noteKind?: 'footnote' | 'endnote'
   /** set_note_text：Word 脚注 id */
   noteId?: string
+  /** replace_image：新图片的 base64（与 part 扩展名一致） */
+  dataBase64?: string
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = ''
+  const chunk = 0x8000
+  for (let offset = 0; offset < bytes.length; offset += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunk))
+  }
+  return btoa(binary)
 }
 
 export const officeOoxml = {
@@ -121,6 +142,24 @@ export const officeOoxml = {
   async inspect(path: string): Promise<OoxmlInspect> {
     if (!isTauri()) throw new Error('OOXML 工具需要在桌面端使用')
     return invoke<OoxmlInspect>('ooxml_inspect', { path })
+  },
+
+  /** 选一张同格式图片（取消返回 null）。 */
+  async pickImage(extension: string): Promise<string | null> {
+    if (!isTauri()) throw new Error('OOXML 工具需要在桌面端使用')
+    const ext = extension.toLowerCase() === 'jpeg' ? 'jpg' : extension.toLowerCase()
+    const selected = await open({
+      multiple: false,
+      filters: [{ name: ext.toUpperCase(), extensions: [ext] }],
+    })
+    return typeof selected === 'string' ? selected : null
+  },
+
+  /** 读本地文件并编码成 base64（图片替换用）。 */
+  async readBase64(path: string): Promise<string> {
+    if (!isTauri()) throw new Error('OOXML 工具需要在桌面端使用')
+    const bytes = await invoke<number[]>('fs_read_binary', { path })
+    return bytesToBase64(new Uint8Array(bytes))
   },
 
   async patch(path: string, ops: OoxmlFormatOp[], outPath?: string): Promise<OoxmlPatchReport> {

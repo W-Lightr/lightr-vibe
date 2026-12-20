@@ -81,9 +81,17 @@ Word 的字体优先级：**直接格式 > 样式 > docDefaults**，并可能被
   文字 run 合并成一个新 run 放在标记之后——否则补丁后脚注编号会消失。
 - 拒绝：分隔符 id、id 不存在、段下标越界、目标不是段落。
 
+## 图片替换（阶段六）
+
+- `inspect` 列出 `word/media/*`：part 名、字节数、小写扩展名。
+- `replace_image`：`part + dataBase64`，整段替换媒体字节；只允许 `word/media/` 下已存在的 part。
+- 扩展名与内容签名必须一致（png/jpg/gif/bmp/tiff/svg/webp 检查 magic；emf/wmf 不校验），
+  防止“把 jpg 改名成 png”导致 Word 打不开。
+- 只替换媒体 part，`document.xml` 里的 drawing/relationship 不动，所以位置、尺寸、环绕方式都保留。
+
 ## 后续阶段
 
 1. 打开时用 inspect 结果初始化视图（blockId/styleId/directFormat），替换旧 import。
 2. 保存走 patch（原文件 + 改动记录），草稿 schema v2。
-3. 图片 / 脚注编辑。
+3. 批注文字 / 图片插入删除 / 补丁栈草稿。
 4. 批注、修订、域、比较红line（可复用 docx-engine 或 GenOffice CLI）。
