@@ -1,0 +1,61 @@
+// 把 OOXML 检查结果标注到导入后的 Tiptap 文档上：
+// 每块写入 ooxmlBlockIndex / styleId / 生效字体 / 字号，保证显示的是原件字体，
+// 并为后续“按块补丁保存”“改全部同一样式”提供锚点。
+import type { JSONContent } from '@tiptap/core'
+import type { OoxmlInspect } from './officeOoxml'
+
+/** docx 字体名 → CSS 字体栈（中文名与英文名互补，避免回退成默认字体）。 */
+export function fontStackForDocx(font: string): string {
+  const name = font.trim()
+  if (!name) return ''
+  const lower = name.toLowerCase()
+  const serif =
+    /宋|song|simsun|times|serif|仿宋|楷/.test(lower) || /宋|仿宋|楷/.test(name)
+  const fallbacks = serif
+    ? ['SimSun', 'Songti SC', 'serif']
+    : ['SimHei', 'Heiti SC', 'sans-serif']
+  const unique = fallbacks.filter((item) => item.toLowerCase() !== lower)
+  return [`"${name}"`, ...unique.map((item) => `"${item}"`)].join(', ')
+}
+
+export interface OoxmlAnnotation {
+  matched: number
+  /** 视图层可显示的提示：页眉页脚/批注等未纳入编辑但已保留 */
+  note: string | null
+}
+
+/** 按 body 顺序把 OOXML 段落/标题的元信息写到 Tiptap 顶层块上（就地修改）。 */
+export function annotateContentWithOoxml(
+  content: JSONContent,
+  inspect: OoxmlInspect,
+): OoxmlAnnotation {
+  const source = inspect.blocks.filter(
+    (block) => block.kind === 'paragraph' || block.kind === 'heading',
+  )
+  const targets = (content.content ?? []).filter(
+    (node) => node.type === 'paragraph' || node.type === 'heading',
+  )
+  let matched = 0
+  targets.forEach((node, index) => {
+    const meta = source[index]
+    if (!meta) return
+    const attrs = (node.attrs ??= {}) as Record<string, unknown>
+    attrs.ooxmlBlockIndex = meta.index
+    if (meta.styleId) attrs.styleId = meta.styleId
+    const stack = meta.font ? fontStackForDocx(meta.font) : ''
+    // 只补块级默认值：run 级 mark（导入时已带）优先。
+    if (stack && !attrs.fontFamily) attrs.fontFamily = stack
+    if (meta.sizePt && !attrs.fontSize) attrs.fontSize = `${meta.sizePt}pt`
+    matched += 1
+  })
+
+  const preserved: string[] = []
+  if (inspect.hasHeader) preserved.push('页眉')
+  if (inspect.hasFooter) preserved.push('页脚')
+  if (inspect.comments > 0) preserved.push(`${inspect.comments} 条批注`)
+  if (inspect.revisions > 0) preserved.push(`${inspect.revisions} 处修订`)
+  return {
+    matched,
+    note: preserved.length ? `${preserved.join('、')}已原样保留（当前只读）` : null,
+  }
+}

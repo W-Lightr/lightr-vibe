@@ -2,12 +2,17 @@ import { invoke } from '@tauri-apps/api/core'
 import { open } from '@tauri-apps/plugin-dialog'
 import type { JSONContent } from '@tiptap/core'
 import { isTauri } from '../utils/isTauri'
+import type { OoxmlInspect } from './officeOoxml'
 import { DEFAULT_PAGE_SETUP } from './officeDocx'
 import type { importDocx } from './officeDocxImport'
 import type { ImportedSheet } from './officeSheetImport'
 import type { ImportedSlides } from './officeSlideImport'
 
-export type ImportedDocx = Awaited<ReturnType<typeof importDocx>> & { title: string }
+export type ImportedDocx = Awaited<ReturnType<typeof importDocx>> & {
+  title: string
+  /** 原始文件绝对路径（桌面端）；后续 OOXML 补丁保存用 */
+  sourcePath?: string
+}
 export type ImportedOfficeFile =
   | { kind: 'doc'; title: string; data: ImportedDocx }
   | { kind: 'sheet'; title: string; data: ImportedSheet }
@@ -109,5 +114,21 @@ export async function openOfficeFile(): Promise<ImportedOfficeFile | null> {
   const { importDocx } = await import('./officeDocxImport')
   const parsed = await importDocx(file)
   if (ext.endsWith('m')) parsed.skipped.push('宏')
-  return { kind: 'doc', title, data: { title, ...parsed } }
+  // 桌面端：用 OOXML 检查结果标注块（原件字体/样式/块下标），并保留原路径。
+  if (isTauri() && typeof selected === 'string') {
+    try {
+      const { annotateContentWithOoxml } = await import('./officeOoxmlImport')
+      const inspect = await invoke<OoxmlInspect>('ooxml_inspect', { path: selected })
+      const annotation = annotateContentWithOoxml(parsed.content, inspect)
+      if (annotation.note) parsed.skipped.push(annotation.note)
+    } catch (error) {
+      // OOXML 检查是增强路径：失败时退回旧导入，不阻断打开。
+      parsed.skipped.push(`OOXML 信息读取失败：${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+  return {
+    kind: 'doc',
+    title,
+    data: { title, ...parsed, sourcePath: typeof selected === 'string' ? selected : undefined },
+  }
 }

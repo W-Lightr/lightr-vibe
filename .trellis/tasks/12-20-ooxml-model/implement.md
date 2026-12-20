@@ -20,7 +20,11 @@
 - [x] `AcademicFormat` 预设降级：块级 `fontFamily/fontSize` 压过学术预设
 - [x] `WordRibbon`：无选区时字体/字号写块级（有选区仍走 run mark）
 - [x] Office Agent 提示词与 `lightr-office` 工具描述补充格式 op 用法
+- [x] 打开 docx 时用 `ooxml_inspect` 标注块：`ooxmlBlockIndex` / `styleId` / 生效字体字号
+      （旧 Tiptap 导入保留为 fallback；页眉页脚/批注/修订在提示里说明“已原样保留、当前只读”）
 - [x] **Word 样式工具**（Office 首页入口）：选择 docx → OOXML 检查（块/样式/页眉页脚/批注/修订）→ 选样式改字体/字号 → 另存副本（不改原文件）
+- [ ] 保存走 `ooxml_patch_format`（原文件 + patch 栈），草稿 schema v2
+- [ ] “应用到所有同一样式段落”在编辑器内的入口（可先复用样式工具，再做选区版本）
 
 ## 验证
 
@@ -30,7 +34,6 @@
 
 ## 未完成（下一阶段）
 
-- [ ] 打开文档即走 `ooxml_inspect`，把 `blockId/styleId/生效字体` 注入视图（替换旧 import）
 - [ ] 保存走 `ooxml_patch_format`（原文件 + patch 栈），草稿 schema v2
 - [ ] `set_style_font` 的“全部标题”UI 入口（选择样式 → 应用到所有同一样式段落）
 - [ ] 表格结构 / 图片 / 节 / 页眉页脚 / 脚注编辑

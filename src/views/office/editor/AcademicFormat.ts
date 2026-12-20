@@ -27,12 +27,32 @@ export const AcademicFormat = Extension.create({
                 ? { 'data-font-size': attrs.fontSize }
                 : {},
           },
+          /** OOXML 顶层块下标（docx 的 body 顺序），保存/补丁时用来定位 */
+          ooxmlBlockIndex: {
+            default: null,
+            parseHTML: (element: HTMLElement) =>
+              element.dataset.ooxmlBlockIndex
+                ? Number.parseInt(element.dataset.ooxmlBlockIndex, 10)
+                : null,
+            renderHTML: (attrs: Record<string, unknown>) =>
+              Number.isFinite(attrs.ooxmlBlockIndex)
+                ? { 'data-ooxml-block-index': String(attrs.ooxmlBlockIndex) }
+                : {},
+          },
+          /** docx 段落样式 id（Heading2 / Normal …），用于“改全部同类标题” */
+          styleId: {
+            default: null,
+            parseHTML: (element: HTMLElement) => element.dataset.styleId ?? null,
+            renderHTML: (attrs: Record<string, unknown>) =>
+              typeof attrs.styleId === 'string' && attrs.styleId
+                ? { 'data-style-id': attrs.styleId }
+                : {},
+          },
           academicRole: {
             default: null,
             keepOnSplit: type === 'paragraph',
             parseHTML: (element: HTMLElement) => element.dataset.academicRole ?? null,
-            renderHTML: (attrs: Record<string, unknown>) => {
-              const preset = academicStyle(attrs.academicRole)
+            renderHTML: (attrs: Record<string, unknown>) => {              const preset = academicStyle(attrs.academicRole)
               const explicitFamily =
                 typeof attrs.fontFamily === 'string' && attrs.fontFamily ? attrs.fontFamily : ''
               const explicitSize =
