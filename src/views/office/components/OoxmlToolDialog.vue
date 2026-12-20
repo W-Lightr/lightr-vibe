@@ -21,6 +21,8 @@ const sizePt = ref<string>('')
 const tableIndex = ref<string>('')
 const rowInput = ref('1')
 const colInput = ref('1')
+const mergeRows = ref('2')
+const mergeCols = ref('1')
 const position = ref<'before' | 'after'>('after')
 const pending = ref<Array<{ label: string; op: OoxmlFormatOp }>>([])
 const report = ref<{ outputPath: string; summaries: string[] } | null>(null)
@@ -99,6 +101,8 @@ watch(
     tableIndex.value = ''
     rowInput.value = '1'
     colInput.value = '1'
+    mergeRows.value = '2'
+    mergeCols.value = '1'
     position.value = 'after'
     pending.value = []
     report.value = null
@@ -223,6 +227,61 @@ function addCellText(): void {
   stage(
     { op: 'set_cell_text', index: table.index, row, col, text },
     `表格 #${table.index}：第 ${row + 1} 行第 ${col + 1} 列文本 → ${preview || '（空）'}`,
+  )
+  errorText.value = ''
+}
+
+function mergeCells(): void {
+  const table = selectedTable.value
+  if (!table) {
+    errorText.value = '请先选择表格'
+    return
+  }
+  const row = Number.parseInt(rowInput.value, 10) - 1
+  const col = Number.parseInt(colInput.value, 10) - 1
+  const rows = Number.parseInt(mergeRows.value, 10)
+  const cols = Number.parseInt(mergeCols.value, 10)
+  if (![row, col].every(Number.isInteger) || row < 0 || col < 0) {
+    errorText.value = '请填写有效的行号和列号'
+    return
+  }
+  if (!Number.isInteger(rows) || !Number.isInteger(cols) || rows < 1 || cols < 1) {
+    errorText.value = '合并的行数/列数必须大于 0'
+    return
+  }
+  if (rows === 1 && cols === 1) {
+    errorText.value = '合并区域至少要有 2 个单元格'
+    return
+  }
+  stage(
+    {
+      op: 'merge_table_cells',
+      index: table.index,
+      row,
+      col,
+      rows,
+      cols,
+    },
+    `表格 #${table.index}：合并第 ${row + 1} 行第 ${col + 1} 列起 ${rows}×${cols} 区域`,
+  )
+  errorText.value = ''
+}
+
+function splitCell(): void {
+  const table = selectedTable.value
+  if (!table) {
+    errorText.value = '请先选择表格'
+    return
+  }
+  const row = Number.parseInt(rowInput.value, 10) - 1
+  const col = Number.parseInt(colInput.value, 10) - 1
+  if (!Number.isInteger(row) || !Number.isInteger(col) || row < 0 || col < 0) {
+    errorText.value = '请填写有效的行号和列号'
+    return
+  }
+  stage(
+    { op: 'split_table_cell', index: table.index, row, col },
+    `表格 #${table.index}：拆分第 ${row + 1} 行第 ${col + 1} 列的合并单元格`,
   )
   errorText.value = ''
 }
@@ -421,11 +480,49 @@ function close(): void {
               </button>
             </div>
             <p v-if="selectedTable?.merged" class="text-micro text-amber-600">
-              该表格含合并单元格：行/列结构改动会破坏布局，暂不支持；下面的单元格文本仍可修改。
+              该表格含合并单元格：增删行/列暂不支持（可先用「拆分单元格」拆开）；单元格文本仍可修改。
             </p>
             <p v-else class="text-micro text-neutral-400">
               新插入的行/列沿用相邻单元格的格式，文本为空。
             </p>
+
+            <div class="mt-1 grid gap-1 border-t border-line pt-2">
+              <div class="flex flex-wrap items-end gap-2">
+                <label class="grid gap-1 text-caption text-neutral-500">
+                  合并行数
+                  <input
+                    v-model="mergeRows"
+                    inputmode="numeric"
+                    class="field-focus h-8 w-20 rounded-lg border border-line px-2.5 text-body-sm text-neutral-800 outline-none"
+                  />
+                </label>
+                <label class="grid gap-1 text-caption text-neutral-500">
+                  合并列数
+                  <input
+                    v-model="mergeCols"
+                    inputmode="numeric"
+                    class="field-focus h-8 w-20 rounded-lg border border-line px-2.5 text-body-sm text-neutral-800 outline-none"
+                  />
+                </label>
+                <button
+                  class="h-8 cursor-pointer rounded-lg border border-line bg-white px-2.5 text-caption text-neutral-700 transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:text-neutral-300"
+                  :disabled="applying || !selectedTable"
+                  @click="mergeCells"
+                >
+                  合并单元格
+                </button>
+                <button
+                  class="h-8 cursor-pointer rounded-lg border border-line bg-white px-2.5 text-caption text-neutral-700 transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:text-neutral-300"
+                  :disabled="applying || !selectedTable"
+                  @click="splitCell"
+                >
+                  拆分单元格
+                </button>
+              </div>
+              <p class="text-micro text-neutral-400">
+                合并/拆分的起点用上面的行号与列号；区域里已有合并单元格会拒绝，拆分时指向合并区域任意一格都可以。
+              </p>
+            </div>
 
             <div class="mt-1 grid gap-1 border-t border-line pt-2">
               <label class="grid gap-1 text-caption text-neutral-500">

@@ -634,6 +634,9 @@ struct PatchOp {
     row: Option<usize>,
     col: Option<usize>,
     position: Option<String>,
+    /// merge_table_cells：合并区域的行数/列数
+    rows: Option<usize>,
+    cols: Option<usize>,
     /// set_style_font：是否同时刷新使用该样式的段落中已有的直接格式（默认 true）。
     /// Word 里“直接格式”优先于样式，只改 styles.xml 对已排版的文档不会生效。
     include_direct: Option<bool>,
@@ -956,8 +959,181 @@ fn clear_cell_text(xml: &str) -> String {
     out
 }
 
-struct TableLayout {
-    fragment_start: usize,
+/// 表格网格：行/单元格都是 fragment 内字节范围，不要求无合并（合并/拆分要用）。
+struct TableGrid {
+    start: usize,
+    end: usize,
+    fragment: String,
+    rows: Vec<(usize, usize)>,
+    cells: Vec<Vec<(usize, usize)>>,
+}
+
+fn table_grid(document: &str, index: usize) -> Result<TableGrid, String> {
+    let ranges = body_block_ranges(document);
+    let table = ranges
+        .get(index)
+        .ok_or_else(|| format!("块索引越界: {index}"))?;
+    if table.kind != "table" {
+        return Err(format!("块索引 {index} 不是表格（是 {}）", table.kind));
+    }
+    let fragment = document[table.start..table.end].to_string();
+    let rows = direct_children(&fragment, b"tbl", b"tr");
+    if rows.is_empty() {
+        return Err(format!("第 {index} 块表格没有行"));
+    }
+    let cells: Vec<Vec<(usize, usize)>> = rows
+        .iter()
+        .map(|(start, end)| {
+            direct_children(&fragment[*start..*end], b"tr", b"tc")
+                .into_iter()
+                .map(|(cell_start, cell_end)| (start + cell_start, start + cell_end))
+                .collect()
+        })
+        .collect();
+    let width = cells[0].len();
+    if width == 0 {
+        return Err(format!("第 {index} 块表格存在没有单元格的行"));
+    }
+    Ok(TableGrid {
+        start: table.start,
+        end: table.end,
+        fragment,
+        rows,
+        cells,
+    })
+}
+
+fn cell_open_tag(cell: &str) -> &str {
+    let end = cell.find('>').map(|value| value + 1).unwrap_or(cell.len());
+    &cell[..end]
+}
+
+/// `<w:tcPr>…</w:tcPr>` 元素本身（没有则空串）。
+fn tcpr_element(cell: &str) -> &str {
+    let Some(start) = cell.find("<w:tcPr>") else {
+        return "";
+    };
+    let Some(offset) = cell[start..].find("</w:tcPr>") else {
+        return "";
+    };
+    &cell[start..start + offset + "</w:tcPr>".len()]
+}
+
+/// 单个元素（自闭合或成对）的结束位置；`start` 指向 `<`。
+fn element_end(xml: &str, start: usize) -> Option<usize> {
+    let gt = xml[start..].find('>')? + start;
+    let tag = &xml[start..gt + 1];
+    if tag.ends_with("/>") {
+        return Some(gt + 1);
+    }
+    let name = tag[1..]
+        .split([' ', '>', '\t', '\n'])
+        .next()
+        .unwrap_or_default();
+    let close = format!("</{name}>");
+    xml[gt + 1..].find(&close).map(|offset| gt + 1 + offset + close.len())
+}
+
+/// 从 XML 片段里删掉所有 `<w:name …/>` 或 `<w:name …>…</w:name>`。
+fn remove_element(xml: &str, name: &str) -> String {
+    let open = format!("<w:{name}");
+    let mut out = String::new();
+    let mut cursor = 0usize;
+    while let Some(offset) = xml[cursor..].find(&open) {
+        let start = cursor + offset;
+        let Some(end) = element_end(xml, start) else {
+            break;
+        };
+        out.push_str(&xml[cursor..start]);
+        cursor = end;
+    }
+    out.push_str(&xml[cursor..]);
+    out
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum VMerge {
+    Remove,
+    Continue,
+    Restart,
+}
+
+/// 重写单元格的 `tcPr`：去掉旧的 gridSpan/vMerge，按需写入新的。
+/// 插入点放在 `w:tcW` 之后，保持 OOXML 的元素顺序（tcW → gridSpan → vMerge）。
+fn set_cell_props(cell: &str, grid_span: Option<usize>, v_merge: VMerge) -> String {
+    let open_end = cell_open_tag(cell).len();
+    let existing = cell.find("<w:tcPr>").and_then(|start| {
+        let inner_start = start + "<w:tcPr>".len();
+        cell[start..]
+            .find("</w:tcPr>")
+            .map(|offset| (start, inner_start, start + offset))
+    });
+
+    let mut insert = String::new();
+    if let Some(span) = grid_span {
+        insert.push_str(&format!("<w:gridSpan w:val=\"{span}\"/>"));
+    }
+    match v_merge {
+        VMerge::Remove => {}
+        VMerge::Continue => insert.push_str("<w:vMerge/>"),
+        VMerge::Restart => insert.push_str("<w:vMerge w:val=\"restart\"/>"),
+    }
+
+    match existing {
+        Some((tcp_start, inner_start, inner_end)) => {
+            let content = &cell[inner_start..inner_end];
+            let content = remove_element(&remove_element(content, "gridSpan"), "vMerge");
+            // 插入点：tcW 之后；没有 tcW 就放到最前面
+            let offset = content
+                .find("<w:tcW")
+                .and_then(|tcw| element_end(&content, tcw))
+                .unwrap_or(0);
+            let mut new_content = String::new();
+            new_content.push_str(&content[..offset]);
+            new_content.push_str(&insert);
+            new_content.push_str(&content[offset..]);
+            format!(
+                "{}{}{}",
+                &cell[..tcp_start],
+                format!("<w:tcPr>{new_content}</w:tcPr>"),
+                &cell[inner_end + "</w:tcPr>".len()..]
+            )
+        }
+        None => format!(
+            "{}{}{}",
+            &cell[..open_end],
+            format!("<w:tcPr>{insert}</w:tcPr>"),
+            &cell[open_end..]
+        ),
+    }
+}
+
+/// 空的补位单元格（尽量沿用原格的 tcW 宽度）。
+fn empty_cell_like(cell: &str) -> String {
+    let width = tcpr_element(cell)
+        .find("<w:tcW")
+        .and_then(|start| {
+            let props = tcpr_element(cell);
+            element_end(props, start).map(|end| &props[start..end])
+        })
+        .unwrap_or("");
+    if width.is_empty() {
+        "<w:tc><w:p/></w:tc>".to_string()
+    } else {
+        format!("<w:tc><w:tcPr>{width}</w:tcPr><w:p/></w:tc>")
+    }
+}
+
+/// 应用一组 (start,end,replacement) 编辑；倒序应用，前面的偏移不会被后面的改动破坏。
+fn apply_edits(mut xml: String, mut edits: Vec<(usize, usize, String)>) -> String {
+    edits.sort_by(|a, b| b.0.cmp(&a.0));
+    for (start, end, replacement) in edits {
+        xml.replace_range(start..end, &replacement);
+    }
+    xml
+}
+
+struct TableLayout {    fragment_start: usize,
     fragment_end: usize,
     fragment: String,
     rows: Vec<(usize, usize)>,
@@ -1202,6 +1378,197 @@ fn patch_cell_text(
     ))
 }
 
+/// 单元格的横向合并跨度（gridSpan），默认 1。
+fn cell_grid_span(cell: &str) -> usize {
+    let props = tcpr_element(cell);
+    let Some(start) = props.find("<w:gridSpan") else {
+        return 1;
+    };
+    let Some(end) = element_end(props, start) else {
+        return 1;
+    };
+    let tag = &props[start..end];
+    tag.split("w:val=\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(1)
+}
+
+fn cell_vmerge(cell: &str) -> Option<VMerge> {
+    let props = tcpr_element(cell);
+    let start = props.find("<w:vMerge")?;
+    let end = element_end(props, start).unwrap_or(props.len());
+    Some(if props[start..end].contains("restart") {
+        VMerge::Restart
+    } else {
+        VMerge::Continue
+    })
+}
+
+/// 合并矩形区域：横向写 `gridSpan`，纵向写 `vMerge restart` + 续接格。
+fn merge_table_cells(
+    document: &str,
+    index: usize,
+    row: usize,
+    col: usize,
+    rows: usize,
+    cols: usize,
+) -> Result<String, String> {
+    if rows == 0 || cols == 0 {
+        return Err("合并区域的行数/列数必须大于 0".into());
+    }
+    if rows == 1 && cols == 1 {
+        return Err("合并区域至少要有 2 个单元格".into());
+    }
+    let grid = table_grid(document, index)?;
+    let height = grid.rows.len();
+    if row + rows > height {
+        return Err(format!(
+            "行越界: 从第 {row} 行开始合并 {rows} 行（共 {height} 行）"
+        ));
+    }
+    for r in row..row + rows {
+        let count = grid.cells[r].len();
+        if col + cols > count {
+            return Err(format!(
+                "列越界: 第 {r} 行从第 {col} 列开始合并 {cols} 列（该行共 {count} 列）"
+            ));
+        }
+        for c in col..col + cols {
+            let (start, end) = grid.cells[r][c];
+            let cell = &grid.fragment[start..end];
+            if cell_grid_span(cell) > 1 || cell_vmerge(cell).is_some() {
+                return Err(format!(
+                    "合并区域包含已合并的单元格（第 {r} 行第 {c} 列），请先拆分"
+                ));
+            }
+        }
+    }
+
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
+    let (top_start, top_end) = grid.cells[row][col];
+    let top = &grid.fragment[top_start..top_end];
+    edits.push((
+        top_start,
+        top_end,
+        set_cell_props(
+            top,
+            (cols > 1).then_some(cols),
+            if rows > 1 { VMerge::Restart } else { VMerge::Remove },
+        ),
+    ));
+    for c in (col + 1)..(col + cols) {
+        let (start, end) = grid.cells[row][c];
+        edits.push((start, end, String::new()));
+    }
+    for r in (row + 1)..(row + rows) {
+        let (start, end) = grid.cells[r][col];
+        let cell = &grid.fragment[start..end];
+        let props = set_cell_props(cell, (cols > 1).then_some(cols), VMerge::Continue);
+        // 续接格只保留 tcPr 与一个空段落，文字由最上面的 restart 格显示
+        let continuation = format!(
+            "{}{}<w:p/></w:tc>",
+            cell_open_tag(cell),
+            tcpr_element(&props)
+        );
+        edits.push((start, end, continuation));
+        for c in (col + 1)..(col + cols) {
+            let (start, end) = grid.cells[r][c];
+            edits.push((start, end, String::new()));
+        }
+    }
+
+    let fragment = apply_edits(grid.fragment.clone(), edits);
+    Ok(format!(
+        "{}{}{}",
+        &document[..grid.start],
+        fragment,
+        &document[grid.end..]
+    ))
+}
+
+/// 拆分合并单元格：去掉目标格的 gridSpan/vMerge，按跨度补回空单元格。
+fn split_table_cell(
+    document: &str,
+    index: usize,
+    row: usize,
+    col: usize,
+) -> Result<String, String> {
+    let grid = table_grid(document, index)?;
+    let height = grid.rows.len();
+    if row >= height {
+        return Err(format!("行号越界: {row}（共 {height} 行）"));
+    }
+    if col >= grid.cells[row].len() {
+        return Err(format!(
+            "列号越界: {col}（第 {row} 行共 {} 列）",
+            grid.cells[row].len()
+        ));
+    }
+
+    // 指到纵向合并的续接格时，向上找到 restart 格再拆
+    let mut row = row;
+    let cell_at = |r: usize| {
+        grid.cells[r]
+            .get(col)
+            .map(|(start, end)| &grid.fragment[*start..*end])
+    };
+    let Some(first) = cell_at(row) else {
+        return Err(format!("第 {row} 行缺少第 {col} 列"));
+    };
+    if cell_vmerge(first) == Some(VMerge::Continue) {
+        loop {
+            if row == 0 {
+                return Err("找不到纵向合并的起始单元格，请重新打开该文档".into());
+            }
+            row -= 1;
+            let Some(cell) = cell_at(row) else {
+                return Err("纵向合并的结构异常，请用 Word 编辑".into());
+            };
+            match cell_vmerge(cell) {
+                Some(VMerge::Continue) => continue,
+                Some(VMerge::Restart) => break,
+                _ => return Err("纵向合并的结构异常，请用 Word 编辑".into()),
+            }
+        }
+    }
+
+    let target = cell_at(row).ok_or_else(|| format!("第 {row} 行缺少第 {col} 列"))?;
+    let span_cols = cell_grid_span(target);
+    let vmerge = cell_vmerge(target);
+    if vmerge.is_none() && span_cols <= 1 {
+        return Err(format!(
+            "表格 {index} 第 {row} 行第 {col} 列的单元格没有合并，无需拆分"
+        ));
+    }
+    let mut span_rows = 1usize;
+    if vmerge == Some(VMerge::Restart) {
+        for r in (row + 1)..height {
+            match cell_at(r).and_then(cell_vmerge) {
+                Some(VMerge::Continue) => span_rows += 1,
+                _ => break,
+            }
+        }
+    }
+
+    let filler = empty_cell_like(target);
+    let extras = filler.repeat(span_cols.saturating_sub(1));
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
+    for r in row..row + span_rows {
+        let (start, end) = grid.cells[r][col];
+        let cleared = set_cell_props(&grid.fragment[start..end], None, VMerge::Remove);
+        edits.push((start, end, format!("{cleared}{extras}")));
+    }
+    let fragment = apply_edits(grid.fragment.clone(), edits);
+    Ok(format!(
+        "{}{}{}",
+        &document[..grid.start],
+        fragment,
+        &document[grid.end..]
+    ))
+}
+
 /// 修改单个顶层段落的直接格式：pPr/rPr + 每个 run 的 rPr。
 fn patch_paragraph_xml(xml: &str, index: usize, font: Option<&str>, size_pt: Option<f32>) -> Result<String, String> {
     let ranges = body_block_ranges(xml);
@@ -1394,6 +1761,26 @@ pub(crate) fn patch_bytes(
                 document = patch_cell_text(&document, index, row, col, text)?;
                 document_dirty = true;
                 summaries.push(format!("表格 {index}：第 {row} 行第 {col} 列文本已更新"));
+            }
+            "merge_table_cells" => {
+                let index = op.index.ok_or("merge_table_cells 需要 index（表格所在块下标）")?;
+                let row = op.row.ok_or("merge_table_cells 需要 row")?;
+                let col = op.col.ok_or("merge_table_cells 需要 col")?;
+                let rows = op.rows.ok_or("merge_table_cells 需要 rows")?;
+                let cols = op.cols.ok_or("merge_table_cells 需要 cols")?;
+                document = merge_table_cells(&document, index, row, col, rows, cols)?;
+                document_dirty = true;
+                summaries.push(format!(
+                    "表格 {index}：合并第 {row} 行第 {col} 列起的 {rows}×{cols} 区域"
+                ));
+            }
+            "split_table_cell" => {
+                let index = op.index.ok_or("split_table_cell 需要 index（表格所在块下标）")?;
+                let row = op.row.ok_or("split_table_cell 需要 row")?;
+                let col = op.col.ok_or("split_table_cell 需要 col")?;
+                document = split_table_cell(&document, index, row, col)?;
+                document_dirty = true;
+                summaries.push(format!("表格 {index}：拆分第 {row} 行第 {col} 列的合并单元格"));
             }
             "insert_table_row" | "delete_table_row" | "insert_table_column"
             | "delete_table_column" => {
@@ -1739,6 +2126,96 @@ mod tests {
             serde_json::json!([{ "op": "set_cell_text", "index": 0, "row": 0, "col": 0, "text": "x" }]),
         ] {
             assert!(patch_bytes(&ok_bytes, &bad).is_err(), "越界/非表格应拒绝: {bad}");
+        }
+    }
+
+    #[test]
+    fn merge_cells_horizontal_and_vertical_write_spans() {
+        let horizontal = patched_table_doc(serde_json::json!([
+            { "op": "merge_table_cells", "index": 1, "row": 0, "col": 0, "rows": 1, "cols": 2 }
+        ]));
+        let table = table_fragment(&horizontal);
+        let rows = direct_children(table, b"tbl", b"tr");
+        let row0 = &table[rows[0].0..rows[0].1];
+        assert_eq!(direct_children(row0, b"tr", b"tc").len(), 1);
+        assert!(row0.contains("<w:gridSpan w:val=\"2\"/>"));
+        assert!(row0.contains("A1"));
+        assert!(!row0.contains("B1"));
+        assert_eq!(
+            direct_children(&table[rows[1].0..rows[1].1], b"tr", b"tc").len(),
+            2,
+            "其它行不受影响"
+        );
+
+        let vertical = patched_table_doc(serde_json::json!([
+            { "op": "merge_table_cells", "index": 1, "row": 0, "col": 0, "rows": 2, "cols": 1 }
+        ]));
+        let table = table_fragment(&vertical);
+        let rows = direct_children(table, b"tbl", b"tr");
+        let row0 = &table[rows[0].0..rows[0].1];
+        let row1 = &table[rows[1].0..rows[1].1];
+        assert_eq!(direct_children(row0, b"tr", b"tc").len(), 2);
+        assert_eq!(direct_children(row1, b"tr", b"tc").len(), 2);
+        assert!(row0.contains("<w:vMerge w:val=\"restart\"/>"));
+        assert!(row0.contains("A1"));
+        assert!(row1.contains("<w:vMerge/>"));
+        assert!(!row1.contains("A2"), "续接格文字应清空");
+        assert!(row1.contains("B2"), "同行的其它格保留");
+    }
+
+    #[test]
+    fn merge_cells_whole_region_then_split_restores_grid() {
+        let ops = serde_json::json!([
+            { "op": "merge_table_cells", "index": 1, "row": 0, "col": 0, "rows": 2, "cols": 2 }
+        ]);
+        let document = patched_table_doc(ops);
+        let table = table_fragment(&document);
+        let rows = direct_children(table, b"tbl", b"tr");
+        let row0 = &table[rows[0].0..rows[0].1];
+        let row1 = &table[rows[1].0..rows[1].1];
+        assert_eq!(direct_children(row0, b"tr", b"tc").len(), 1);
+        assert!(row0.contains("<w:gridSpan w:val=\"2\"/>"));
+        assert!(row0.contains("<w:vMerge w:val=\"restart\"/>"));
+        assert_eq!(direct_children(row1, b"tr", b"tc").len(), 1);
+        assert!(row1.contains("<w:gridSpan w:val=\"2\"/>"));
+        assert!(row1.contains("<w:vMerge/>"));
+
+        // 拆回 2×2：两行各两个空单元格，不再有 span/vMerge
+        for split_row in [0usize, 1] {
+            let ops = serde_json::json!([
+                { "op": "merge_table_cells", "index": 1, "row": 0, "col": 0, "rows": 2, "cols": 2 },
+                { "op": "split_table_cell", "index": 1, "row": split_row, "col": 0 }
+            ]);
+            let document = patched_table_doc(ops);
+            let table = table_fragment(&document);
+            assert!(!table.contains("<w:gridSpan"));
+            assert!(!table.contains("<w:vMerge"));
+            let rows = direct_children(table, b"tbl", b"tr");
+            assert_eq!(rows.len(), 2);
+            for (start, end) in rows {
+                assert_eq!(direct_children(&table[start..end], b"tr", b"tc").len(), 2);
+            }
+        }
+    }
+
+    #[test]
+    fn merge_and_split_refuse_invalid_regions() {
+        let bytes = build_docx(TABLE_DOC, STYLES, &[]);
+        for bad in [
+            // 越界
+            serde_json::json!([{ "op": "merge_table_cells", "index": 1, "row": 0, "col": 0, "rows": 3, "cols": 1 }]),
+            serde_json::json!([{ "op": "merge_table_cells", "index": 1, "row": 0, "col": 0, "rows": 1, "cols": 3 }]),
+            // 单个单元格
+            serde_json::json!([{ "op": "merge_table_cells", "index": 1, "row": 0, "col": 0, "rows": 1, "cols": 1 }]),
+            // 已经合并过
+            serde_json::json!([
+                { "op": "merge_table_cells", "index": 1, "row": 0, "col": 0, "rows": 1, "cols": 2 },
+                { "op": "merge_table_cells", "index": 1, "row": 0, "col": 0, "rows": 1, "cols": 2 }
+            ]),
+            // 没合并就拆
+            serde_json::json!([{ "op": "split_table_cell", "index": 1, "row": 0, "col": 0 }]),
+        ] {
+            assert!(patch_bytes(&bytes, &bad).is_err(), "应当拒绝: {bad}");
         }
     }
 
@@ -2098,6 +2575,34 @@ mod tests {
                 }
                 println!("  cell #{} [{row},{col}] -> {new_text}", table.index);
                 break;
+            }
+
+            // 5) 合并/拆分往返：表格行列数必须回到原样
+            if let Some(table) = inspected
+                .blocks
+                .iter()
+                .find(|block| block.kind == "table" && !block.merged)
+            {
+                let cols = table.cols.unwrap_or(0);
+                if cols >= 2 {
+                    let ops = serde_json::json!([
+                        { "op": "merge_table_cells", "index": table.index, "row": 0, "col": 0, "rows": 1, "cols": 2 },
+                        { "op": "split_table_cell", "index": table.index, "row": 0, "col": 0 }
+                    ]);
+                    let (patched, _, _) = patch_bytes(&bytes, &ops).unwrap_or_else(|error| {
+                        panic!("{} 合并/拆分失败: {error}", file.display())
+                    });
+                    let rechecked = inspect_bytes(&patched).unwrap();
+                    let updated = rechecked
+                        .blocks
+                        .iter()
+                        .find(|block| block.index == table.index)
+                        .expect("补丁后表格块消失");
+                    assert_eq!(updated.rows, table.rows, "{}", file.display());
+                    assert_eq!(updated.cols, table.cols, "{}", file.display());
+                    assert!(!updated.merged, "{}", file.display());
+                    println!("  merge/split #{} ok", table.index);
+                }
             }
 
             println!(

@@ -48,10 +48,11 @@
       输出固定为 `<原名>.ooxml.docx`（多次应用覆盖同一文件）
 - [x] 单元格文本补丁（`set_cell_text`）：只动目标格的第一段，保留 `tcPr`、段落属性与 run 格式；
       多段单元格（其它段有文字）明确拒绝；`ooxml_inspect` 暴露 `cells` 文本矩阵
+- [x] 合并/拆分单元格（`merge_table_cells` / `split_table_cell`）：gridSpan + vMerge（restart/续接），
+      拆分补回空单元格（沿用 tcW）；区域含已有合并、越界、未合并就拆都拒绝
 - [x] 编辑器里的单元格文字也能补丁导出：导入时给 `table` 节点标 `ooxmlBlockIndex/ooxmlCells`，
       导出时按单元格文本差异生成 `set_cell_text`；增删行/列/表格会明确拒绝（提示改用「导出 Word」）
 - [ ] 草稿存“原文件 + 补丁栈”（当前仍存完整 Tiptap JSON；补丁栈需先做撤销/崩溃恢复设计）
-- [ ] 合并/拆分单元格（`gridSpan`/`vMerge` 读写）
 - [ ] 图片 / 节 / 页眉页脚 / 脚注编辑
 - [ ] 批注、修订、域、比较红line
 - [x] 真实文档回归：`pnpm test:ooxml`（默认扫 `Downloads`，最多 20 份）

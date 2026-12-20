@@ -59,6 +59,8 @@ export interface OoxmlFormatOp {
     | 'insert_table_column'
     | 'delete_table_column'
     | 'set_cell_text'
+    | 'merge_table_cells'
+    | 'split_table_cell'
   styleId?: string
   index?: number
   font?: string
@@ -68,6 +70,9 @@ export interface OoxmlFormatOp {
   /** 表格操作：行/列下标（从 0 开始） */
   row?: number
   col?: number
+  /** merge_table_cells：合并区域的行数/列数 */
+  rows?: number
+  cols?: number
   /** 插入位置，默认 after */
   position?: 'before' | 'after'
 }
