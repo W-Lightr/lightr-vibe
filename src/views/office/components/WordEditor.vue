@@ -17,6 +17,7 @@ import { useAppearance } from '../../../composables/useAppearance'
 import { Moon, Sun, ZoomIn, ZoomOut } from 'lucide-vue-next'
 import type { JSONContent } from '@tiptap/core'
 import { buildDocxBlob, docxFilename, DEFAULT_PAGE_SETUP, twipsToPx } from '../../../services/officeDocx'
+import { officeOoxml, type OoxmlFormatOp } from '../../../services/officeOoxml'
 import { saveBlob } from '../../../services/fileSave'
 import type { ImportedDocx } from '../../../services/openOfficeFile'
 import { openImage } from '../../../services/openImage'
@@ -329,6 +330,58 @@ async function exportWord(): Promise<void> {
   }
 }
 
+/** 从本地 docx 打开、且只改了格式时，可走 OOXML 补丁另存（未编辑内容原样保留）。 */
+const canOoxmlExport = computed(() => !!props.initialImport?.sourcePath)
+
+function textOfNode(node: JSONContent): string {
+  if (typeof node.text === 'string') return node.text
+  return (node.content ?? []).map(textOfNode).join('')
+}
+
+async function exportOoxmlCopy(): Promise<void> {
+  const current = editor.value
+  const sourcePath = props.initialImport?.sourcePath
+  if (!current || !sourcePath || exporting.value) return
+  const blocks = (current.getJSON().content ?? []).filter(
+    (node) => node.type === 'paragraph' || node.type === 'heading',
+  )
+  const texts = blocks.map((node) => textOfNode(node).trim())
+  const baseline = props.initialImport?.blockTexts
+  if (baseline && JSON.stringify(texts) !== JSON.stringify(baseline)) {
+    message.warning('文本内容有改动：补丁保存目前只支持格式修改，请改用「导出 Word」')
+    return
+  }
+  const ops: OoxmlFormatOp[] = []
+  for (const node of blocks) {
+    const attrs = (node.attrs ?? {}) as Record<string, unknown>
+    const index = attrs.ooxmlBlockIndex
+    if (typeof index !== 'number') continue
+    const rawFamily = typeof attrs.fontFamily === 'string' ? attrs.fontFamily : ''
+    const family = rawFamily.split(',')[0]?.replace(/["']/g, '').trim() ?? ''
+    const rawSize = typeof attrs.fontSize === 'string' ? Number.parseFloat(attrs.fontSize) : Number.NaN
+    if (!family && !Number.isFinite(rawSize)) continue
+    ops.push({
+      op: 'set_paragraph_font',
+      index,
+      ...(family ? { font: family } : {}),
+      ...(Number.isFinite(rawSize) && rawSize > 0 ? { sizePt: rawSize } : {}),
+    })
+  }
+  if (!ops.length) {
+    message.info('没有需要写入的格式改动')
+    return
+  }
+  exporting.value = true
+  try {
+    const report = await officeOoxml.patch(sourcePath, ops)
+    message.success(`已生成保真副本：${report.outputPath}`)
+  } catch (e) {
+    message.error(`保真导出失败：${e instanceof Error ? e.message : String(e)}`)
+  } finally {
+    exporting.value = false
+  }
+}
+
 /** Agent 通过 lightr-office 修改文档后，主进程把新快照发回当前窗口 */
 function applyRemoteSnapshot(snapshot: OfficeDocumentSnapshot): void {
   if (snapshot.docId !== OFFICE_DOC_ID) return
@@ -489,6 +542,7 @@ onMounted(async () => {
       :show-marks="showMarks"
       :show-ruler="showRuler"
       :setup="pageSetup"
+      :can-ooxml-export="canOoxmlExport"
       @update:zoom="zoom = $event"
       @update:autosave="autosave = $event"
       @update:show-marks="showMarks = $event"
@@ -498,6 +552,7 @@ onMounted(async () => {
       @home="emit('home')"
       @save="saveNow"
       @export="exportWord"
+      @export-ooxml="exportOoxmlCopy"
       @import="emit('import')"
       @format-brush="toggleFormatBrush"
       @page-break="editor?.chain().focus().setPageBreak().run()"

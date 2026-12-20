@@ -22,6 +22,13 @@ export interface OoxmlAnnotation {
   matched: number
   /** 视图层可显示的提示：页眉页脚/批注等未纳入编辑但已保留 */
   note: string | null
+  /** 导入时的块文本（按顶层段落/标题顺序），用于判断“只有格式改动” */
+  texts: string[]
+}
+
+function textOf(node: JSONContent): string {
+  if (typeof node.text === 'string') return node.text
+  return (node.content ?? []).map(textOf).join('')
 }
 
 /** 按 body 顺序把 OOXML 段落/标题的元信息写到 Tiptap 顶层块上（就地修改）。 */
@@ -35,6 +42,7 @@ export function annotateContentWithOoxml(
   const targets = (content.content ?? []).filter(
     (node) => node.type === 'paragraph' || node.type === 'heading',
   )
+  const texts = targets.map((node) => textOf(node).trim())
   let matched = 0
   targets.forEach((node, index) => {
     const meta = source[index]
@@ -57,5 +65,6 @@ export function annotateContentWithOoxml(
   return {
     matched,
     note: preserved.length ? `${preserved.join('、')}已原样保留（当前只读）` : null,
+    texts,
   }
 }

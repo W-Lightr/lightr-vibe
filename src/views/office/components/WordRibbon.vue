@@ -76,11 +76,14 @@ const props = defineProps<{
   showRuler: boolean
   brushActive: boolean
   setup: PageSetup
+  /** 是否为本地 docx 打开（可导出 OOXML 保真副本） */
+  canOoxmlExport?: boolean
 }>()
 
 const emit = defineEmits<{
   home: []
   export: []
+  exportOoxml: []
   save: []
   find: []
   import: []
@@ -505,8 +508,9 @@ onBeforeUnmount(() => {
   <div class="ribbon">
     <!-- 标签行：文件 / 快速访问 / 自动保存 / 标签页 / 右侧动作 -->
     <div class="ribbon-tabs">
-      <OfficeFileMenu kind="doc" :exporting="exporting"
-        @home="emit('home')" @import="emit('import')" @save="emit('save')" @export="emit('export')" />
+      <OfficeFileMenu kind="doc" :exporting="exporting" :can-ooxml-export="canOoxmlExport"
+        @home="emit('home')" @import="emit('import')" @save="emit('save')" @export="emit('export')"
+        @export-ooxml="emit('exportOoxml')" />
 
       <div class="qa-group">
         <button class="qa-btn" title="保存草稿 (Ctrl+S)" @mousedown.prevent @click="emit('save')">

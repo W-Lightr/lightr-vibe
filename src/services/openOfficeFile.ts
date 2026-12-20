@@ -12,6 +12,8 @@ export type ImportedDocx = Awaited<ReturnType<typeof importDocx>> & {
   title: string
   /** 原始文件绝对路径（桌面端）；后续 OOXML 补丁保存用 */
   sourcePath?: string
+  /** 导入时的块文本（按顶层段落/标题顺序），用于判断是否只有格式改动 */
+  blockTexts?: string[]
 }
 export type ImportedOfficeFile =
   | { kind: 'doc'; title: string; data: ImportedDocx }
@@ -121,6 +123,16 @@ export async function openOfficeFile(): Promise<ImportedOfficeFile | null> {
       const inspect = await invoke<OoxmlInspect>('ooxml_inspect', { path: selected })
       const annotation = annotateContentWithOoxml(parsed.content, inspect)
       if (annotation.note) parsed.skipped.push(annotation.note)
+      return {
+        kind: 'doc',
+        title,
+        data: {
+          title,
+          ...parsed,
+          sourcePath: selected,
+          blockTexts: annotation.texts,
+        },
+      }
     } catch (error) {
       // OOXML 检查是增强路径：失败时退回旧导入，不阻断打开。
       parsed.skipped.push(`OOXML 信息读取失败：${error instanceof Error ? error.message : String(error)}`)

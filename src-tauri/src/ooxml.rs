@@ -706,10 +706,14 @@ fn patch_style_xml(
 fn patch_paragraph_xml(xml: &str, index: usize, font: Option<&str>, size_pt: Option<f32>) -> Result<String, String> {
     let ranges = body_block_ranges(xml);
     let paragraph = ranges
-        .iter()
-        .filter(|range| range.kind == "paragraph")
-        .nth(index)
-        .ok_or_else(|| format!("段落索引越界: {index}"))?;
+        .get(index)
+        .ok_or_else(|| format!("块索引越界: {index}"))?;
+    if paragraph.kind != "paragraph" {
+        return Err(format!(
+            "块索引 {index} 不是段落（是 {}），set_paragraph_font 只能改段落/标题",
+            paragraph.kind
+        ));
+    }
     let fragment = &xml[paragraph.start..paragraph.end];
 
     // 逐个 run 打补丁
@@ -1012,6 +1016,10 @@ mod tests {
         assert!(!heading_fragment.contains("eastAsia=\"宋体\""));
         let body_fragment = &document[document.find("正文一段").unwrap()..];
         assert!(body_fragment.contains("eastAsia=\"宋体\"") || document.contains("w:eastAsia=\"宋体\""));
+        // 块索引与 inspect 一致：index 2 是表格，必须拒绝
+        assert!(patch_bytes(&bytes, &serde_json::json!([
+            { "op": "set_paragraph_font", "index": 2, "font": "宋体" }
+        ])).is_err());
     }
 
     #[test]
