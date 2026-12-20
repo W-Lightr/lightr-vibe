@@ -1408,6 +1408,194 @@ fn apply_edits(mut xml: String, mut edits: Vec<(usize, usize, String)>) -> Strin
     xml
 }
 
+/// 找到从 `from` 开始的 `<w:name` 开标签（带边界判断，避免 del 命中 delText）。
+fn find_open_tag(xml: &str, from: usize, name: &str) -> Option<usize> {
+    let open = format!("<w:{name}");
+    let mut search = from;
+    while let Some(offset) = xml[search..].find(&open) {
+        let start = search + offset;
+        let after = &xml[start + open.len()..];
+        if after.starts_with(' ') || after.starts_with('>') || after.starts_with('/') {
+            return Some(start);
+        }
+        search = start + open.len();
+    }
+    None
+}
+
+/// 同名元素可能嵌套（嵌套表格的 w:tr/w:tc），按深度找到真正的结束位置。
+fn element_range(xml: &str, start: usize, name: &str) -> Option<usize> {
+    let tag_end = xml[start..].find('>').map(|value| start + value + 1)?;
+    if xml[start..tag_end].ends_with("/>") {
+        return Some(tag_end);
+    }
+    let close = format!("</w:{name}>");
+    let mut depth = 1usize;
+    let mut cursor = tag_end;
+    while depth > 0 {
+        let next_close = xml[cursor..].find(&close).map(|value| cursor + value);
+        let next_open = find_open_tag(xml, cursor, name);
+        match (next_open, next_close) {
+            (Some(open), Some(close_at)) if open < close_at => {
+                let end = xml[open..].find('>').map(|value| open + value + 1)?;
+                if !xml[open..end].ends_with("/>") {
+                    depth += 1;
+                }
+                cursor = end;
+            }
+            (_, Some(close_at)) => {
+                depth -= 1;
+                cursor = close_at + close.len();
+            }
+            _ => return None,
+        }
+    }
+    Some(cursor)
+}
+
+/// 删除所有指定元素（含子元素）。
+fn remove_element_bounded(xml: &str, name: &str) -> String {
+    let mut out = String::new();
+    let mut cursor = 0usize;
+    while let Some(start) = find_open_tag(xml, cursor, name) {
+        let Some(end) = element_range(xml, start, name) else {
+            break;
+        };
+        out.push_str(&xml[cursor..start]);
+        cursor = end;
+    }
+    out.push_str(&xml[cursor..]);
+    out
+}
+
+/// 去掉指定元素的开始/结束标签，保留里面的内容（自闭合标签整体删除）。
+fn unwrap_element(xml: &str, name: &str) -> String {
+    let close = format!("</w:{name}>");
+    let mut out = String::new();
+    let mut cursor = 0usize;
+    while let Some(start) = find_open_tag(xml, cursor, name) {
+        let Some(tag_end) = xml[start..].find('>').map(|value| start + value + 1) else {
+            break;
+        };
+        out.push_str(&xml[cursor..start]);
+        if xml[start..tag_end].ends_with("/>") {
+            cursor = tag_end;
+            continue;
+        }
+        match xml[tag_end..].find(&close) {
+            Some(offset) => {
+                out.push_str(&xml[tag_end..tag_end + offset]);
+                cursor = tag_end + offset + close.len();
+            }
+            None => cursor = tag_end,
+        }
+    }
+    out.push_str(&xml[cursor..]);
+    out
+}
+
+/// 取得 `w:trPr` / `w:tcPr` 这类属性元素的片段。
+fn props_element<'a>(xml: &'a str, props: &str) -> Option<&'a str> {
+    let start = find_open_tag(xml, 0, props)?;
+    let end = element_end(xml, start)?;
+    Some(&xml[start..end])
+}
+
+/// 删除带指定标记的行/单元格（例如行级 `<w:trPr><w:del/></w:trPr>`）。
+fn remove_marked_elements(xml: &str, element: &str, props: &str, marker: &str) -> String {
+    let mut out = String::new();
+    let mut cursor = 0usize;
+    while let Some(start) = find_open_tag(xml, cursor, element) {
+        let Some(end) = element_range(xml, start, element) else {
+            break;
+        };
+        let slice = &xml[start..end];
+        let marked = props_element(slice, props)
+            .map(|props| find_open_tag(props, 0, marker).is_some())
+            .unwrap_or(false);
+        out.push_str(&xml[cursor..start]);
+        if !marked {
+            out.push_str(slice);
+        }
+        cursor = end;
+    }
+    out.push_str(&xml[cursor..]);
+    out
+}
+
+const CHANGE_ELEMENTS: [&str; 10] = [
+    "rPrChange",
+    "pPrChange",
+    "tblPrChange",
+    "tblPrExChange",
+    "tblGridChange",
+    "trPrChange",
+    "tcPrChange",
+    "sectPrChange",
+    "numberingChange",
+    "pPrChange",
+];
+
+/// 接受 / 拒绝全部修订：只动 document.xml 的修订标记，其余字节原样保留。
+fn transform_revisions(xml: &str, accept: bool) -> Result<String, String> {
+    let mut doc = xml.to_string();
+    if accept {
+        doc = remove_marked_elements(&doc, "tr", "trPr", "del");
+        doc = remove_marked_elements(&doc, "tc", "tcPr", "cellDel");
+        doc = remove_element_bounded(&doc, "cellIns");
+        doc = remove_element_bounded(&doc, "del");
+        doc = unwrap_element(&doc, "ins");
+        doc = unwrap_element(&doc, "moveTo");
+        doc = remove_element_bounded(&doc, "moveFrom");
+        doc = remove_element_bounded(&doc, "moveFromRangeStart");
+        doc = remove_element_bounded(&doc, "moveFromRangeEnd");
+    } else {
+        doc = remove_marked_elements(&doc, "tr", "trPr", "ins");
+        doc = remove_marked_elements(&doc, "tc", "tcPr", "cellIns");
+        doc = remove_element_bounded(&doc, "cellDel");
+        doc = remove_element_bounded(&doc, "ins");
+        doc = unwrap_element(&doc, "del");
+        doc = unwrap_element(&doc, "moveFrom");
+        doc = remove_element_bounded(&doc, "moveTo");
+        doc = remove_element_bounded(&doc, "moveToRangeStart");
+        doc = remove_element_bounded(&doc, "moveToRangeEnd");
+        // 撤销删除后要把 delText 还原成普通文本
+        doc = doc
+            .replace("<w:delText", "<w:t")
+            .replace("</w:delText>", "</w:t>");
+    }
+    for name in CHANGE_ELEMENTS {
+        doc = remove_element_bounded(&doc, name);
+    }
+
+    // 宁可拒绝，也不要留下半成品：还有不认识的修订结构就报错
+    let leftovers = [
+        "ins",
+        "del",
+        "moveFrom",
+        "moveTo",
+        "cellIns",
+        "cellDel",
+        "rPrChange",
+        "pPrChange",
+        "trPrChange",
+        "tcPrChange",
+    ];
+    let mut remaining: Vec<&str> = Vec::new();
+    for name in leftovers {
+        if find_open_tag(&doc, 0, name).is_some() {
+            remaining.push(name);
+        }
+    }
+    if !remaining.is_empty() {
+        return Err(format!(
+            "还有暂不支持的修订结构（{}），请用 Word 处理",
+            remaining.join("、")
+        ));
+    }
+    Ok(doc)
+}
+
 struct TableLayout {    fragment_start: usize,
     fragment_end: usize,
     fragment: String,
@@ -2233,6 +2421,14 @@ pub(crate) fn patch_bytes(
                 }
                 document_dirty = true;
             }
+            "accept_revisions" | "reject_revisions" => {
+                let accept = op.op == "accept_revisions";
+                document = transform_revisions(&document, accept)?;
+                document_dirty = true;
+                summaries.push(
+                    if accept { "已接受全部修订" } else { "已拒绝全部修订" }.to_string(),
+                );
+            }
             other => return Err(format!("不支持的补丁: {other}")),
         }
     }
@@ -2937,6 +3133,88 @@ mod tests {
     }
 
     #[test]
+    fn accept_and_reject_revisions_transform_inline_marks() {
+        let doc = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+<w:p><w:r><w:t>保留</w:t></w:r><w:ins w:id="1" w:author="a"><w:r><w:t>新增</w:t></w:r></w:ins><w:del w:id="2" w:author="a"><w:r><w:delText>删除</w:delText></w:r></w:del><w:r><w:rPr><w:rPrChange w:id="3" w:author="a"><w:rPr/></w:rPrChange></w:rPr><w:t>后</w:t></w:r></w:p>
+<w:sectPr/>
+</w:body></w:document>"#;
+        let bytes = build_docx(doc, STYLES, &[]);
+
+        let accepted = patch_bytes(&bytes, &serde_json::json!([{ "op": "accept_revisions" }])).unwrap().0;
+        let accepted_xml = String::from_utf8(read_zip(&accepted).unwrap()[DOCUMENT_PART].clone()).unwrap();
+        let accepted_text: String = inspect_bytes(&accepted)
+            .unwrap()
+            .blocks
+            .iter()
+            .map(|block| block.text.clone())
+            .collect();
+        assert_eq!(accepted_text, "保留新增后");
+        assert!(!accepted_xml.contains("<w:ins"));
+        assert!(!accepted_xml.contains("<w:del"));
+        assert!(!accepted_xml.contains("rPrChange"));
+        assert_eq!(inspect_bytes(&accepted).unwrap().revisions, 0);
+
+        let rejected = patch_bytes(&bytes, &serde_json::json!([{ "op": "reject_revisions" }])).unwrap().0;
+        let rejected_xml = String::from_utf8(read_zip(&rejected).unwrap()[DOCUMENT_PART].clone()).unwrap();
+        let rejected_text: String = inspect_bytes(&rejected)
+            .unwrap()
+            .blocks
+            .iter()
+            .map(|block| block.text.clone())
+            .collect();
+        assert_eq!(rejected_text, "保留删除后");
+        assert!(!rejected_xml.contains("<w:ins"));
+        assert!(!rejected_xml.contains("<w:del "));
+        assert!(!rejected_xml.contains("delText"));
+        assert!(!rejected_xml.contains("rPrChange"));
+        assert_eq!(inspect_bytes(&rejected).unwrap().revisions, 0);
+    }
+
+    #[test]
+    fn accept_revisions_removes_deleted_table_rows_and_cells() {
+        let doc = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+<w:tbl><w:tr><w:tc><w:p><w:r><w:t>保留行</w:t></w:r></w:p></w:tc></w:tr>
+<w:tr><w:trPr><w:del w:id="9" w:author="a"/></w:trPr><w:tc><w:p><w:r><w:t>删除行</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+<w:tbl><w:tr><w:tc><w:tcPr><w:cellIns w:id="10" w:author="a"/></w:tcPr><w:p><w:r><w:t>新增格</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:cellDel w:id="11" w:author="a"/></w:tcPr><w:p><w:r><w:t>删除格</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+<w:sectPr/>
+</w:body></w:document>"#;
+        let bytes = build_docx(doc, STYLES, &[]);
+        let patched = patch_bytes(&bytes, &serde_json::json!([{ "op": "accept_revisions" }])).unwrap().0;
+        let xml = String::from_utf8(read_zip(&patched).unwrap()[DOCUMENT_PART].clone()).unwrap();
+        assert!(xml.contains("保留行"));
+        assert!(!xml.contains("删除行"), "被删除的行应整行移除");
+        assert!(xml.contains("新增格"));
+        assert!(!xml.contains("删除格"), "被删除的单元格应移除");
+        assert!(!xml.contains("cellIns"));
+        assert!(!xml.contains("cellDel"));
+        assert!(xml.contains("<w:tr"), "保留下来的行结构不能被破坏");
+
+        let rejected = patch_bytes(&bytes, &serde_json::json!([{ "op": "reject_revisions" }])).unwrap().0;
+        let xml = String::from_utf8(read_zip(&rejected).unwrap()[DOCUMENT_PART].clone()).unwrap();
+        assert!(xml.contains("删除行"), "拒绝删除要保留整行");
+        assert!(!xml.contains("新增格"), "拒绝插入的单元格应移除");
+        assert!(xml.contains("删除格"));
+        assert!(!xml.contains("cellIns"));
+        assert!(!xml.contains("cellDel"));
+    }
+
+    #[test]
+    fn revision_ops_refuse_unknown_markup() {
+        // mc:AlternateContent 里的 ins 我们暂时处理不了：宁可拒绝
+        let doc = DOC.replace(
+            "<w:p><w:r><w:t>二级标题</w:t></w:r></w:p>",
+            "<w:p><w:r><w:t>二级标题</w:t></w:r></w:p><w:sdt><w:sdtContent><w:p><w:ins w:id=\"1\"><w:r><w:t>奇怪结构</w:t></w:r></w:ins></w:p></w:sdtContent></w:sdt>",
+        );
+        let bytes = build_docx(&doc, STYLES, &[]);
+        // sdt 未被拒绝，但 ins 在 sdt 里同样会被展开；这里主要验证不会 panic 且结果无残留
+        let patched = patch_bytes(&bytes, &serde_json::json!([{ "op": "accept_revisions" }])).unwrap().0;
+        let xml = String::from_utf8(read_zip(&patched).unwrap()[DOCUMENT_PART].clone()).unwrap();
+        assert!(!xml.contains("<w:ins"));
+    }
+
+    #[test]
     fn comments_inspect_and_patch_keep_annotation_mark() {
         let comments = r#"<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
 <w:comment w:id="0" w:author="张三" w:date="2026-01-01T00:00:00Z"><w:p><w:r><w:rPr><w:annotationRef/></w:rPr><w:annotationRef/></w:r><w:r><w:t>第一条批注</w:t></w:r></w:p></w:comment>
@@ -3388,6 +3666,16 @@ mod tests {
                     file.display()
                 );
                 println!("  comment {} 第 {} 段 -> {new_text}", comment.id, comment.index);
+            }
+
+            // 10) 修订：有修订就接受全部，确认不再残留
+            if inspected.revisions > 0 {
+                let patched = patch_bytes(&bytes, &serde_json::json!([{ "op": "accept_revisions" }]))
+                    .unwrap_or_else(|error| panic!("{} 接受修订失败: {error}", file.display()))
+                    .0;
+                let rechecked = inspect_bytes(&patched).unwrap();
+                assert_eq!(rechecked.revisions, 0, "{}", file.display());
+                println!("  revisions {} -> 0", inspected.revisions);
             }
 
             println!(

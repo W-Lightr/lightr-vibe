@@ -73,6 +73,20 @@ const positionOptions = [
   { label: '后', value: 'after' },
 ]
 
+// ---------- 修订 ----------
+function addRevisionOp(accept: boolean): void {
+  const count = inspected.value?.revisions ?? 0
+  if (!count) {
+    errorText.value = '该文档没有修订'
+    return
+  }
+  stage(
+    { op: accept ? 'accept_revisions' : 'reject_revisions' },
+    `${accept ? '接受' : '拒绝'}全部修订（${count} 处）`,
+  )
+  errorText.value = ''
+}
+
 // ---------- 页眉 / 页脚 ----------
 const headerParagraphs = computed(() => inspected.value?.headerParagraphs ?? [])
 const footerParagraphs = computed(() => inspected.value?.footerParagraphs ?? [])
@@ -580,6 +594,29 @@ function close(): void {
             <Wand2 class="h-3.5 w-3.5" />
             加入改动
           </button>
+        </div>
+
+        <div v-if="inspected.revisions" class="grid gap-2 rounded-lg border border-line bg-white p-3">
+          <p class="text-caption font-medium text-neutral-700">修订（{{ inspected.revisions }} 处）</p>
+          <div class="flex flex-wrap gap-2">
+            <button
+              class="cursor-pointer rounded-lg border border-line bg-white px-2.5 py-1 text-caption text-neutral-700 transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:text-neutral-300"
+              :disabled="applying"
+              @click="addRevisionOp(true)"
+            >
+              接受全部修订
+            </button>
+            <button
+              class="cursor-pointer rounded-lg border border-line bg-white px-2.5 py-1 text-caption text-neutral-700 transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:text-neutral-300"
+              :disabled="applying"
+              @click="addRevisionOp(false)"
+            >
+              拒绝全部修订
+            </button>
+          </div>
+          <p class="text-micro text-neutral-400">
+            接受会保留新增内容、删掉被删内容；拒绝反之。会重写 document.xml，建议单独应用（不要和按块下标的改动一起排队）。
+          </p>
         </div>
 
         <div

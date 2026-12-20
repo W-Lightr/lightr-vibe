@@ -105,6 +105,8 @@ export interface OoxmlFormatOp {
     | 'set_part_text'
     | 'set_note_text'
     | 'replace_image'
+    | 'accept_revisions'
+    | 'reject_revisions'
   styleId?: string
   index?: number
   font?: string

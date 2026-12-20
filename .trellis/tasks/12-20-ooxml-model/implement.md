@@ -62,6 +62,9 @@
       位置/尺寸/环绕方式保留，其它 part 字节不变
 - [x] 批注文字补丁（`set_note_text` + `noteKind: comment`）：`inspect` 返回 `commentParagraphs`
       （id/作者/段下标/文本），保留 `<w:annotationRef/>`、作者与日期；正文里的批注范围标记不动
+- [x] 修订接受/拒绝（`accept_revisions` / `reject_revisions`）：内联 ins/del、`*Change` 属性、
+      被删行/单元格（trPr del、tcPr cellDel）都处理；拒绝时 `delText` 还原为 `t`；
+      有处理不了的修订结构会明确拒绝，避免留下半成品
 - [ ] 草稿存“原文件 + 补丁栈”（当前仍存完整 Tiptap JSON；补丁栈需先做撤销/崩溃恢复设计）
 - [ ] 批注、修订、域、比较红line
 - [x] 真实文档回归：`pnpm test:ooxml`（默认扫 `Downloads`，最多 20 份）

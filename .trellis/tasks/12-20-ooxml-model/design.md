@@ -96,9 +96,19 @@ Word 的字体优先级：**直接格式 > 样式 > docDefaults**，并可能被
 - 段落里的 `<w:annotationRef/>` 与脚注 `footnoteRef` 同一处理：标记 run 原样保留，新文字放在其后。
 - 作者/日期属性、正文里的 `commentRangeStart/End` 都不动；只替换 `word/comments.xml`。
 
+## 修订接受 / 拒绝（阶段八）
+
+- 纯字节删除/去标签，不重排 XML：`remove_element_bounded` / `unwrap_element`（同名元素按深度配对，
+  避免嵌套表格的 `w:tr`/`w:tc` 被截断）、`remove_marked_elements`（行级 `trPr/del`、单元格级 `tcPr/cellDel`）。
+- 接受：删 `w:del` 子树、去 `w:ins`/`w:moveTo` 标签、删 `w:moveFrom`、删被删行/单元格；
+  拒绝：删 `w:ins` 子树、去 `w:del` 标签、`delText → t` 还原文本、删新增行/单元格。
+- 两种模式都清掉 `*Change`（rPrChange/pPrChange/tblPrChange…）属性变更记录。
+- 收尾检查：如果还有 `ins/del/moveFrom/moveTo/*Change/cellIns/cellDel` 残留就报错拒绝，
+  宁可让用户用 Word，也不产出半成品。
+- UI 在「修订」面板里两个按钮并入待应用队列；因为会改变段落顺序，提示单独应用。
+
 ## 后续阶段
 
 1. 打开时用 inspect 结果初始化视图（blockId/styleId/directFormat），替换旧 import。
 2. 保存走 patch（原文件 + 改动记录），草稿 schema v2。
-3. 批注作者/日期编辑、图片插入删除、补丁栈草稿。
-4. 批注、修订、域、比较红line（可复用 docx-engine 或 GenOffice CLI）。
+3. 批注作者/日期编辑、图片插入删除、补丁栈草稿。4. 批注、修订、域、比较红line（可复用 docx-engine 或 GenOffice CLI）。
