@@ -60,6 +60,8 @@
 - [x] 图片替换（`replace_image`）：`inspect` 列出 `word/media/*`（part/大小/扩展名），
       按 part 整体替换图片字节；校验扩展名与文件签名（png/jpg/gif/bmp/tiff/svg/webp）一致，
       位置/尺寸/环绕方式保留，其它 part 字节不变
+- [x] 批注文字补丁（`set_note_text` + `noteKind: comment`）：`inspect` 返回 `commentParagraphs`
+      （id/作者/段下标/文本），保留 `<w:annotationRef/>`、作者与日期；正文里的批注范围标记不动
 - [ ] 草稿存“原文件 + 补丁栈”（当前仍存完整 Tiptap JSON；补丁栈需先做撤销/崩溃恢复设计）
 - [ ] 批注、修订、域、比较红line
 - [x] 真实文档回归：`pnpm test:ooxml`（默认扫 `Downloads`，最多 20 份）

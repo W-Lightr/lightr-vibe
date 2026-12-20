@@ -5,7 +5,7 @@ import { computed, ref, watch } from 'vue'
 import { NModal, useMessage } from 'naive-ui'
 import { FileText, LoaderCircle, Trash2, Wand2 } from 'lucide-vue-next'
 import AppSelect from '../../../components/AppSelect.vue'
-import { officeOoxml, type OoxmlFormatOp, type OoxmlImage, type OoxmlInspect, type OoxmlNoteParagraph, type OoxmlPartParagraph } from '../../../services/officeOoxml'
+import { officeOoxml, type OoxmlCommentParagraph, type OoxmlFormatOp, type OoxmlImage, type OoxmlInspect, type OoxmlNoteParagraph, type OoxmlPartParagraph } from '../../../services/officeOoxml'
 
 const props = defineProps<{ open: boolean }>()
 const emit = defineEmits<{ close: [] }>()
@@ -149,6 +149,52 @@ function addNoteText(): void {
   errorText.value = ''
 }
 
+// ---------- 批注 ----------
+const commentParagraphs = computed(() => inspected.value?.commentParagraphs ?? [])
+const commentKey = ref('')
+const commentText = ref('')
+
+function commentOptions(list: OoxmlCommentParagraph[]): Array<{ label: string; value: string }> {
+  return list.map((item) => ({
+    label: `批注 ${item.id}${item.author ? ` · ${item.author}` : ''} · 第 ${item.index + 1} 段 · ${
+      item.text.trim().slice(0, 16) || '（空）'
+    }`,
+    value: `${item.id}#${item.index}`,
+  }))
+}
+
+function findComment(key: string): OoxmlCommentParagraph | null {
+  const [id, index] = key.split('#')
+  const parsed = Number.parseInt(index ?? '', 10)
+  return commentParagraphs.value.find(
+    (item) => item.id === id && item.index === parsed,
+  ) ?? null
+}
+
+watch([commentKey, commentParagraphs], () => {
+  commentText.value = findComment(commentKey.value)?.text ?? ''
+})
+
+function addCommentText(): void {
+  const target = findComment(commentKey.value)
+  if (!target) {
+    errorText.value = '请先选择要修改的批注段落'
+    return
+  }
+  const preview = commentText.value.replace(/\s+/g, ' ').slice(0, 20)
+  stage(
+    {
+      op: 'set_note_text',
+      noteKind: 'comment',
+      noteId: target.id,
+      index: target.index,
+      text: commentText.value,
+    },
+    `批注 ${target.id}：第 ${target.index + 1} 段 → ${preview || '（空）'}`,
+  )
+  errorText.value = ''
+}
+
 // ---------- 图片 ----------
 const images = computed(() => inspected.value?.images ?? [])
 
@@ -228,6 +274,8 @@ watch(
     footerText.value = ''
     noteKey.value = ''
     noteText.value = ''
+    commentKey.value = ''
+    commentText.value = ''
     position.value = 'after'
     pending.value = []
     report.value = null
@@ -252,6 +300,7 @@ async function pick(): Promise<void> {
     headerKey.value = partOptions(headerParagraphs.value)[0]?.value ?? ''
     footerKey.value = partOptions(footerParagraphs.value)[0]?.value ?? ''
     noteKey.value = noteOptions(notes.value)[0]?.value ?? ''
+    commentKey.value = commentOptions(commentParagraphs.value)[0]?.value ?? ''
   } catch (error) {
     errorText.value = error instanceof Error ? error.message : String(error)
   } finally {
@@ -629,6 +678,39 @@ function close(): void {
           </div>
           <p class="text-micro text-neutral-400">
             只替换选中段落的文字；脚注编号标记（footnoteRef）、脚注里的表格与格式原样保留。
+          </p>
+        </div>
+
+        <div v-if="commentParagraphs.length" class="grid gap-2 rounded-lg border border-line bg-white p-3">
+          <p class="text-caption font-medium text-neutral-700">批注</p>
+          <label class="grid gap-1 text-caption text-neutral-500">
+            批注段落
+            <AppSelect
+              block
+              :model-value="commentKey"
+              :options="commentOptions(commentParagraphs)"
+              aria-label="要修改的批注段落"
+              @update:model-value="(value: string | number) => (commentKey = String(value))"
+            />
+          </label>
+          <div class="flex items-end gap-2">
+            <label class="grid flex-1 gap-1 text-caption text-neutral-500">
+              批注文字
+              <input
+                v-model="commentText"
+                class="field-focus h-8 rounded-lg border border-line px-2.5 text-body-sm text-neutral-800 outline-none"
+              />
+            </label>
+            <button
+              class="h-8 cursor-pointer rounded-lg border border-line bg-white px-2.5 text-caption text-neutral-700 transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:text-neutral-300"
+              :disabled="applying || !commentKey"
+              @click="addCommentText"
+            >
+              加入改动
+            </button>
+          </div>
+          <p class="text-micro text-neutral-400">
+            只替换批注文字，作者、日期和正文里的批注范围标记原样保留。
           </p>
         </div>
 

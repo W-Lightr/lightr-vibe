@@ -89,9 +89,16 @@ Word 的字体优先级：**直接格式 > 样式 > docDefaults**，并可能被
   防止“把 jpg 改名成 png”导致 Word 打不开。
 - 只替换媒体 part，`document.xml` 里的 drawing/relationship 不动，所以位置、尺寸、环绕方式都保留。
 
+## 批注文字（阶段七）
+
+- `inspect` 返回 `commentParagraphs`：`id + 作者 + 段下标 + 文本`（`word/comments.xml`）。
+- `set_note_text` 扩展 `noteKind: comment`，复用脚注那套元素定位与段落补丁，id 从 0 开始。
+- 段落里的 `<w:annotationRef/>` 与脚注 `footnoteRef` 同一处理：标记 run 原样保留，新文字放在其后。
+- 作者/日期属性、正文里的 `commentRangeStart/End` 都不动；只替换 `word/comments.xml`。
+
 ## 后续阶段
 
 1. 打开时用 inspect 结果初始化视图（blockId/styleId/directFormat），替换旧 import。
 2. 保存走 patch（原文件 + 改动记录），草稿 schema v2。
-3. 批注文字 / 图片插入删除 / 补丁栈草稿。
+3. 批注作者/日期编辑、图片插入删除、补丁栈草稿。
 4. 批注、修订、域、比较红line（可复用 docx-engine 或 GenOffice CLI）。

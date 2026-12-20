@@ -96,7 +96,11 @@ export function annotateContentWithOoxml(
     preserved.push('页脚')
     if (inspect.footerParagraphs.length) editable.push('页脚')
   }
-  if (inspect.comments > 0) preserved.push(`${inspect.comments} 条批注`)
+  if (inspect.comments > 0) {
+    const label = `${inspect.comments} 条批注`
+    if (inspect.commentParagraphs?.length) editable.push(label)
+    else preserved.push(label)
+  }
   if (inspect.revisions > 0) preserved.push(`${inspect.revisions} 处修订`)
   if (inspect.notes?.length) {
     preserved.push('脚注/尾注')

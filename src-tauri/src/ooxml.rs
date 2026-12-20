@@ -82,6 +82,15 @@ pub(crate) struct NoteParagraph {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub(crate) struct CommentParagraph {
+    pub id: String,
+    pub author: Option<String>,
+    pub index: usize,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct ImagePart {
     /// part 名，例如 word/media/image1.png
     pub part: String,
@@ -107,6 +116,8 @@ pub(crate) struct InspectResult {
     pub footer_paragraphs: Vec<PartParagraph>,
     /// 脚注/尾注段落（只列正文实际引用的脚注，跳过 -1/0 分隔符）
     pub notes: Vec<NoteParagraph>,
+    /// 批注段落（word/comments.xml）
+    pub comment_paragraphs: Vec<CommentParagraph>,
     /// 包内图片（word/media/*），可直接整体替换
     pub images: Vec<ImagePart>,
     /// 解析时跳过的 part（原样保留，不在本阶段编辑）
@@ -673,6 +684,32 @@ pub(crate) fn inspect_bytes(bytes: &[u8]) -> Result<InspectResult, String> {
         }
     }
 
+    // 批注：逐条列出注释里的段落（author 用于 UI 区分）
+    let mut comment_paragraphs = Vec::new();
+    if let Some(raw) = parts.get("word/comments.xml") {
+        let xml = String::from_utf8_lossy(raw).into_owned();
+        for (id, start, end) in note_elements(&xml, "comment") {
+            let tag_end = xml[start..].find('>').map(|value| start + value).unwrap_or(start);
+            let author = xml[start..tag_end]
+                .split("w:author=\"")
+                .nth(1)
+                .and_then(|rest| rest.split('"').next())
+                .map(|value| value.to_string());
+            let slice = &xml[start..end];
+            for (index, range) in root_block_ranges(slice, b"comment").iter().enumerate() {
+                if range.kind != "paragraph" {
+                    continue;
+                }
+                comment_paragraphs.push(CommentParagraph {
+                    id: id.clone(),
+                    author: author.clone(),
+                    index,
+                    text: parse_paragraph(&slice[range.start..range.end]).text,
+                });
+            }
+        }
+    }
+
     let mut images: Vec<ImagePart> = parts
         .keys()
         .filter(|name| name.starts_with("word/media/"))
@@ -701,6 +738,7 @@ pub(crate) fn inspect_bytes(bytes: &[u8]) -> Result<InspectResult, String> {
         header_paragraphs,
         footer_paragraphs,
         notes,
+        comment_paragraphs,
         images,
         preserved_parts,
     })
@@ -1046,9 +1084,13 @@ fn patch_paragraph_fragment(
         ));
     }
 
-    // 脚注/尾注段落里的 <w:footnoteRef/> / <w:endnoteRef/> 是编号标记，必须原样保留，
-    // 否则补丁后脚注编号会消失；文字 run 才是要被替换的。
-    let is_marker = |run: &str| run.contains("<w:footnoteRef") || run.contains("<w:endnoteRef");
+    // 脚注/尾注/批注里的编号或引用标记必须原样保留，
+    // 否则补丁后编号会消失（脚注 footnoteRef、尾注 endnoteRef、批注 annotationRef）。
+    let is_marker = |run: &str| {
+        run.contains("<w:footnoteRef")
+            || run.contains("<w:endnoteRef")
+            || run.contains("<w:annotationRef")
+    };
     let marker_runs: Vec<(usize, usize)> = run_ranges
         .iter()
         .copied()
@@ -1802,16 +1844,21 @@ fn split_table_cell(
     ))
 }
 
-/// 改脚注/尾注里某一段的文字：保留编号标记（footnoteRef/endnoteRef）和其它内容。
+/// 改脚注/尾注/批注里某一段的文字：保留标记 run 和其它内容。
 fn patch_note_text(
     xml: &str,
     element: &str,
     note_id: &str,
     index: usize,
     text: &str,
+    min_id: i64,
 ) -> Result<String, String> {
-    if note_id.parse::<i64>().map(|value| value < 1).unwrap_or(true) {
-        return Err(format!("不能修改分隔符或不存在的 note id: {note_id}"));
+    let valid_id = note_id
+        .parse::<i64>()
+        .map(|value| value >= min_id)
+        .unwrap_or(false);
+    if !valid_id {
+        return Err(format!("不能修改分隔符或不存在的 {element} id: {note_id}"));
     }
     for (id, start, end) in note_elements(xml, element) {
         if id != note_id {
@@ -2099,11 +2146,14 @@ pub(crate) fn patch_bytes(
                 let note_id = op.note_id.as_deref().ok_or("set_note_text 需要 noteId")?;
                 let index = op.index.ok_or("set_note_text 需要 index")?;
                 let text = op.text.as_deref().ok_or("set_note_text 需要 text")?;
-                let (part, element) = match kind {
-                    "footnote" => ("word/footnotes.xml", "footnote"),
-                    "endnote" => ("word/endnotes.xml", "endnote"),
+                let (part, element, min_id) = match kind {
+                    "footnote" => ("word/footnotes.xml", "footnote", 1),
+                    "endnote" => ("word/endnotes.xml", "endnote", 1),
+                    "comment" => ("word/comments.xml", "comment", 0),
                     other => {
-                        return Err(format!("noteKind 只能是 footnote 或 endnote（收到 {other}）"))
+                        return Err(format!(
+                            "noteKind 只能是 footnote / endnote / comment（收到 {other}）"
+                        ))
                     }
                 };
                 let xml = match part_docs.get(part) {
@@ -2115,7 +2165,7 @@ pub(crate) fn patch_bytes(
                         String::from_utf8_lossy(raw).into_owned()
                     }
                 };
-                let patched = patch_note_text(&xml, element, note_id, index, text)?;
+                let patched = patch_note_text(&xml, element, note_id, index, text, min_id)?;
                 part_docs.insert(part.to_string(), patched);
                 part_dirty.insert(part.to_string());
                 summaries.push(format!("{element} {note_id}：第 {index} 段文本已更新"));
@@ -2887,6 +2937,49 @@ mod tests {
     }
 
     #[test]
+    fn comments_inspect_and_patch_keep_annotation_mark() {
+        let comments = r#"<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+<w:comment w:id="0" w:author="张三" w:date="2026-01-01T00:00:00Z"><w:p><w:r><w:rPr><w:annotationRef/></w:rPr><w:annotationRef/></w:r><w:r><w:t>第一条批注</w:t></w:r></w:p></w:comment>
+<w:comment w:id="1" w:author="李四"><w:p><w:r><w:t>第二条批注</w:t></w:r></w:p><w:p><w:r><w:t>第二段</w:t></w:r></w:p></w:comment>
+</w:comments>"#;
+        let bytes = build_docx(RICH_DOC, STYLES, &[("word/comments.xml", comments)]);
+        let inspected = inspect_bytes(&bytes).unwrap();
+        assert_eq!(inspected.comments, 2);
+        assert_eq!(inspected.comment_paragraphs.len(), 3);
+        let first = &inspected.comment_paragraphs[0];
+        assert_eq!(first.id, "0");
+        assert_eq!(first.author.as_deref(), Some("张三"));
+        assert_eq!(first.text, "第一条批注");
+
+        let ops = serde_json::json!([
+            { "op": "set_note_text", "noteKind": "comment", "noteId": "0", "index": 0, "text": "改过的批注" }
+        ]);
+        let (patched, _, changed) = patch_bytes(&bytes, &ops).unwrap();
+        assert_eq!(changed, vec!["word/comments.xml".to_string()]);
+        let after = read_zip(&patched).unwrap();
+        let xml = String::from_utf8(after["word/comments.xml"].clone()).unwrap();
+        assert!(xml.contains("<w:annotationRef/>"), "批注引用标记要保留");
+        assert!(xml.contains("改过的批注"));
+        assert!(!xml.contains("第一条批注"));
+        assert!(xml.contains("第二条批注"), "其它批注不能被改");
+        assert!(xml.contains("w:author=\"张三\""), "作者信息保留");
+        let before = read_zip(&bytes).unwrap();
+        assert_eq!(after.get(DOCUMENT_PART), before.get(DOCUMENT_PART));
+
+        let rechecked = inspect_bytes(&patched).unwrap();
+        assert_eq!(rechecked.comment_paragraphs[0].text, "改过的批注");
+        assert_eq!(rechecked.comment_paragraphs[1].text, "第二条批注");
+
+        // 第二段越界、批注 id 不存在都要拒绝
+        for bad in [
+            serde_json::json!([{ "op": "set_note_text", "noteKind": "comment", "noteId": "0", "index": 3, "text": "x" }]),
+            serde_json::json!([{ "op": "set_note_text", "noteKind": "comment", "noteId": "9", "index": 0, "text": "x" }]),
+        ] {
+            assert!(patch_bytes(&bytes, &bad).is_err(), "应当拒绝: {bad}");
+        }
+    }
+
+    #[test]
     fn inspect_reports_headers_comments_and_preserved_parts() {
         let result = inspect_bytes(&rich_docx()).unwrap();
         assert!(result.has_header);
@@ -3265,6 +3358,36 @@ mod tests {
                     }
                     println!("  image {} -> {} 字节", image.part, sample.len());
                 }
+            }
+
+            // 9) 批注文字：只改 comments part
+            if let Some(comment) = inspected.comment_paragraphs.first() {
+                let new_text = "Lightr 批注补丁";
+                let ops = serde_json::json!([{
+                    "op": "set_note_text",
+                    "noteKind": "comment",
+                    "noteId": comment.id,
+                    "index": comment.index,
+                    "text": new_text
+                }]);
+                let (patched, _, changed) = patch_bytes(&bytes, &ops)
+                    .unwrap_or_else(|error| panic!("{} 批注补丁失败: {error}", file.display()));
+                assert_eq!(changed, vec!["word/comments.xml".to_string()], "{}", file.display());
+                let rechecked = inspect_bytes(&patched).unwrap();
+                let updated = rechecked
+                    .comment_paragraphs
+                    .iter()
+                    .find(|item| item.id == comment.id && item.index == comment.index)
+                    .expect("补丁后批注段落消失");
+                assert_eq!(updated.text, new_text, "{}", file.display());
+                let patched_parts = read_zip(&patched).unwrap();
+                assert_eq!(
+                    patched_parts.get(DOCUMENT_PART),
+                    before.get(DOCUMENT_PART),
+                    "{} 正文被改写",
+                    file.display()
+                );
+                println!("  comment {} 第 {} 段 -> {new_text}", comment.id, comment.index);
             }
 
             println!(

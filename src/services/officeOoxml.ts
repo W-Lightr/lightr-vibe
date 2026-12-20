@@ -37,6 +37,14 @@ export interface OoxmlImage {
   extension: string
 }
 
+/** 批注段落（可直接改文字） */
+export interface OoxmlCommentParagraph {
+  id: string
+  author: string | null
+  index: number
+  text: string
+}
+
 /** 脚注/尾注段落（可直接改文字） */
 export interface OoxmlNoteParagraph {
   kind: 'footnote' | 'endnote' | string
@@ -69,6 +77,8 @@ export interface OoxmlInspect {
   footerParagraphs: OoxmlPartParagraph[]
   /** 脚注/尾注段落（不含分隔符） */
   notes: OoxmlNoteParagraph[]
+  /** 批注段落（word/comments.xml） */
+  commentParagraphs: OoxmlCommentParagraph[]
   /** 包内图片（word/media/*） */
   images: OoxmlImage[]
   preservedParts: string[]
@@ -111,8 +121,8 @@ export interface OoxmlFormatOp {
   position?: 'before' | 'after'
   /** set_part_text：页眉/页脚 part 名 */
   part?: string
-  /** set_note_text：footnote | endnote */
-  noteKind?: 'footnote' | 'endnote'
+  /** set_note_text：footnote | endnote | comment */
+  noteKind?: 'footnote' | 'endnote' | 'comment'
   /** set_note_text：Word 脚注 id */
   noteId?: string
   /** replace_image：新图片的 base64（与 part 扩展名一致） */
