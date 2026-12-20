@@ -590,6 +590,7 @@ struct PatchOp {
     index: Option<usize>,
     font: Option<String>,
     size_pt: Option<f32>,
+    text: Option<String>,
     /// set_style_font：是否同时刷新使用该样式的段落中已有的直接格式（默认 true）。
     /// Word 里“直接格式”优先于样式，只改 styles.xml 对已排版的文档不会生效。
     include_direct: Option<bool>,
@@ -699,6 +700,132 @@ fn patch_style_xml(
         &xml[..style_start],
         patched_style,
         &xml[style_end..]
+    ))
+}
+
+/// 文本 → OOXML run 内容（tab → w:tab，换行 → w:br，保留空格）。
+fn text_run_content(text: &str) -> String {
+    let mut out = String::new();
+    for (line_index, line) in text.split('\n').enumerate() {
+        if line_index > 0 {
+            out.push_str("<w:br/>");
+        }
+        for (part_index, part) in line.split('\t').enumerate() {
+            if part_index > 0 {
+                out.push_str("<w:tab/>");
+            }
+            if !part.is_empty() {
+                out.push_str(&format!(
+                    "<w:t xml:space=\"preserve\">{}</w:t>",
+                    xml_escape(part)
+                ));
+            }
+        }
+    }
+    if out.is_empty() {
+        out.push_str("<w:t xml:space=\"preserve\"></w:t>");
+    }
+    out
+}
+
+/// run 的 rPr 片段（没有则空串），用于判断多个 run 是否同格式。
+fn run_rpr(run: &str) -> &str {
+    match run.find("<w:rPr>") {
+        Some(start) => match run[start..].find("</w:rPr>") {
+            Some(end) => &run[start..start + end + "</w:rPr>".len()],
+            None => "",
+        },
+        None => "",
+    }
+}
+
+/// 单个顶层段落改文本：保留段落属性与 run 格式；多 run 不同格式/域/超链接时拒绝。
+fn patch_paragraph_text(xml: &str, index: usize, text: &str) -> Result<String, String> {
+    let ranges = body_block_ranges(xml);
+    let paragraph = ranges
+        .get(index)
+        .ok_or_else(|| format!("块索引越界: {index}"))?;
+    if paragraph.kind != "paragraph" {
+        return Err(format!(
+            "块索引 {index} 不是段落（是 {}），set_paragraph_text 只能改段落/标题",
+            paragraph.kind
+        ));
+    }
+    let fragment = &xml[paragraph.start..paragraph.end];
+    if fragment.contains("<w:hyperlink")
+        || fragment.contains("<w:fldSimple")
+        || fragment.contains("<w:sdt")
+        || fragment.contains("<w:ins ")
+        || fragment.contains("<w:del ")
+    {
+        return Err(format!(
+            "第 {index} 块包含超链接/域/内容控件/修订，暂不支持文本补丁；请改用「导出 Word」"
+        ));
+    }
+
+    // 收集直接子级 run 范围
+    let mut run_ranges: Vec<(usize, usize)> = Vec::new();
+    let mut cursor = 0;
+    while let Some(offset) = fragment[cursor..].find("<w:r") {
+        let start = cursor + offset;
+        let after = &fragment[start..];
+        let is_run_tag = after.starts_with("<w:r>") || after.starts_with("<w:r ");
+        if !is_run_tag {
+            cursor = start + 4;
+            continue;
+        }
+        let Some(close_offset) = fragment[start..].find("</w:r>") else {
+            break;
+        };
+        let end = start + close_offset + "</w:r>".len();
+        run_ranges.push((start, end));
+        cursor = end;
+    }
+
+    let new_content = text_run_content(text);
+    let patched = if run_ranges.is_empty() {
+        // 空段落：在 </w:p> 前插入一个 run
+        let insert = fragment.len() - "</w:p>".len();
+        format!(
+            "{}{}{}",
+            &fragment[..insert],
+            format!("<w:r>{new_content}</w:r>"),
+            &fragment[insert..]
+        )
+    } else {
+        // 多个 run 必须是同一套 rPr，否则无法无损合并
+        let signature = run_rpr(&fragment[run_ranges[0].0..run_ranges[0].1]);
+        for (start, end) in run_ranges.iter().skip(1) {
+            if run_rpr(&fragment[*start..*end]) != signature {
+                return Err(format!(
+                    "第 {index} 块含多种 run 格式，暂不支持整段文本补丁；请改用「导出 Word」"
+                ));
+            }
+        }
+        let (first_start, first_end) = run_ranges[0];
+        let first_run = &fragment[first_start..first_end];
+        let open_end = first_run.find('>').map(|value| value + 1).unwrap_or(3);
+        let open_tag = &first_run[..open_end];
+        let new_run = format!("{open_tag}{signature}{new_content}</w:r>");
+
+        let mut out = String::new();
+        let mut position = 0;
+        for (run_index, (start, end)) in run_ranges.iter().enumerate() {
+            out.push_str(&fragment[position..*start]);
+            if run_index == 0 {
+                out.push_str(&new_run);
+            }
+            position = *end;
+        }
+        out.push_str(&fragment[position..]);
+        out
+    };
+
+    Ok(format!(
+        "{}{}{}",
+        &xml[..paragraph.start],
+        patched,
+        &xml[paragraph.end..]
     ))
 }
 
@@ -878,6 +1005,13 @@ pub(crate) fn patch_bytes(
                     op.size_pt.map(|size| format!(" {size}pt")).unwrap_or_default()
                 ));
             }
+            "set_paragraph_text" => {
+                let index = op.index.ok_or("set_paragraph_text 需要 index")?;
+                let text = op.text.as_deref().ok_or("set_paragraph_text 需要 text")?;
+                document = patch_paragraph_text(&document, index, text)?;
+                document_dirty = true;
+                summaries.push(format!("第 {index} 段文本已更新"));
+            }
             other => return Err(format!("不支持的补丁: {other}")),
         }
     }
@@ -1026,6 +1160,43 @@ mod tests {
     fn unknown_op_is_rejected() {
         let bytes = build_docx(DOC, STYLES, &[]);
         let ops = serde_json::json!([{ "op": "nope" }]);
+        assert!(patch_bytes(&bytes, &ops).is_err());
+    }
+
+    #[test]
+    fn patch_paragraph_text_keeps_run_format_and_drops_extra_runs() {
+        let bytes = build_docx(DOC, STYLES, &[]);
+        let ops = serde_json::json!([
+            { "op": "set_paragraph_text", "index": 1, "text": "新的正文\n第二行" }
+        ]);
+        let (patched, _, _) = patch_bytes(&bytes, &ops).unwrap();
+        let document = String::from_utf8(read_zip(&patched).unwrap()[DOCUMENT_PART].clone()).unwrap();
+        assert!(document.contains("新的正文"));
+        assert!(!document.contains("正文一段"));
+        let position = document.find("新的正文").unwrap();
+        let end = (position + 200).min(document.len());
+        let body_fragment = &document[position.saturating_sub(400)..end];
+        assert!(body_fragment.contains("w:eastAsia=\"楷体\""), "run 格式应保留");
+        assert!(document.contains("<w:br/>"), "换行应转成 w:br");
+    }
+
+    #[test]
+    fn patch_paragraph_text_rejects_mixed_runs_and_links() {
+        let mixed_doc = DOC.replace(
+            "<w:r><w:rPr><w:rFonts w:eastAsia=\"楷体\"/></w:rPr><w:t>正文一段</w:t></w:r>",
+            "<w:r><w:rPr><w:rFonts w:eastAsia=\"楷体\"/></w:rPr><w:t>正文</w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>一段</w:t></w:r>",
+        );
+        let bytes = build_docx(&mixed_doc, STYLES, &[]);
+        let ops = serde_json::json!([
+            { "op": "set_paragraph_text", "index": 1, "text": "新文本" }
+        ]);
+        assert!(patch_bytes(&bytes, &ops).is_err());
+
+        let link_doc = DOC.replace(
+            "<w:r><w:rPr><w:rFonts w:eastAsia=\"楷体\"/></w:rPr><w:t>正文一段</w:t></w:r>",
+            "<w:hyperlink><w:r><w:t>链接</w:t></w:r></w:hyperlink>",
+        );
+        let bytes = build_docx(&link_doc, STYLES, &[]);
         assert!(patch_bytes(&bytes, &ops).is_err());
     }
 

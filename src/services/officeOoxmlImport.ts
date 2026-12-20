@@ -24,6 +24,8 @@ export interface OoxmlAnnotation {
   note: string | null
   /** 导入时的块文本（按顶层段落/标题顺序），用于判断“只有格式改动” */
   texts: string[]
+  /** 导入时的生效字体/字号，用于判断格式是否被改过 */
+  formats: Array<{ font: string | null; sizePt: number | null }>
 }
 
 function textOf(node: JSONContent): string {
@@ -43,6 +45,10 @@ export function annotateContentWithOoxml(
     (node) => node.type === 'paragraph' || node.type === 'heading',
   )
   const texts = targets.map((node) => textOf(node).trim())
+  const formats = targets.map((_, index) => {
+    const meta = source[index]
+    return { font: meta?.font ?? null, sizePt: meta?.sizePt ?? null }
+  })
   let matched = 0
   targets.forEach((node, index) => {
     const meta = source[index]
@@ -66,5 +72,6 @@ export function annotateContentWithOoxml(
     matched,
     note: preserved.length ? `${preserved.join('、')}已原样保留（当前只读）` : null,
     texts,
+    formats,
   }
 }

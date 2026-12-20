@@ -44,11 +44,12 @@ export interface OoxmlPatchReport {
 }
 
 export interface OoxmlFormatOp {
-  op: 'set_style_font' | 'set_paragraph_font'
+  op: 'set_style_font' | 'set_paragraph_font' | 'set_paragraph_text'
   styleId?: string
   index?: number
   font?: string
   sizePt?: number
+  text?: string
   includeDirect?: boolean
 }
 

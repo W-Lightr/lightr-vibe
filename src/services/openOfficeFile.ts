@@ -14,6 +14,8 @@ export type ImportedDocx = Awaited<ReturnType<typeof importDocx>> & {
   sourcePath?: string
   /** 导入时的块文本（按顶层段落/标题顺序），用于判断是否只有格式改动 */
   blockTexts?: string[]
+  /** 导入时每块的生效字体/字号，用于判断格式是否被改过 */
+  blockFormats?: Array<{ font: string | null; sizePt: number | null }>
 }
 export type ImportedOfficeFile =
   | { kind: 'doc'; title: string; data: ImportedDocx }
@@ -131,6 +133,7 @@ export async function openOfficeFile(): Promise<ImportedOfficeFile | null> {
           ...parsed,
           sourcePath: selected,
           blockTexts: annotation.texts,
+          blockFormats: annotation.formats,
         },
       }
     } catch (error) {

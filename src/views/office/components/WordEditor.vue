@@ -345,30 +345,47 @@ async function exportOoxmlCopy(): Promise<void> {
   const blocks = (current.getJSON().content ?? []).filter(
     (node) => node.type === 'paragraph' || node.type === 'heading',
   )
-  const texts = blocks.map((node) => textOfNode(node).trim())
-  const baseline = props.initialImport?.blockTexts
-  if (baseline && JSON.stringify(texts) !== JSON.stringify(baseline)) {
-    message.warning('文本内容有改动：补丁保存目前只支持格式修改，请改用「导出 Word」')
+  const baselineTexts = props.initialImport?.blockTexts
+  const baselineFormats = props.initialImport?.blockFormats
+  if (!baselineTexts || blocks.length !== baselineTexts.length) {
+    message.warning('文档结构有改动（增删段落/表格）：补丁保存暂不支持，请改用「导出 Word」')
     return
   }
+
   const ops: OoxmlFormatOp[] = []
-  for (const node of blocks) {
+  for (let i = 0; i < blocks.length; i += 1) {
+    const node = blocks[i]
     const attrs = (node.attrs ?? {}) as Record<string, unknown>
     const index = attrs.ooxmlBlockIndex
-    if (typeof index !== 'number') continue
-    const rawFamily = typeof attrs.fontFamily === 'string' ? attrs.fontFamily : ''
-    const family = rawFamily.split(',')[0]?.replace(/["']/g, '').trim() ?? ''
+    if (typeof index !== 'number') {
+      message.warning('文档缺少 OOXML 块信息，无法补丁保存；请重新打开该 docx')
+      return
+    }
+    const text = textOfNode(node).trim()
+    if (text !== baselineTexts[i]) {
+      ops.push({ op: 'set_paragraph_text', index, text })
+    }
+    const family = typeof attrs.fontFamily === 'string'
+      ? attrs.fontFamily.split(',')[0]?.replace(/["']/g, '').trim() ?? ''
+      : ''
     const rawSize = typeof attrs.fontSize === 'string' ? Number.parseFloat(attrs.fontSize) : Number.NaN
-    if (!family && !Number.isFinite(rawSize)) continue
-    ops.push({
-      op: 'set_paragraph_font',
-      index,
-      ...(family ? { font: family } : {}),
-      ...(Number.isFinite(rawSize) && rawSize > 0 ? { sizePt: rawSize } : {}),
-    })
+    const baseline = baselineFormats?.[i]
+    const fontChanged = !!family && family !== (baseline?.font ?? '')
+    const sizeChanged =
+      Number.isFinite(rawSize) &&
+      rawSize > 0 &&
+      Math.abs(rawSize - (baseline?.sizePt ?? 0)) > 0.01
+    if (fontChanged || sizeChanged) {
+      ops.push({
+        op: 'set_paragraph_font',
+        index,
+        ...(family ? { font: family } : {}),
+        ...(sizeChanged ? { sizePt: rawSize } : {}),
+      })
+    }
   }
   if (!ops.length) {
-    message.info('没有需要写入的格式改动')
+    message.info('没有需要写入的改动')
     return
   }
   exporting.value = true
