@@ -3,11 +3,14 @@
 // why: 进入独立窗口先看到「最近 / 收藏」而不是直接落到空白编辑器，
 // 三类文档与最近记录都在这一页完成选择。
 import { computed, ref } from 'vue'
-import { Clock3, FileText, FolderOpen, Presentation, Search, Star, Table2, X } from 'lucide-vue-next'
+import { Clock3, FileText, FolderOpen, Presentation, Search, Star, Table2, Wand2, X } from 'lucide-vue-next'
 import { useDialog } from 'naive-ui'
 import type { Component } from 'vue'
 import { officeRecentEntries, removeRecent, toggleRecentStar } from '../../../services/officeRecent'
 import type { OfficeMode } from '../../../types/office'
+import OoxmlToolDialog from './OoxmlToolDialog.vue'
+
+const ooxmlOpen = ref(false)
 
 const filter = defineModel<'recent' | 'starred'>('filter', { required: true })
 const dialog = useDialog()
@@ -168,6 +171,20 @@ function formatUpdatedAt(timestamp: number): string {
           <span class="mt-3 text-body font-semibold text-neutral-900">打开本地文件</span>
           <span class="mt-1 text-caption text-neutral-400">文档、表格、演示等</span>
         </button>
+
+        <!-- OOXML 样式工具：直接改 docx 样式定义（批量字体等）。 -->
+        <button
+          class="group flex cursor-pointer flex-col items-start rounded-xl border border-line-subtle bg-surface-raised p-4 text-left transition-all hover:-translate-y-0.5 hover:border-line hover:shadow-elev-2"
+          @click="ooxmlOpen = true"
+        >
+          <span
+            class="flex h-9 w-9 items-center justify-center rounded-lg border border-line bg-surface-panel text-neutral-600"
+          >
+            <Wand2 class="h-4.5 w-4.5" />
+          </span>
+          <span class="mt-3 text-body font-semibold text-neutral-900">Word 样式工具</span>
+          <span class="mt-1 text-caption text-neutral-400">批量改字体（OOXML）</span>
+        </button>
       </div>
 
       <!-- 过滤 / 搜索 -->
@@ -251,4 +268,6 @@ function formatUpdatedAt(timestamp: number): string {
       </div>
     </div>
   </section>
+
+  <OoxmlToolDialog :open="ooxmlOpen" @close="ooxmlOpen = false" />
 </template>

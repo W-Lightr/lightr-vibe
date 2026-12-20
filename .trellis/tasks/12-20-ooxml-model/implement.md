@@ -20,6 +20,7 @@
 - [x] `AcademicFormat` 预设降级：块级 `fontFamily/fontSize` 压过学术预设
 - [x] `WordRibbon`：无选区时字体/字号写块级（有选区仍走 run mark）
 - [x] Office Agent 提示词与 `lightr-office` 工具描述补充格式 op 用法
+- [x] **Word 样式工具**（Office 首页入口）：选择 docx → OOXML 检查（块/样式/页眉页脚/批注/修订）→ 选样式改字体/字号 → 另存副本（不改原文件）
 
 ## 验证
 
