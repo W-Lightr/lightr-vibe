@@ -11,6 +11,7 @@
 import { computed, ref } from 'vue'
 import {
   AlertCircle,
+  Archive,
   Brain,
   ChevronRight,
   FileDiff,
@@ -187,6 +188,20 @@ const needsSettings = computed(
     >
       {{ part.text }}
     </div>
+  </div>
+
+  <!-- 上下文压缩：一条居中的分隔线，提示早期消息已被归档成摘要 -->
+  <div
+    v-else-if="part.type === 'compaction'"
+    class="flex items-center gap-2 py-1 text-micro text-neutral-400"
+    title="CLI 已压缩上下文，早期消息被总结成摘要后继续"
+  >
+    <span class="h-px flex-1 bg-line" />
+    <Archive class="h-3 w-3 shrink-0" />
+    <span class="shrink-0">
+      上下文已压缩{{ part.detail ? `（${part.detail}）` : '，早期消息已归档为摘要' }}
+    </span>
+    <span class="h-px flex-1 bg-line" />
   </div>
 
   <!-- 单条工具：独立卡片 -->

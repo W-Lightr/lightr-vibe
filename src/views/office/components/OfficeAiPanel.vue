@@ -702,7 +702,16 @@ watch(
 
       <template v-for="item in messages" :key="item.id">
         <div
-          v-if="item.role === 'user'"
+          v-if="item.role === 'system'"
+          class="my-1 flex items-center gap-2 text-micro text-neutral-400"
+          title="CLI 已压缩上下文，早期消息被总结成摘要后继续"
+        >
+          <span class="h-px flex-1 bg-line" />
+          <span class="shrink-0">{{ item.content }}</span>
+          <span class="h-px flex-1 bg-line" />
+        </div>
+        <div
+          v-else-if="item.role === 'user'"
           class="ml-auto max-w-[80%] rounded-[14px] bg-surface-hover px-4 py-2 text-body leading-[1.5] text-neutral-900"
         >
           <p class="whitespace-pre-wrap break-words">{{ item.content || '…' }}</p>

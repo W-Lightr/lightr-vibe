@@ -14,6 +14,7 @@ import { onUpdate } from '../services/acpEvents'
 import { createOfficeRecovery } from './officeRecovery'
 import { initAppData, tmpSessionDirSync } from '../utils/appData'
 import { createId } from '../utils/id'
+import { parseCompaction } from '../utils/compaction'
 import type { AcpToolCallStatus, AcpToolCallUpdate, AcpUpdateEvent } from '../types/acp'
 import type { ToolCallPartData } from '../types/contentPart'
 
@@ -203,12 +204,32 @@ export function useOfficeAgent(resourceId: string, mode: OfficeAgentMode) {
   let acceptingUpdates = false
   let acpSessionId: string | null = null
   let unsubscribe: (() => void) | null = null
+  let lastCompactionAt = 0
 
   unsubscribe = onUpdate((event: AcpUpdateEvent) => {
     // session/load 会重放历史。只把当前 prompt 的增量写入本轮气泡。
     if (!acceptingUpdates || event.connId !== connId || cancelled) return
     if (event.sessionId && event.sessionId !== acpSessionId) return
     const update = event.update
+
+    // CLI 自动压缩上下文：插一条系统分隔消息（重复上报 1.5s 内去重）
+    const compaction = parseCompaction(update, event.meta)
+    if (compaction) {
+      const now = Date.now()
+      if (now - lastCompactionAt > 1500) {
+        lastCompactionAt = now
+        messages.value.push({
+          id: createId('office-msg'),
+          role: 'system',
+          content: compaction.detail
+            ? `上下文已压缩（${compaction.detail}）`
+            : '上下文已压缩，早期消息已归档为摘要',
+          status: 'done',
+          tools: [],
+        })
+      }
+      if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') return
+    }
 
     // 正文与思考分开累积；思考只在折叠块里展示
     if (

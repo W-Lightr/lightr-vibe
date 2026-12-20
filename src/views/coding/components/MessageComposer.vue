@@ -49,6 +49,7 @@ import {
   clearDraftInput,
   configRejectedNotice,
   sessionNoticeState,
+  compactionNotice,
 } from '../../../composables/useConversation'
 import type { AcpConfigOption, AcpConfigOptionGroup, AcpConfigOptionValue } from '../../../types/acp'
 import type { MessageImage } from '../../../types/session'
@@ -397,6 +398,21 @@ watch(
     if (!notice.seq || notice.connId !== props.sessionId) return
     const text = notice.description ? `${notice.title}\n${notice.description}` : notice.title
     message[notice.level](text, { duration: 6000, closable: true })
+  },
+)
+
+// 上下文压缩：CLI 自动压缩早期消息时给一次性 toast；时间线里另有分隔线。
+watch(
+  () => compactionNotice.value.seq,
+  () => {
+    const notice = compactionNotice.value
+    if (!notice.seq || notice.connId !== props.sessionId) return
+    message.info(
+      notice.detail
+        ? `上下文已压缩（${notice.detail}），早期消息已归档为摘要`
+        : '上下文已压缩，早期消息已归档为摘要',
+      { duration: 5000 },
+    )
   },
 )
 

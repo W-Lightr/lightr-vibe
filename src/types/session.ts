@@ -17,7 +17,7 @@ export type MessageRole = 'user' | 'assistant'
  * `ask` 是本地回填的消息（用户作答后写入），内容形如
  * 「AI 提问：xxx\n我的回答：yyy」，渲染层据此画成卡片而不是普通正文。
  */
-export type MessageType = 'text' | 'thinking' | 'error' | 'ask'
+export type MessageType = 'text' | 'thinking' | 'error' | 'ask' | 'compaction'
 export type MessageStatus = 'pending' | 'streaming' | 'done' | 'stopped' | 'error'
 export type SessionStatus = 'idle' | 'generating' | 'error'
 export type ExecutionMode = 'auto' | 'confirm' | 'plan'

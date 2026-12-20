@@ -36,6 +36,7 @@ import { flushRetryDelayMs } from '../utils/queueFlush'
 import { isTauri } from '../utils/isTauri'
 import { tmpSessionDirSync } from '../utils/appData'
 import { hasRetryMeta, parseRetryState } from '../utils/sessionUpdateMeta'
+import { parseCompaction } from '../utils/compaction'
 import { toPromptImages } from '../utils/imageAttachments'
 import { noticeToast, type NoticeToast } from '../utils/sessionNotice'
 
@@ -601,6 +602,37 @@ export const sessionNoticeState = ref<
   { seq: number; connId: string } & NoticeToast
 >({ seq: 0, connId: '', level: 'info', title: '', description: '' })
 
+/** 最近一次上下文压缩（CLI 侧自动压缩）：供 MessageComposer 弹 toast；
+ *  时间线里的分隔线由 applyUpdate 写入 compaction 消息负责。 */
+export const compactionNotice = ref({ seq: 0, connId: '', detail: '' })
+
+/** 同一会话短时间内重复上报压缩（tool_call + tool_call_update 等）去重 */
+const lastCompactionAt = new Map<string, number>()
+
+function markCompaction(
+  sessionId: string,
+  detail: string | undefined,
+  turnId: string | undefined,
+): void {
+  const now = Date.now()
+  const previous = lastCompactionAt.get(sessionId) ?? 0
+  if (now - previous < 1500) return
+  lastCompactionAt.set(sessionId, now)
+  const sessionStore = useSessionStore()
+  sessionStore.pushMessage(sessionId, {
+    role: 'assistant',
+    type: 'compaction',
+    content: detail ?? '',
+    status: 'done',
+    turnId,
+  })
+  compactionNotice.value = {
+    seq: compactionNotice.value.seq + 1,
+    connId: sessionId,
+    detail: detail ?? '',
+  }
+}
+
 function applyUpdate(event: AcpUpdateEvent): void {
   const sessionStore = useSessionStore()
   const sessionId = event.connId
@@ -611,6 +643,14 @@ function applyUpdate(event: AcpUpdateEvent): void {
   const session = sessionStore.get(sessionId)
   if (!session) return
   const turnId = turns.get(sessionId)?.turnId
+
+  // CLI 自动压缩上下文：所有引擎形状统一解析，命中后在时间线插一条标记。
+  // claude 用 `_meta.contextCompaction` 的合成工具调用上报，这里同时吞掉那条工具卡。
+  const compaction = parseCompaction(update, event.meta)
+  if (compaction) {
+    markCompaction(sessionId, compaction.detail, turnId)
+    if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') return
+  }
 
   switch (update.sessionUpdate) {
     case 'agent_message_chunk':

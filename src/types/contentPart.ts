@@ -93,6 +93,13 @@ export interface AskResultPart {
   kind: string
 }
 
+/** 上下文压缩标记（CLI 自己压缩了历史，插一条分隔线让用户知道） */
+export interface CompactionPart {
+  type: 'compaction'
+  /** 可选说明，例如「压缩前约 128k tokens」 */
+  detail?: string
+}
+
 export type ContentPart =
   | TextPart
   | ReasoningPart
@@ -100,6 +107,7 @@ export type ContentPart =
   | ToolGroupPartData
   | ReplyArtifactsPart
   | AskResultPart
+  | CompactionPart
   | TurnErrorPart
 
 /**

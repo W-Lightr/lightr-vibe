@@ -147,6 +147,12 @@ export function toContentParts(messages: Message[]): ContentPart[] {
       continue
     }
 
+    // 上下文压缩：插一条分隔标记，让用户知道 CLI 已经把早期消息归档成摘要
+    if (m.type === 'compaction') {
+      parts.push({ type: 'compaction', detail: m.content.trim() || undefined })
+      continue
+    }
+
     // AI 提问的问答结果：拆成独立分区，渲染成卡片而不是普通正文。
     // 文本形如「AI 提问：xxx\n我的回答：yyy」（见 useAcpQuestion.buildResultText）。
     if (m.type === 'ask') {

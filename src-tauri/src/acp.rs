@@ -1121,6 +1121,8 @@ fn normalize_update(conn: &AcpConn, update: Value) -> Option<Value> {
         | "available_commands_update"
         | "usage_update"
         | "session_info_update"
+        | "compaction_update"
+        | "compaction"
         | "notice" => {
             // chunk 到达时累积正文，供整消息 upsert 做前缀增量。
             accumulate_message_chunk(conn, &update);

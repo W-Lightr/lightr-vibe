@@ -188,6 +188,16 @@ Word 的字体优先级：**直接格式 > 样式 > docDefaults**，并可能被
 - `office_apply_ops` 只返回 `applied` 摘要 + 计数 + 大纲，不再回传正文；要继续读用 `office_get_document`。
 - 工具描述与 Office Agent 提示词同步更新；`call_tool` 的 socket 协议与前端快照事件不变。
 
+## 上下文压缩可视化
+
+- 新 util `utils/compaction.ts`：统一解析各家上报的压缩事件（`_meta.contextCompaction`、`_meta["opencode/compaction"]`、
+  `sessionUpdate: compaction/compaction_update`、`update.compaction`），可选 detail（摘要/压缩前后 token）。
+- 编码会话：`applyUpdate` 命中后在时间线插入一条 `compaction` 消息（渲染成居中分隔线「上下文已压缩，早期消息已归档为摘要」），
+  并通过 `compactionNotice` 弹一次性 toast；claude 用合成工具调用上报时吞掉那条工具卡，避免重复。
+- Office Agent：同解析逻辑，插入 `role: 'system'` 的分隔消息；面板渲染为细线提示。
+- 1.5s 内重复上报去重（tool_call + tool_call_update 常见）。
+- v2 ACP 归一化放行 `compaction_update` / `compaction` 变体（v1 本来就原样透传）。
+
 ## 后续阶段
 
 1. 打开时用 inspect 结果初始化视图（blockId/styleId/directFormat），替换旧 import。
