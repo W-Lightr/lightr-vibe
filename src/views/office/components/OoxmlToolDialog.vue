@@ -1,11 +1,11 @@
 <script setup lang="ts">
-// OOXML 样式工具：检查 docx 并批量改样式字体（改的是 XML，未编辑内容原样保留）。
-// 面向“把全部二级标题改成宋体”这类需求；单条改字体仍可在编辑器里直接做。
+// OOXML 文档工具：检查 docx，暂存样式/表格改动，再一次写回 XML 并另存。
+// 面向“把全部二级标题改成宋体”“给表格加一行”这类需求；未编辑的内容原样保留。
 import { computed, ref, watch } from 'vue'
 import { NModal, useMessage } from 'naive-ui'
-import { FileText, LoaderCircle, Wand2 } from 'lucide-vue-next'
+import { FileText, LoaderCircle, Trash2, Wand2 } from 'lucide-vue-next'
 import AppSelect from '../../../components/AppSelect.vue'
-import { officeOoxml, type OoxmlInspect } from '../../../services/officeOoxml'
+import { officeOoxml, type OoxmlFormatOp, type OoxmlInspect } from '../../../services/officeOoxml'
 
 const props = defineProps<{ open: boolean }>()
 const emit = defineEmits<{ close: [] }>()
@@ -18,6 +18,11 @@ const inspected = ref<OoxmlInspect | null>(null)
 const styleId = ref<string>('')
 const font = ref('宋体')
 const sizePt = ref<string>('')
+const tableIndex = ref<string>('')
+const rowInput = ref('1')
+const colInput = ref('1')
+const position = ref<'before' | 'after'>('after')
+const pending = ref<Array<{ label: string; op: OoxmlFormatOp }>>([])
 const report = ref<{ outputPath: string; summaries: string[] } | null>(null)
 const errorText = ref('')
 
@@ -27,12 +32,42 @@ const styleOptions = computed(() =>
     value: style.id,
   })),
 )
+
+const tableBlocks = computed(() =>
+  (inspected.value?.blocks ?? []).filter((block) => block.kind === 'table'),
+)
+const tableOptions = computed(() =>
+  tableBlocks.value.map((block) => ({
+    label: `#${block.index} · ${block.text}`,
+    value: String(block.index),
+  })),
+)
+const selectedTable = computed(() => {
+  const index = Number.parseInt(tableIndex.value, 10)
+  return tableBlocks.value.find((block) => block.index === index) ?? null
+})
+/** 合并单元格表格的结构改动会破坏布局，直接禁止（提示改用 Word 编辑）。 */
+const tableLocked = computed(() => !selectedTable.value || selectedTable.value.merged)
+
+const positionOptions = [
+  { label: '前', value: 'before' },
+  { label: '后', value: 'after' },
+]
+
 const summary = computed(() => {
   const info = inspected.value
   if (!info) return ''
-  return `${info.blocks.length} 块 · ${info.styles.length} 样式 · 页眉 ${info.hasHeader ? '有' : '无'} · 页脚 ${
-    info.hasFooter ? '有' : '无'
-  } · 批注 ${info.comments} · 修订 ${info.revisions} · 节 ${info.sections}`
+  return `${info.blocks.length} 块 · ${info.styles.length} 样式 · ${tableBlocks.value.length} 张表格 · 页眉 ${
+    info.hasHeader ? '有' : '无'
+  } · 页脚 ${info.hasFooter ? '有' : '无'} · 批注 ${info.comments} · 修订 ${info.revisions} · 节 ${info.sections}`
+})
+
+/** 输出名固定为「原名.ooxml.docx」：多次应用覆盖同一文件，不产生一串副本。 */
+const outPath = computed(() => {
+  const source = path.value
+  if (!source) return undefined
+  const dot = source.lastIndexOf('.')
+  return `${dot > 0 ? source.slice(0, dot) : source}.ooxml.docx`
 })
 
 watch(
@@ -44,6 +79,11 @@ watch(
     styleId.value = ''
     font.value = '宋体'
     sizePt.value = ''
+    tableIndex.value = ''
+    rowInput.value = '1'
+    colInput.value = '1'
+    position.value = 'after'
+    pending.value = []
     report.value = null
     errorText.value = ''
   },
@@ -56,10 +96,13 @@ async function pick(): Promise<void> {
     if (!selected) return
     loading.value = true
     path.value = selected
+    pending.value = []
+    report.value = null
     inspected.value = await officeOoxml.inspect(selected)
     const firstHeading = inspected.value.blocks.find((block) => block.headingLevel !== null)
     styleId.value = firstHeading?.styleId ?? inspected.value.styles[0]?.id ?? ''
     font.value = firstHeading?.font ?? '宋体'
+    tableIndex.value = tableOptions.value[0]?.value ?? ''
   } catch (error) {
     errorText.value = error instanceof Error ? error.message : String(error)
   } finally {
@@ -67,21 +110,96 @@ async function pick(): Promise<void> {
   }
 }
 
-async function apply(): Promise<void> {
-  if (!path.value || !styleId.value) return
+function stage(op: OoxmlFormatOp, label: string): void {
+  pending.value.push({ op, label })
+}
+
+function addStyleChange(): void {
+  if (!styleId.value) return
   const size = Number.parseFloat(sizePt.value)
+  const name = font.value.trim()
+  const sizeText = Number.isFinite(size) && size > 0 ? ` / ${size}pt` : ''
+  stage(
+    {
+      op: 'set_style_font',
+      styleId: styleId.value,
+      font: name || undefined,
+      sizePt: Number.isFinite(size) && size > 0 ? size : undefined,
+      includeDirect: true,
+    },
+    `样式 ${styleId.value}：字体 ${name || '不变'}${sizeText}`,
+  )
+  errorText.value = ''
+}
+
+function tableTarget(): { index: number; rows: number; cols: number } | null {
+  const table = selectedTable.value
+  if (!table) {
+    errorText.value = '请先选择表格'
+    return null
+  }
+  if (table.merged) {
+    errorText.value = '该表格含合并单元格，暂不支持结构补丁；请改用 Word 编辑'
+    return null
+  }
+  return { index: table.index, rows: table.rows ?? 0, cols: table.cols ?? 0 }
+}
+
+function tableOp(kind: 'row' | 'col', action: 'insert' | 'delete'): void {
+  const target = tableTarget()
+  if (!target) return
+  const isRow = kind === 'row'
+  const raw = Number.parseInt(isRow ? rowInput.value : colInput.value, 10)
+  const total = isRow ? target.rows : target.cols
+  if (!Number.isFinite(raw) || raw < 1 || raw > total) {
+    errorText.value = `请填写 1 到 ${total} 之间的${isRow ? '行' : '列'}号`
+    return
+  }
+  const at = raw - 1
+  if (action === 'delete' && total <= 1) {
+    errorText.value = `表格只剩一${isRow ? '行' : '列'}，不能删除`
+    return
+  }
+  const where = isRow ? '行' : '列'
+  const offset = isRow ? { row: at } : { col: at }
+  if (action === 'insert') {
+    stage(
+      {
+        op: isRow ? 'insert_table_row' : 'insert_table_column',
+        index: target.index,
+        position: position.value,
+        ...offset,
+      },
+      `表格 #${target.index}：第 ${raw} ${where}${position.value === 'before' ? '前' : '后'}插入一${where}`,
+    )
+  } else {
+    stage(
+      {
+        op: isRow ? 'delete_table_row' : 'delete_table_column',
+        index: target.index,
+        ...offset,
+      },
+      `表格 #${target.index}：删除第 ${raw} ${where}`,
+    )
+  }
+  errorText.value = ''
+}
+
+function removePending(index: number): void {
+  pending.value.splice(index, 1)
+}
+
+async function apply(): Promise<void> {
+  if (!path.value || !pending.value.length) return
   applying.value = true
   errorText.value = ''
   try {
-    report.value = await officeOoxml.patch(path.value, [
-      {
-        op: 'set_style_font',
-        styleId: styleId.value,
-        font: font.value.trim() || undefined,
-        sizePt: Number.isFinite(size) && size > 0 ? size : undefined,
-        includeDirect: true,
-      },
-    ])
+    report.value = await officeOoxml.patch(
+      path.value,
+      pending.value.map((item) => item.op),
+      outPath.value,
+    )
+    pending.value = []
     toast.success('已生成新文件，原文件未改动')
   } catch (error) {
     errorText.value = error instanceof Error ? error.message : String(error)
@@ -110,14 +228,14 @@ function close(): void {
   <NModal
     :show="props.open"
     preset="card"
-    :style="{ width: '620px', maxWidth: '92vw' }"
+    :style="{ width: '660px', maxWidth: '92vw' }"
     :bordered="false"
-    title="Word 样式工具（OOXML）"
+    title="Word 文档工具（OOXML）"
     @update:show="(value: boolean) => !value && close()"
   >
     <div class="flex flex-col gap-3 text-body-sm">
       <p class="text-caption leading-relaxed text-neutral-500">
-        直接修改 docx 的样式定义：未编辑的内容（页眉页脚、批注、域、图表等）保持原样。适合“把所有二级标题改成宋体”这类批量格式。
+        直接修改 docx 的 XML：样式、表格结构改动只落在目标 part，未编辑的内容（页眉页脚、批注、域、图表等）保持原样。
       </p>
 
       <div class="flex items-center gap-2">
@@ -143,6 +261,7 @@ function close(): void {
 
       <template v-if="inspected">
         <div class="grid gap-2 rounded-lg border border-line bg-white p-3">
+          <p class="text-caption font-medium text-neutral-700">样式字体</p>
           <label class="grid gap-1 text-caption text-neutral-500">
             样式
             <AppSelect
@@ -176,13 +295,129 @@ function close(): void {
             会同时刷新使用该样式的段落里已有的直接格式（Word 中直接格式优先，只改样式可能看不到变化）。
           </p>
           <button
-            class="mt-1 flex w-fit cursor-pointer items-center gap-1.5 rounded-lg bg-neutral-900 px-3 py-1.5 text-body-sm font-medium text-white transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:bg-neutral-300"
-            :disabled="applying || !font.trim()"
+            class="mt-1 flex w-fit cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-white px-3 py-1.5 text-body-sm text-neutral-700 transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:text-neutral-300"
+            :disabled="applying || !styleId"
+            @click="addStyleChange"
+          >
+            <Wand2 class="h-3.5 w-3.5" />
+            加入改动
+          </button>
+        </div>
+
+        <div class="grid gap-2 rounded-lg border border-line bg-white p-3">
+          <p class="text-caption font-medium text-neutral-700">表格结构</p>
+          <p v-if="!tableBlocks.length" class="text-caption text-neutral-400">
+            该文档没有可识别的表格。
+          </p>
+          <template v-else>
+            <label class="grid gap-1 text-caption text-neutral-500">
+              表格
+              <AppSelect
+                block
+                :model-value="tableIndex"
+                :options="tableOptions"
+                aria-label="要修改的表格"
+                @update:model-value="(value: string | number) => (tableIndex = String(value))"
+              />
+            </label>
+            <div class="grid grid-cols-3 gap-2">
+              <label class="grid gap-1 text-caption text-neutral-500">
+                行号（从 1 开始）
+                <input
+                  v-model="rowInput"
+                  inputmode="numeric"
+                  class="field-focus h-8 rounded-lg border border-line px-2.5 text-body-sm text-neutral-800 outline-none"
+                />
+              </label>
+              <label class="grid gap-1 text-caption text-neutral-500">
+                列号（从 1 开始）
+                <input
+                  v-model="colInput"
+                  inputmode="numeric"
+                  class="field-focus h-8 rounded-lg border border-line px-2.5 text-body-sm text-neutral-800 outline-none"
+                />
+              </label>
+              <label class="grid gap-1 text-caption text-neutral-500">
+                插入位置
+                <AppSelect
+                  block
+                  :model-value="position"
+                  :options="positionOptions"
+                  aria-label="插入位置"
+                  @update:model-value="(value: string | number) => (position = value === 'before' ? 'before' : 'after')"
+                />
+              </label>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <button
+                class="cursor-pointer rounded-lg border border-line bg-white px-2.5 py-1 text-caption text-neutral-700 transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:text-neutral-300"
+                :disabled="applying || tableLocked"
+                @click="tableOp('row', 'insert')"
+              >
+                插入行
+              </button>
+              <button
+                class="cursor-pointer rounded-lg border border-line bg-white px-2.5 py-1 text-caption text-neutral-700 transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:text-neutral-300"
+                :disabled="applying || tableLocked"
+                @click="tableOp('row', 'delete')"
+              >
+                删除行
+              </button>
+              <button
+                class="cursor-pointer rounded-lg border border-line bg-white px-2.5 py-1 text-caption text-neutral-700 transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:text-neutral-300"
+                :disabled="applying || tableLocked"
+                @click="tableOp('col', 'insert')"
+              >
+                插入列
+              </button>
+              <button
+                class="cursor-pointer rounded-lg border border-line bg-white px-2.5 py-1 text-caption text-neutral-700 transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:text-neutral-300"
+                :disabled="applying || tableLocked"
+                @click="tableOp('col', 'delete')"
+              >
+                删除列
+              </button>
+            </div>
+            <p v-if="selectedTable?.merged" class="text-micro text-amber-600">
+              该表格含合并单元格，结构补丁会破坏布局，暂不支持；单元格内容也请用 Word 编辑。
+            </p>
+            <p v-else class="text-micro text-neutral-400">
+              新插入的行/列沿用相邻单元格的格式，文本为空；单元格内文字改动暂不写回，请用 Word 编辑。
+            </p>
+          </template>
+        </div>
+
+        <div v-if="pending.length" class="rounded-lg border border-line bg-surface-raised p-3">
+          <div class="flex items-center justify-between">
+            <p class="text-caption font-medium text-neutral-700">待应用（{{ pending.length }}）</p>
+            <button class="cursor-pointer text-caption text-neutral-500 hover:text-neutral-800" @click="pending = []">
+              清空
+            </button>
+          </div>
+          <ul class="mt-1 grid gap-1">
+            <li
+              v-for="(item, index) in pending"
+              :key="`${item.label}-${index}`"
+              class="flex items-center justify-between gap-2 text-caption text-neutral-600"
+            >
+              <span class="min-w-0 truncate">{{ item.label }}</span>
+              <button
+                class="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded text-neutral-400 hover:bg-surface-hover hover:text-neutral-700"
+                title="移除"
+                @click="removePending(index)"
+              >
+                <Trash2 class="h-3 w-3" />
+              </button>
+            </li>
+          </ul>
+          <button
+            class="mt-2 flex w-fit cursor-pointer items-center gap-1.5 rounded-lg bg-neutral-900 px-3 py-1.5 text-body-sm font-medium text-white transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:bg-neutral-300"
+            :disabled="applying"
             @click="apply"
           >
             <LoaderCircle v-if="applying" class="h-3.5 w-3.5 animate-spin" />
             <Wand2 v-else class="h-3.5 w-3.5" />
-            应用到该样式并另存
+            应用并另存
           </button>
         </div>
       </template>

@@ -8,7 +8,8 @@
   → 视图：块 + 生效字体/字号/样式（Tiptap 只负责渲染与输入）
 编辑
   → 格式 op（set_style_font / set_paragraph_font / set_block_format）
-  → 写回 XML 片段（样式定义 / 段落直接格式 / run 格式）
+  → 表格结构 op（insert/delete_table_row、insert/delete_table_column）
+  → 写回 XML 片段（样式定义 / 段落直接格式 / run 格式 / 表格行与网格）
 保存
   → 复制原 zip，仅替换 dirty 的 part；其余 part 字节不变
 ```
@@ -37,6 +38,15 @@ Word 的字体优先级：**直接格式 > 样式 > docDefaults**，并可能被
 - `src-tauri/src/office.rs`：新增 `set_block_format` op（块 attrs + run marks），供 Agent 使用。
 - `src/views/office/editor/AcademicFormat.ts`：学术预设降级为默认值，块级字体/字号优先。
 - `src/views/office/components/WordRibbon.vue`：无选区时字体/字号写块级 attrs。
+
+## 表格结构补丁（阶段三）
+
+- 索引统一用 **body 块下标**（与 `ooxml_inspect` 的 `index` 一致，表格/分节符也占号）。
+- `insert_table_row` / `insert_table_column`：克隆相邻行/单元格（保留 `tcPr` 底纹、宽度、段落属性），
+  只把 `w:t` 文本清空；插入列时同步在 `w:tblGrid` 插一个 `gridCol`，保持列数一致。
+- `delete_table_row` / `delete_table_column`：删整行/整列，列删除同时删 `gridCol`。
+- 拒绝而不是猜：含 `gridSpan`/`vMerge`、各行单元格数不一致、网格列数与单元格数不一致时返回错误，
+  让用户改用 Word。单元格内文字改动暂不写回（下一步：单元格内段落路径）。
 
 ## 后续阶段
 

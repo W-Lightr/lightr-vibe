@@ -36,6 +36,10 @@ pub(crate) struct DocBlock {
     pub size_pt: Option<f32>,
     pub bold: bool,
     pub heading_level: Option<u8>,
+    /// 表格块：行数/列数；是否含合并单元格（合并表格暂不支持结构补丁）
+    pub rows: Option<usize>,
+    pub cols: Option<usize>,
+    pub merged: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -280,7 +284,9 @@ fn body_block_ranges(xml: &str) -> Vec<BlockRange> {
                 }
             }
             Event::Empty(ref event) => {
-                if in_body && depth == body_depth + 1 {
+                // 只在没有未闭合的块时才算 body 的直接子元素；
+                // 否则 <w:tblPr/> 这类表格内部的自闭合元素会被误当成顶层块。
+                if in_body && open.is_none() && depth == body_depth {
                     let name = event.local_name();
                     let name = name.as_ref();
                     ranges.push(BlockRange {
@@ -432,15 +438,29 @@ pub(crate) fn inspect_bytes(bytes: &[u8]) -> Result<InspectResult, String> {
     for (index, range) in body_block_ranges(&document).iter().enumerate() {
         let fragment = &document[range.start..range.end];
         if range.kind == "table" {
+            let rows = direct_children(fragment, b"tbl", b"tr").len();
+            let mut cols = 0usize;
+            for (start, end) in direct_children(fragment, b"tbl", b"tr") {
+                cols = cols.max(direct_children(&fragment[start..end], b"tr", b"tc").len());
+            }
+            let merged =
+                fragment.contains("<w:gridSpan") || fragment.contains("<w:vMerge");
             blocks.push(DocBlock {
                 index,
                 kind: "table".into(),
                 style_id: None,
-                text: format!("表格（{} 字节）", fragment.len()),
+                text: if merged {
+                    format!("表格（{rows} 行 × {cols} 列，含合并单元格）")
+                } else {
+                    format!("表格（{rows} 行 × {cols} 列）")
+                },
                 font: None,
                 size_pt: None,
                 bold: false,
                 heading_level: None,
+                rows: Some(rows),
+                cols: Some(cols),
+                merged,
             });
             continue;
         }
@@ -463,6 +483,9 @@ pub(crate) fn inspect_bytes(bytes: &[u8]) -> Result<InspectResult, String> {
             size_pt: info.run_size_pt.or(style_size),
             bold: info.bold,
             heading_level: level,
+            rows: None,
+            cols: None,
+            merged: false,
         });
     }
 
@@ -591,6 +614,10 @@ struct PatchOp {
     font: Option<String>,
     size_pt: Option<f32>,
     text: Option<String>,
+    /// 表格操作：行/列下标与插入位置
+    row: Option<usize>,
+    col: Option<usize>,
+    position: Option<String>,
     /// set_style_font：是否同时刷新使用该样式的段落中已有的直接格式（默认 true）。
     /// Word 里“直接格式”优先于样式，只改 styles.xml 对已排版的文档不会生效。
     include_direct: Option<bool>,
@@ -829,6 +856,248 @@ fn patch_paragraph_text(xml: &str, index: usize, text: &str) -> Result<String, S
     ))
 }
 
+/// 直接子元素的字节范围（按 XML 深度，跳过嵌套同名元素，例如单元格里的嵌套表格）。
+fn direct_children(xml: &str, parent: &[u8], child: &[u8]) -> Vec<(usize, usize)> {
+    let mut reader = Reader::from_str(xml);
+    let mut depth = 0usize;
+    let mut parent_depth = 0usize;
+    let mut in_parent = false;
+    let mut open: Option<(usize, usize)> = None;
+    let mut out = Vec::new();
+    loop {
+        let position = reader.buffer_position() as usize;
+        match reader.read_event() {
+            Ok(Event::Start(event)) => {
+                depth += 1;
+                let name = event.local_name();
+                let name = name.as_ref();
+                if name == parent && !in_parent {
+                    in_parent = true;
+                    parent_depth = depth;
+                } else if in_parent && depth == parent_depth + 1 && name == child {
+                    open = Some((position, depth));
+                }
+            }
+            Ok(Event::Empty(event)) => {
+                let name = event.local_name();
+                let name = name.as_ref();
+                if open.is_none() && in_parent && depth == parent_depth && name == child {
+                    out.push((position, reader.buffer_position() as usize));
+                }
+            }
+            Ok(Event::End(event)) => {
+                if let Some((start, open_depth)) = open {
+                    if depth == open_depth && event.local_name().as_ref() == child {
+                        out.push((start, reader.buffer_position() as usize));
+                        open = None;
+                    }
+                }
+                if in_parent && depth == parent_depth && event.local_name().as_ref() == parent {
+                    in_parent = false;
+                }
+                depth = depth.saturating_sub(1);
+            }
+            Ok(Event::Eof) => break,
+            Err(_) => break,
+            _ => {}
+        }
+    }
+    out
+}
+
+/// 把单元格里的文本清空（保留 tcPr 与段落属性），用于新增行/列。
+fn clear_cell_text(xml: &str) -> String {
+    let mut out = String::new();
+    let mut cursor = 0usize;
+    let mut search = 0usize;
+    while let Some(offset) = xml[search..].find("<w:t") {
+        let start = search + offset;
+        let after = &xml[start..];
+        // 跳过 </w:tr>、<w:tc> 这类前缀相同的标签
+        if !(after.starts_with("<w:t>") || after.starts_with("<w:t ")) {
+            search = start + 4;
+            continue;
+        }
+        let Some(close_offset) = xml[start..].find("</w:t>") else {
+            break;
+        };
+        let end = start + close_offset + "</w:t>".len();
+        out.push_str(&xml[cursor..start]);
+        out.push_str("<w:t xml:space=\"preserve\"></w:t>");
+        cursor = end;
+        search = end;
+    }
+    out.push_str(&xml[cursor..]);
+    out
+}
+
+struct TableLayout {
+    fragment_start: usize,
+    fragment_end: usize,
+    fragment: String,
+    rows: Vec<(usize, usize)>,
+    cells_per_row: Vec<usize>,
+}
+
+fn table_layout(xml: &str, index: usize) -> Result<TableLayout, String> {
+    let ranges = body_block_ranges(xml);
+    let table = ranges
+        .get(index)
+        .ok_or_else(|| format!("块索引越界: {index}"))?;
+    if table.kind != "table" {
+        return Err(format!("块索引 {index} 不是表格（是 {}）", table.kind));
+    }
+    let fragment = xml[table.start..table.end].to_string();
+    if fragment.contains("<w:gridSpan") || fragment.contains("<w:vMerge") {
+        return Err(format!(
+            "第 {index} 块表格含合并单元格，暂不支持结构补丁；请改用「导出 Word」"
+        ));
+    }
+    let rows = direct_children(&fragment, b"tbl", b"tr");
+    if rows.is_empty() {
+        return Err(format!("第 {index} 块表格没有行"));
+    }
+    let mut cells_per_row = Vec::new();
+    for (start, end) in &rows {
+        cells_per_row.push(direct_children(&fragment[*start..*end], b"tr", b"tc").len());
+    }
+    if cells_per_row.iter().any(|count| *count == 0) {
+        return Err(format!("第 {index} 块表格存在没有单元格的行"));
+    }
+    if cells_per_row.iter().any(|count| *count != cells_per_row[0]) {
+        return Err(format!(
+            "第 {index} 块表格各行单元格数不一致（可能是复杂表格），暂不支持结构补丁"
+        ));
+    }
+    let grid_cols = direct_children(&fragment, b"tblGrid", b"gridCol");
+    if !grid_cols.is_empty() && grid_cols.len() != cells_per_row[0] {
+        return Err(format!(
+            "第 {index} 块表格的网格列数与单元格数不一致（可能是复杂表格），暂不支持结构补丁"
+        ));
+    }
+    Ok(TableLayout {
+        fragment_start: table.start,
+        fragment_end: table.end,
+        fragment,
+        rows,
+        cells_per_row,
+    })
+}
+
+fn splice(document: &str, layout: &TableLayout, fragment: String) -> String {
+    format!(
+        "{}{}{}",
+        &document[..layout.fragment_start],
+        fragment,
+        &document[layout.fragment_end..]
+    )
+}
+
+fn insert_table_row(
+    document: &str,
+    index: usize,
+    row: usize,
+    position: &str,
+) -> Result<String, String> {
+    let layout = table_layout(document, index)?;
+    if row >= layout.rows.len() {
+        return Err(format!("行号越界: {row}（共 {} 行）", layout.rows.len()));
+    }
+    let (start, end) = layout.rows[row];
+    let cloned = clear_cell_text(&layout.fragment[start..end]);
+    let at = if position == "before" { start } else { end };
+    let mut fragment = layout.fragment.clone();
+    fragment.insert_str(at, &cloned);
+    Ok(splice(document, &layout, fragment))
+}
+
+fn delete_table_row(document: &str, index: usize, row: usize) -> Result<String, String> {
+    let layout = table_layout(document, index)?;
+    if layout.rows.len() <= 1 {
+        return Err("表格只剩一行，不能删除".into());
+    }
+    let (start, end) = *layout
+        .rows
+        .get(row)
+        .ok_or_else(|| format!("行号越界: {row}（共 {} 行）", layout.rows.len()))?;
+    let mut fragment = layout.fragment.clone();
+    fragment.replace_range(start..end, "");
+    Ok(splice(document, &layout, fragment))
+}
+
+fn insert_table_column(
+    document: &str,
+    index: usize,
+    col: usize,
+    position: &str,
+) -> Result<String, String> {
+    let mut layout = table_layout(document, index)?;
+    let count = layout.cells_per_row[0];
+    if col >= count {
+        return Err(format!("列号越界: {col}（共 {count} 列）"));
+    }
+    // 从后往前改行，避免前面的插入让后面的偏移失效
+    let rows = layout.rows.clone();
+    for (row_start, row_end) in rows.iter().rev() {
+        let row_fragment = &layout.fragment[*row_start..*row_end];
+        let cells = direct_children(row_fragment, b"tr", b"tc");
+        let (cell_start, cell_end) = *cells
+            .get(col)
+            .ok_or_else(|| format!("第 {row_start} 行缺少第 {col} 列"))?;
+        let cloned = clear_cell_text(&row_fragment[cell_start..cell_end]);
+        let at = if position == "before" { cell_start } else { cell_end };
+        let mut updated_row = row_fragment.to_string();
+        updated_row.insert_str(at, &cloned);
+        layout
+            .fragment
+            .replace_range(*row_start..*row_end, &updated_row);
+    }
+
+    // 表格网格同步加一列（在行编辑之后：grid 在 rows 之前，偏移未受影响）
+    let grid = direct_children(&layout.fragment, b"tblGrid", b"gridCol");
+    if !grid.is_empty() {
+        let (grid_start, grid_end) = *grid.get(col).ok_or("表格网格列数不足")?;
+        let mut grid_col = layout.fragment[grid_start..grid_end].to_string();
+        if !grid_col.ends_with("/>") {
+            grid_col = "<w:gridCol w:w=\"1200\"/>".to_string();
+        }
+        let at = if position == "before" { grid_start } else { grid_end };
+        layout.fragment.insert_str(at, &grid_col);
+    }
+    let fragment = std::mem::take(&mut layout.fragment);
+    Ok(splice(document, &layout, fragment))
+}
+
+fn delete_table_column(document: &str, index: usize, col: usize) -> Result<String, String> {
+    let mut layout = table_layout(document, index)?;
+    let count = layout.cells_per_row[0];
+    if count <= 1 {
+        return Err("表格只剩一列，不能删除".into());
+    }
+    if col >= count {
+        return Err(format!("列号越界: {col}（共 {count} 列）"));
+    }
+    let rows = layout.rows.clone();
+    for (row_start, row_end) in rows.iter().rev() {
+        let row_fragment = &layout.fragment[*row_start..*row_end];
+        let cells = direct_children(row_fragment, b"tr", b"tc");
+        let (cell_start, cell_end) = *cells
+            .get(col)
+            .ok_or_else(|| format!("第 {row_start} 行缺少第 {col} 列"))?;
+        let mut updated_row = row_fragment.to_string();
+        updated_row.replace_range(cell_start..cell_end, "");
+        layout
+            .fragment
+            .replace_range(*row_start..*row_end, &updated_row);
+    }
+    let grid = direct_children(&layout.fragment, b"tblGrid", b"gridCol");
+    if let Some((grid_start, grid_end)) = grid.get(col).copied() {
+        layout.fragment.replace_range(grid_start..grid_end, "");
+    }
+    let fragment = std::mem::take(&mut layout.fragment);
+    Ok(splice(document, &layout, fragment))
+}
+
 /// 修改单个顶层段落的直接格式：pPr/rPr + 每个 run 的 rPr。
 fn patch_paragraph_xml(xml: &str, index: usize, font: Option<&str>, size_pt: Option<f32>) -> Result<String, String> {
     let ranges = body_block_ranges(xml);
@@ -1013,6 +1282,37 @@ pub(crate) fn patch_bytes(
                 document_dirty = true;
                 summaries.push(format!("第 {index} 段文本已更新"));
             }
+            "insert_table_row" | "delete_table_row" | "insert_table_column"
+            | "delete_table_column" => {
+                let index = op.index.ok_or("表格操作需要 index（表格所在块下标）")?;
+                let position = op.position.as_deref().unwrap_or("after");
+                if position != "before" && position != "after" {
+                    return Err("position 只能是 before 或 after".into());
+                }
+                match op.op.as_str() {
+                    "insert_table_row" => {
+                        let row = op.row.ok_or("insert_table_row 需要 row")?;
+                        document = insert_table_row(&document, index, row, position)?;
+                        summaries.push(format!("表格 {index}：在第 {row} 行后插入一行"));
+                    }
+                    "delete_table_row" => {
+                        let row = op.row.ok_or("delete_table_row 需要 row")?;
+                        document = delete_table_row(&document, index, row)?;
+                        summaries.push(format!("表格 {index}：删除第 {row} 行"));
+                    }
+                    "insert_table_column" => {
+                        let col = op.col.ok_or("insert_table_column 需要 col")?;
+                        document = insert_table_column(&document, index, col, position)?;
+                        summaries.push(format!("表格 {index}：在第 {col} 列后插入一列"));
+                    }
+                    _ => {
+                        let col = op.col.ok_or("delete_table_column 需要 col")?;
+                        document = delete_table_column(&document, index, col)?;
+                        summaries.push(format!("表格 {index}：删除第 {col} 列"));
+                    }
+                }
+                document_dirty = true;
+            }
             other => return Err(format!("不支持的补丁: {other}")),
         }
     }
@@ -1157,9 +1457,136 @@ mod tests {
         ])).is_err());
     }
 
+    const TABLE_DOC: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+<w:p><w:r><w:t>表格前</w:t></w:r></w:p>
+<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="3000"/></w:tblGrid>
+<w:tr><w:tc><w:tcPr><w:shd w:fill="EEEEEE"/></w:tcPr><w:p><w:r><w:t>A1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>B1</w:t></w:r></w:p></w:tc></w:tr>
+<w:tr><w:tc><w:tcPr><w:shd w:fill="EEEEEE"/></w:tcPr><w:p><w:r><w:t>A2</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>B2</w:t></w:r></w:p></w:tc></w:tr>
+</w:tbl>
+<w:sectPr/>
+</w:body></w:document>"#;
+
+    fn patched_table_doc(ops: serde_json::Value) -> String {
+        let bytes = build_docx(TABLE_DOC, STYLES, &[]);
+        let (patched, _, _) = patch_bytes(&bytes, &ops).unwrap();
+        String::from_utf8(read_zip(&patched).unwrap()[DOCUMENT_PART].clone()).unwrap()
+    }
+
+    fn table_fragment(document: &str) -> &str {
+        let range = body_block_ranges(document)
+            .into_iter()
+            .find(|range| range.kind == "table")
+            .expect("缺少表格");
+        &document[range.start..range.end]
+    }
+
     #[test]
-    fn unknown_op_is_rejected() {
-        let bytes = build_docx(DOC, STYLES, &[]);
+    fn table_insert_row_clones_formatting_and_clears_text() {
+        let document = patched_table_doc(serde_json::json!([
+            { "op": "insert_table_row", "index": 1, "row": 0, "position": "after" }
+        ]));
+        let table = table_fragment(&document);
+        let rows = direct_children(table, b"tbl", b"tr");
+        assert_eq!(rows.len(), 3);
+        let inserted = &table[rows[1].0..rows[1].1];
+        assert!(inserted.contains("w:fill=\"EEEEEE\""), "应保留单元格底纹");
+        assert!(!inserted.contains("A1"), "新行文本应清空");
+        assert!(!inserted.contains("B1"));
+    }
+
+    #[test]
+    fn table_delete_row_removes_only_target() {
+        let document = patched_table_doc(serde_json::json!([
+            { "op": "delete_table_row", "index": 1, "row": 0 }
+        ]));
+        let table = table_fragment(&document);
+        assert_eq!(direct_children(table, b"tbl", b"tr").len(), 1);
+        assert!(table.contains("A2"));
+        assert!(!table.contains("A1"));
+    }
+
+    #[test]
+    fn table_insert_and_delete_column_keep_grid_in_sync() {
+        let inserted = patched_table_doc(serde_json::json!([
+            { "op": "insert_table_column", "index": 1, "col": 1, "position": "after" }
+        ]));
+        let table = table_fragment(&inserted);
+        let rows = direct_children(table, b"tbl", b"tr");
+        for (start, end) in rows {
+            assert_eq!(direct_children(&table[start..end], b"tr", b"tc").len(), 3);
+        }
+        assert_eq!(direct_children(table, b"tblGrid", b"gridCol").len(), 3);
+        assert!(!table.contains("B1B1"));
+
+        let deleted = patched_table_doc(serde_json::json!([
+            { "op": "delete_table_column", "index": 1, "col": 0 }
+        ]));
+        let table = table_fragment(&deleted);
+        let rows = direct_children(table, b"tbl", b"tr");
+        for (start, end) in rows {
+            assert_eq!(direct_children(&table[start..end], b"tr", b"tc").len(), 1);
+        }
+        assert_eq!(direct_children(table, b"tblGrid", b"gridCol").len(), 1);
+        assert!(table.contains("B1"));
+        assert!(!table.contains("A1"));
+    }
+
+    #[test]
+    fn table_ops_refuse_merged_cells() {
+        let merged = TABLE_DOC.replace(
+            "<w:tc><w:tcPr><w:shd w:fill=\"EEEEEE\"/></w:tcPr><w:p><w:r><w:t>A1</w:t></w:r></w:p></w:tc>",
+            "<w:tc><w:tcPr><w:gridSpan w:val=\"2\"/></w:tcPr><w:p><w:r><w:t>A1</w:t></w:r></w:p></w:tc>",
+        );
+        let bytes = build_docx(&merged, STYLES, &[]);
+        let ops = serde_json::json!([
+            { "op": "insert_table_row", "index": 1, "row": 0, "position": "after" }
+        ]);
+        assert!(patch_bytes(&bytes, &ops).is_err());
+    }
+
+    #[test]
+    fn table_ops_handle_empty_cells_and_self_closing_props() {
+        // 空格单元格常被 Word 写成 <w:tcPr/> + <w:p/>，扫描时不能被误判为行/单元格。
+        let doc = TABLE_DOC.replace(
+            "<w:tc><w:p><w:r><w:t>B1</w:t></w:r></w:p></w:tc>",
+            "<w:tc><w:tcPr/><w:p/></w:tc>",
+        );
+        let bytes = build_docx(&doc, STYLES, &[]);
+        let ops = serde_json::json!([
+            { "op": "insert_table_row", "index": 1, "row": 0, "position": "after" }
+        ]);
+        let (patched, _, _) = patch_bytes(&bytes, &ops).unwrap();
+        let document =
+            String::from_utf8(read_zip(&patched).unwrap()[DOCUMENT_PART].clone()).unwrap();
+        let table = table_fragment(&document);
+        let rows = direct_children(table, b"tbl", b"tr");
+        assert_eq!(rows.len(), 3);
+        for (start, end) in &rows {
+            assert_eq!(direct_children(&table[*start..*end], b"tr", b"tc").len(), 2);
+        }
+        let inserted = &table[rows[1].0..rows[1].1];
+        assert!(inserted.contains("<w:tcPr/>"), "应保留自闭合 tcPr");
+        assert!(inserted.contains("<w:p/>"), "应保留空段落占位");
+    }
+
+    #[test]
+    fn inspect_reports_table_dimensions() {
+        let bytes = build_docx(TABLE_DOC, STYLES, &[]);
+        let inspect = inspect_bytes(&bytes).unwrap();
+        let table = inspect
+            .blocks
+            .iter()
+            .find(|block| block.kind == "table")
+            .expect("缺少表格块");
+        assert_eq!(table.rows, Some(2));
+        assert_eq!(table.cols, Some(2));
+        assert!(!table.merged);
+        assert!(table.text.contains("2 行 × 2 列"), "实际文本: {}", table.text);
+    }
+
+    #[test]
+    fn unknown_op_is_rejected() {        let bytes = build_docx(DOC, STYLES, &[]);
         let ops = serde_json::json!([{ "op": "nope" }]);
         assert!(patch_bytes(&bytes, &ops).is_err());
     }
@@ -1403,6 +1830,48 @@ mod tests {
                         file.display()
                     );
                 }
+            }
+
+            // 3) 表格结构补丁：插入一行 + 一列，行列数必须同步增长
+            for table in inspected
+                .blocks
+                .iter()
+                .filter(|block| block.kind == "table" && !block.merged)
+            {
+                let rows = table.rows.unwrap_or(0);
+                let cols = table.cols.unwrap_or(0);
+                let ops = serde_json::json!([
+                    { "op": "insert_table_row", "index": table.index, "row": 0, "position": "after" },
+                    { "op": "insert_table_column", "index": table.index, "col": 0, "position": "after" }
+                ]);
+                let (patched, _, _) = patch_bytes(&bytes, &ops)
+                    .unwrap_or_else(|error| panic!("{} 表格补丁失败: {error}", file.display()));
+                let rechecked = inspect_bytes(&patched).unwrap();
+                let updated = rechecked
+                    .blocks
+                    .iter()
+                    .find(|block| block.index == table.index)
+                    .expect("补丁后表格块消失");
+                assert_eq!(updated.rows, Some(rows + 1), "{}", file.display());
+                assert_eq!(updated.cols, Some(cols + 1), "{}", file.display());
+                let patched_parts = read_zip(&patched).unwrap();
+                for (name, content) in before.iter() {
+                    if name == DOCUMENT_PART {
+                        continue;
+                    }
+                    assert_eq!(
+                        patched_parts.get(name),
+                        Some(content),
+                        "{} 表格补丁改写了 part: {name}",
+                        file.display()
+                    );
+                }
+                println!(
+                    "  table #{} {rows}×{cols} -> {}×{}",
+                    table.index,
+                    updated.rows.unwrap_or(0),
+                    updated.cols.unwrap_or(0)
+                );
             }
 
             println!(

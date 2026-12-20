@@ -13,6 +13,10 @@ export interface OoxmlBlock {
   sizePt: number | null
   bold: boolean
   headingLevel: number | null
+  /** 表格块：行数/列数；是否含合并单元格（合并表格暂不支持结构补丁） */
+  rows: number | null
+  cols: number | null
+  merged: boolean
 }
 
 export interface OoxmlStyle {
@@ -44,13 +48,25 @@ export interface OoxmlPatchReport {
 }
 
 export interface OoxmlFormatOp {
-  op: 'set_style_font' | 'set_paragraph_font' | 'set_paragraph_text'
+  op:
+    | 'set_style_font'
+    | 'set_paragraph_font'
+    | 'set_paragraph_text'
+    | 'insert_table_row'
+    | 'delete_table_row'
+    | 'insert_table_column'
+    | 'delete_table_column'
   styleId?: string
   index?: number
   font?: string
   sizePt?: number
   text?: string
   includeDirect?: boolean
+  /** 表格操作：行/列下标（从 0 开始） */
+  row?: number
+  col?: number
+  /** 插入位置，默认 after */
+  position?: 'before' | 'after'
 }
 
 export const officeOoxml = {

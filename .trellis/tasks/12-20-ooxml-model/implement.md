@@ -40,8 +40,15 @@
 - [x] 文本编辑也走 patch（`set_paragraph_text`：保留段落属性与单套 run 格式；
       多 run 不同格式 / 超链接 / 域 / 内容控件 / 修订会明确拒绝并提示改用「导出 Word」）
 - [x] 草稿 schema v2：保存 `sourcePath` / `blockTexts` / `blockFormats`，重新打开后仍可「导出保真副本」
+- [x] 表格结构补丁（`insert_table_row` / `delete_table_row` / `insert_table_column` / `delete_table_column`）：
+      沿用 body 块下标；新行/列克隆相邻单元格式并清空文本；同步 `w:tblGrid`；
+      含 `gridSpan`/`vMerge` 合并单元格或各行单元格数不一致时明确拒绝
+- [x] `ooxml_inspect` 表格块补充 `rows`/`cols`/`merged`，UI 可展示并禁用合并表格
+- [x] Word 文档工具升级为“暂存改动 → 一次应用”：样式字体 + 表格结构可混合排队，
+      输出固定为 `<原名>.ooxml.docx`（多次应用覆盖同一文件）
 - [ ] 草稿存“原文件 + 补丁栈”（当前仍存完整 Tiptap JSON；补丁栈需先做撤销/崩溃恢复设计）
-- [ ] 表格结构 / 图片 / 节 / 页眉页脚 / 脚注编辑
+- [ ] 表格单元格文本改动写回（需要单元格内段落路径）与合并/拆分
+- [ ] 图片 / 节 / 页眉页脚 / 脚注编辑
 - [ ] 批注、修订、域、比较红line
 - [x] 真实文档回归：`pnpm test:ooxml`（默认扫 `Downloads`，最多 20 份）
       - 解析 → 无操作保存字节一致 → 改标题样式字体生效 → 其它 part 不变
