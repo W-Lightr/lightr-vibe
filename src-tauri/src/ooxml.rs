@@ -11,7 +11,7 @@
 //! 这一阶段只覆盖字体/字号；表格、图片、页眉页脚、批注等 part 已经能“原样保留”，
 //! 后续阶段再逐步开放编辑。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Read, Write};
 
 use quick_xml::events::Event;
@@ -59,6 +59,16 @@ pub(crate) struct StyleInfo {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub(crate) struct PartParagraph {
+    /// part 名，例如 word/header1.xml
+    pub part: String,
+    /// 该 part 根元素下第几个块（与 set_part_text 的 index 一致）
+    pub index: usize,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct InspectResult {
     pub blocks: Vec<DocBlock>,
     pub styles: Vec<StyleInfo>,
@@ -69,6 +79,9 @@ pub(crate) struct InspectResult {
     pub comments: usize,
     pub revisions: usize,
     pub sections: usize,
+    /// 页眉/页脚里的顶层段落（可直接改文字，其它内容原样保留）
+    pub header_paragraphs: Vec<PartParagraph>,
+    pub footer_paragraphs: Vec<PartParagraph>,
     /// 解析时跳过的 part（原样保留，不在本阶段编辑）
     pub preserved_parts: Vec<String>,
 }
@@ -261,6 +274,11 @@ struct BlockRange {
 
 /// 扫出 `<w:body>` 的直接子块范围（p / tbl / sectPr）。
 fn body_block_ranges(xml: &str) -> Vec<BlockRange> {
+    root_block_ranges(xml, b"body")
+}
+
+/// 扫出指定根元素（body / hdr / ftr）的直接子块范围。
+fn root_block_ranges(xml: &str, root: &[u8]) -> Vec<BlockRange> {
     let mut reader = Reader::from_str(xml);
     let mut depth = 0usize;
     let mut body_depth = 0usize;
@@ -279,7 +297,7 @@ fn body_block_ranges(xml: &str) -> Vec<BlockRange> {
                 depth += 1;
                 let local = event.local_name();
                 let name = local.as_ref();
-                if name == b"body" && !in_body {
+                if name == root && !in_body {
                     in_body = true;
                     body_depth = depth;
                 } else if in_body && depth == body_depth + 1 {
@@ -310,7 +328,7 @@ fn body_block_ranges(xml: &str) -> Vec<BlockRange> {
                         open = None;
                     }
                 }
-                if in_body && depth == body_depth && event.local_name().as_ref() == b"body" {
+                if in_body && depth == body_depth && event.local_name().as_ref() == root {
                     in_body = false;
                 }
                 depth = depth.saturating_sub(1);
@@ -537,6 +555,31 @@ pub(crate) fn inspect_bytes(bytes: &[u8]) -> Result<InspectResult, String> {
         .cloned()
         .collect();
 
+    let collect_paragraphs = |prefix: &str, root: &[u8]| -> Vec<PartParagraph> {
+        let mut names: Vec<&String> = parts
+            .keys()
+            .filter(|name| name.starts_with(prefix) && name.ends_with(".xml"))
+            .collect();
+        names.sort();
+        let mut out = Vec::new();
+        for name in names {
+            let xml = String::from_utf8_lossy(&parts[name]).into_owned();
+            for (index, range) in root_block_ranges(&xml, root).iter().enumerate() {
+                if range.kind != "paragraph" {
+                    continue;
+                }
+                out.push(PartParagraph {
+                    part: name.clone(),
+                    index,
+                    text: parse_paragraph(&xml[range.start..range.end]).text,
+                });
+            }
+        }
+        out
+    };
+    let header_paragraphs = collect_paragraphs("word/header", b"hdr");
+    let footer_paragraphs = collect_paragraphs("word/footer", b"ftr");
+
     Ok(InspectResult {
         blocks,
         styles: style_list,
@@ -547,6 +590,8 @@ pub(crate) fn inspect_bytes(bytes: &[u8]) -> Result<InspectResult, String> {
         comments,
         revisions,
         sections,
+        header_paragraphs,
+        footer_paragraphs,
         preserved_parts,
     })
 }
@@ -637,6 +682,8 @@ struct PatchOp {
     /// merge_table_cells：合并区域的行数/列数
     rows: Option<usize>,
     cols: Option<usize>,
+    /// set_part_text：页眉/页脚 part 名（word/header1.xml 等）
+    part: Option<String>,
     /// set_style_font：是否同时刷新使用该样式的段落中已有的直接格式（默认 true）。
     /// Word 里“直接格式”优先于样式，只改 styles.xml 对已排版的文档不会生效。
     include_direct: Option<bool>,
@@ -787,18 +834,29 @@ fn run_rpr(run: &str) -> &str {
 
 /// 单个顶层段落改文本：保留段落属性与 run 格式；多 run 不同格式/域/超链接时拒绝。
 fn patch_paragraph_text(xml: &str, index: usize, text: &str) -> Result<String, String> {
-    let ranges = body_block_ranges(xml);
+    patch_part_paragraph_text(xml, b"body", index, &format!("第 {index} 块"), text)
+}
+
+/// 指定根元素（body / hdr / ftr）下第 index 个段落改文本。
+fn patch_part_paragraph_text(
+    xml: &str,
+    root: &[u8],
+    index: usize,
+    label: &str,
+    text: &str,
+) -> Result<String, String> {
+    let ranges = root_block_ranges(xml, root);
     let paragraph = ranges
         .get(index)
         .ok_or_else(|| format!("块索引越界: {index}"))?;
     if paragraph.kind != "paragraph" {
         return Err(format!(
-            "块索引 {index} 不是段落（是 {}），set_paragraph_text 只能改段落/标题",
+            "{label}不是段落（是 {}），只能改段落/标题",
             paragraph.kind
         ));
     }
     let fragment = &xml[paragraph.start..paragraph.end];
-    let patched = patch_paragraph_fragment(fragment, &format!("第 {index} 块"), text)?;
+    let patched = patch_paragraph_fragment(fragment, label, text)?;
     Ok(format!(
         "{}{}{}",
         &xml[..paragraph.start],
@@ -1693,6 +1751,9 @@ pub(crate) fn patch_bytes(
         .unwrap_or_default();
     let mut document_dirty = false;
     let mut styles_dirty = false;
+    // 页眉/页脚等 part 的文本缓存：多次改同一个 part 不会互相覆盖
+    let mut part_docs: HashMap<String, String> = HashMap::new();
+    let mut part_dirty: HashSet<String> = HashSet::new();
 
     for op in ops {
         match op.op.as_str() {
@@ -1782,6 +1843,38 @@ pub(crate) fn patch_bytes(
                 document_dirty = true;
                 summaries.push(format!("表格 {index}：拆分第 {row} 行第 {col} 列的合并单元格"));
             }
+            "set_part_text" => {
+                let part = op.part.as_deref().ok_or("set_part_text 需要 part")?;
+                let index = op.index.ok_or("set_part_text 需要 index")?;
+                let text = op.text.as_deref().ok_or("set_part_text 需要 text")?;
+                let is_header = part.starts_with("word/header");
+                let is_footer = part.starts_with("word/footer");
+                if !(part.ends_with(".xml") && (is_header || is_footer)) {
+                    return Err(format!(
+                        "set_part_text 只支持页眉/页脚 part（收到 {part}）"
+                    ));
+                }
+                let xml = match part_docs.get(part) {
+                    Some(xml) => xml.clone(),
+                    None => {
+                        let raw = parts
+                            .get(part)
+                            .ok_or_else(|| format!("找不到 part: {part}"))?;
+                        String::from_utf8_lossy(raw).into_owned()
+                    }
+                };
+                let root: &[u8] = if is_header { b"hdr" } else { b"ftr" };
+                let patched = patch_part_paragraph_text(
+                    &xml,
+                    root,
+                    index,
+                    &format!("{part} 第 {index} 段"),
+                    text,
+                )?;
+                part_docs.insert(part.to_string(), patched);
+                part_dirty.insert(part.to_string());
+                summaries.push(format!("{part}：第 {index} 段文本已更新"));
+            }
             "insert_table_row" | "delete_table_row" | "insert_table_column"
             | "delete_table_column" => {
                 let index = op.index.ok_or("表格操作需要 index（表格所在块下标）")?;
@@ -1823,7 +1916,6 @@ pub(crate) fn patch_bytes(
     if styles_dirty {
         replacements.insert(STYLES_PART.to_string(), styles.into_bytes());
     }
-    let output = write_zip_replacing(bytes, &replacements)?;
     let mut changed_parts = Vec::new();
     if document_dirty {
         changed_parts.push(DOCUMENT_PART.to_string());
@@ -1831,6 +1923,15 @@ pub(crate) fn patch_bytes(
     if styles_dirty {
         changed_parts.push(STYLES_PART.to_string());
     }
+    let mut part_names: Vec<&String> = part_dirty.iter().collect();
+    part_names.sort();
+    for name in part_names {
+        if let Some(xml) = part_docs.get(name) {
+            replacements.insert(name.clone(), xml.clone().into_bytes());
+            changed_parts.push(name.clone());
+        }
+    }
+    let output = write_zip_replacing(bytes, &replacements)?;
     Ok((output, summaries, changed_parts))
 }
 
@@ -2376,6 +2477,54 @@ mod tests {
         assert!(result.preserved_parts.iter().any(|name| name.contains("header1.xml")));
         assert!(result.preserved_parts.iter().any(|name| name.contains("comments.xml")));
         assert_eq!(result.blocks.len(), 4);
+        assert_eq!(result.header_paragraphs.len(), 1);
+        assert_eq!(result.header_paragraphs[0].part, "word/header1.xml");
+        assert_eq!(result.header_paragraphs[0].index, 0);
+        assert_eq!(result.header_paragraphs[0].text, "页眉");
+        assert_eq!(result.footer_paragraphs[0].text, "页脚");
+    }
+
+    #[test]
+    fn patch_header_and_footer_text_keeps_body_and_other_parts() {
+        let bytes = rich_docx();
+        let ops = serde_json::json!([
+            { "op": "set_part_text", "part": "word/header1.xml", "index": 0, "text": "新页眉" },
+            { "op": "set_part_text", "part": "word/footer1.xml", "index": 0, "text": "第 1 页" }
+        ]);
+        let (patched, summaries, changed) = patch_bytes(&bytes, &ops).unwrap();
+        assert!(changed.contains(&"word/header1.xml".to_string()));
+        assert!(changed.contains(&"word/footer1.xml".to_string()));
+        assert!(!changed.contains(&DOCUMENT_PART.to_string()));
+        assert_eq!(summaries.len(), 2);
+
+        let before = read_zip(&bytes).unwrap();
+        let after = read_zip(&patched).unwrap();
+        let header = String::from_utf8(after["word/header1.xml"].clone()).unwrap();
+        let footer = String::from_utf8(after["word/footer1.xml"].clone()).unwrap();
+        assert!(header.contains("新页眉"));
+        assert!(!header.contains(">页眉<"));
+        assert!(footer.contains("第 1 页"));
+        assert_eq!(after.get(DOCUMENT_PART), before.get(DOCUMENT_PART), "正文不能被改");
+        assert_eq!(after.get("word/comments.xml"), before.get("word/comments.xml"));
+
+        let rechecked = inspect_bytes(&patched).unwrap();
+        assert_eq!(rechecked.header_paragraphs[0].text, "新页眉");
+        assert_eq!(rechecked.footer_paragraphs[0].text, "第 1 页");
+    }
+
+    #[test]
+    fn set_part_text_refuses_body_and_bad_indices() {
+        let bytes = rich_docx();
+        for bad in [
+            serde_json::json!([
+                { "op": "set_part_text", "part": "word/document.xml", "index": 0, "text": "x" }
+            ]),
+            serde_json::json!([
+                { "op": "set_part_text", "part": "word/header1.xml", "index": 9, "text": "x" }
+            ]),
+        ] {
+            assert!(patch_bytes(&bytes, &bad).is_err(), "应当拒绝: {bad}");
+        }
     }
 
     #[test]
@@ -2603,6 +2752,39 @@ mod tests {
                     assert!(!updated.merged, "{}", file.display());
                     println!("  merge/split #{} ok", table.index);
                 }
+            }
+
+            // 6) 页眉/页脚文字：只改目标 part，正文不变
+            let header = inspected.header_paragraphs.first().cloned();
+            let footer = inspected.footer_paragraphs.first().cloned();
+            for (label, target) in [("页眉", header), ("页脚", footer)] {
+                let Some(target) = target else { continue };
+                let new_text = format!("Lightr {label}补丁");
+                let ops = serde_json::json!([
+                    { "op": "set_part_text", "part": target.part, "index": target.index, "text": new_text }
+                ]);
+                let (patched, _, changed) = patch_bytes(&bytes, &ops)
+                    .unwrap_or_else(|error| panic!("{} {label}补丁失败: {error}", file.display()));
+                assert_eq!(changed, vec![target.part.clone()], "{}", file.display());
+                let rechecked = inspect_bytes(&patched).unwrap();
+                let list = if label == "页眉" {
+                    &rechecked.header_paragraphs
+                } else {
+                    &rechecked.footer_paragraphs
+                };
+                let updated = list
+                    .iter()
+                    .find(|item| item.part == target.part && item.index == target.index)
+                    .expect("补丁后段落消失");
+                assert_eq!(updated.text, new_text, "{}", file.display());
+                let patched_parts = read_zip(&patched).unwrap();
+                assert_eq!(
+                    patched_parts.get(DOCUMENT_PART),
+                    before.get(DOCUMENT_PART),
+                    "{} 正文被改写",
+                    file.display()
+                );
+                println!("  {label} {} 第 {} 段 -> {new_text}", target.part, target.index);
             }
 
             println!(

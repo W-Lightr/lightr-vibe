@@ -5,7 +5,7 @@ import { computed, ref, watch } from 'vue'
 import { NModal, useMessage } from 'naive-ui'
 import { FileText, LoaderCircle, Trash2, Wand2 } from 'lucide-vue-next'
 import AppSelect from '../../../components/AppSelect.vue'
-import { officeOoxml, type OoxmlFormatOp, type OoxmlInspect } from '../../../services/officeOoxml'
+import { officeOoxml, type OoxmlFormatOp, type OoxmlInspect, type OoxmlPartParagraph } from '../../../services/officeOoxml'
 
 const props = defineProps<{ open: boolean }>()
 const emit = defineEmits<{ close: [] }>()
@@ -73,6 +73,53 @@ const positionOptions = [
   { label: '后', value: 'after' },
 ]
 
+// ---------- 页眉 / 页脚 ----------
+const headerParagraphs = computed(() => inspected.value?.headerParagraphs ?? [])
+const footerParagraphs = computed(() => inspected.value?.footerParagraphs ?? [])
+const headerKey = ref('')
+const footerKey = ref('')
+const headerText = ref('')
+const footerText = ref('')
+
+function partOptions(list: OoxmlPartParagraph[]): Array<{ label: string; value: string }> {
+  return list.map((item) => ({
+    label: `${item.part.replace('word/', '')} · 第 ${item.index + 1} 段 · ${item.text.slice(0, 16) || '（空）'}`,
+    value: `${item.part}#${item.index}`,
+  }))
+}
+
+function findPart(list: OoxmlPartParagraph[], key: string): OoxmlPartParagraph | null {
+  const [part, index] = key.split('#')
+  const parsed = Number.parseInt(index ?? '', 10)
+  return list.find((item) => item.part === part && item.index === parsed) ?? null
+}
+
+watch([headerKey, headerParagraphs], () => {
+  headerText.value = findPart(headerParagraphs.value, headerKey.value)?.text ?? ''
+})
+watch([footerKey, footerParagraphs], () => {
+  footerText.value = findPart(footerParagraphs.value, footerKey.value)?.text ?? ''
+})
+
+function addPartText(
+  list: OoxmlPartParagraph[],
+  key: string,
+  text: string,
+  label: '页眉' | '页脚',
+): void {
+  const target = findPart(list, key)
+  if (!target) {
+    errorText.value = `请先选择要修改的${label}段落`
+    return
+  }
+  const preview = text.replace(/\s+/g, ' ').slice(0, 20)
+  stage(
+    { op: 'set_part_text', part: target.part, index: target.index, text },
+    `${label} ${target.part.replace('word/', '')}：第 ${target.index + 1} 段 → ${preview || '（空）'}`,
+  )
+  errorText.value = ''
+}
+
 const summary = computed(() => {
   const info = inspected.value
   if (!info) return ''
@@ -103,6 +150,10 @@ watch(
     colInput.value = '1'
     mergeRows.value = '2'
     mergeCols.value = '1'
+    headerKey.value = ''
+    footerKey.value = ''
+    headerText.value = ''
+    footerText.value = ''
     position.value = 'after'
     pending.value = []
     report.value = null
@@ -124,6 +175,8 @@ async function pick(): Promise<void> {
     styleId.value = firstHeading?.styleId ?? inspected.value.styles[0]?.id ?? ''
     font.value = firstHeading?.font ?? '宋体'
     tableIndex.value = tableOptions.value[0]?.value ?? ''
+    headerKey.value = partOptions(headerParagraphs.value)[0]?.value ?? ''
+    footerKey.value = partOptions(footerParagraphs.value)[0]?.value ?? ''
   } catch (error) {
     errorText.value = error instanceof Error ? error.message : String(error)
   } finally {
@@ -403,6 +456,72 @@ function close(): void {
             <Wand2 class="h-3.5 w-3.5" />
             加入改动
           </button>
+        </div>
+
+        <div
+          v-if="headerParagraphs.length || footerParagraphs.length"
+          class="grid gap-2 rounded-lg border border-line bg-white p-3"
+        >
+          <p class="text-caption font-medium text-neutral-700">页眉 / 页脚</p>
+          <template v-if="headerParagraphs.length">
+            <label class="grid gap-1 text-caption text-neutral-500">
+              页眉段落
+              <AppSelect
+                block
+                :model-value="headerKey"
+                :options="partOptions(headerParagraphs)"
+                aria-label="要修改的页眉段落"
+                @update:model-value="(value: string | number) => (headerKey = String(value))"
+              />
+            </label>
+            <div class="flex items-end gap-2">
+              <label class="grid flex-1 gap-1 text-caption text-neutral-500">
+                页眉文字
+                <input
+                  v-model="headerText"
+                  class="field-focus h-8 rounded-lg border border-line px-2.5 text-body-sm text-neutral-800 outline-none"
+                />
+              </label>
+              <button
+                class="h-8 cursor-pointer rounded-lg border border-line bg-white px-2.5 text-caption text-neutral-700 transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:text-neutral-300"
+                :disabled="applying || !headerKey"
+                @click="addPartText(headerParagraphs, headerKey, headerText, '页眉')"
+              >
+                加入改动
+              </button>
+            </div>
+          </template>
+          <template v-if="footerParagraphs.length">
+            <label class="grid gap-1 text-caption text-neutral-500">
+              页脚段落
+              <AppSelect
+                block
+                :model-value="footerKey"
+                :options="partOptions(footerParagraphs)"
+                aria-label="要修改的页脚段落"
+                @update:model-value="(value: string | number) => (footerKey = String(value))"
+              />
+            </label>
+            <div class="flex items-end gap-2">
+              <label class="grid flex-1 gap-1 text-caption text-neutral-500">
+                页脚文字
+                <input
+                  v-model="footerText"
+                  class="field-focus h-8 rounded-lg border border-line px-2.5 text-body-sm text-neutral-800 outline-none"
+                />
+              </label>
+              <button
+                class="h-8 cursor-pointer rounded-lg border border-line bg-white px-2.5 text-caption text-neutral-700 transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:text-neutral-300"
+                :disabled="applying || !footerKey"
+                @click="addPartText(footerParagraphs, footerKey, footerText, '页脚')"
+              >
+                加入改动
+              </button>
+            </div>
+          </template>
+          <p class="text-micro text-neutral-400">
+            只替换选中段落的文字，页眉页脚里的表格、页码域、图片原样保留；多 run 不同格式或含域/超链接的段落会拒绝。
+          </p>
         </div>
 
         <div class="grid gap-2 rounded-lg border border-line bg-white p-3">

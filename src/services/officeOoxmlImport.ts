@@ -87,13 +87,30 @@ export function annotateContentWithOoxml(
   }
 
   const preserved: string[] = []
-  if (inspect.hasHeader) preserved.push('页眉')
-  if (inspect.hasFooter) preserved.push('页脚')
+  const editable: string[] = []
+  if (inspect.hasHeader) {
+    preserved.push('页眉')
+    if (inspect.headerParagraphs.length) editable.push('页眉')
+  }
+  if (inspect.hasFooter) {
+    preserved.push('页脚')
+    if (inspect.footerParagraphs.length) editable.push('页脚')
+  }
   if (inspect.comments > 0) preserved.push(`${inspect.comments} 条批注`)
   if (inspect.revisions > 0) preserved.push(`${inspect.revisions} 处修订`)
+  const readOnly = preserved.filter((item) => !editable.includes(item))
+  const editableNote = editable.length
+    ? `${editable.join('、')}可在「Word 文档工具」里改文字`
+    : ''
+  const note = [
+    readOnly.length ? `${readOnly.join('、')}已原样保留（当前只读）` : '',
+    editableNote,
+  ]
+    .filter(Boolean)
+    .join('；')
   return {
     matched,
-    note: preserved.length ? `${preserved.join('、')}已原样保留（当前只读）` : null,
+    note: note || null,
     texts,
     formats,
     tables,

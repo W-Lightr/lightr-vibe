@@ -21,8 +21,16 @@ export interface OoxmlBlock {
   cells?: string[][] | null
 }
 
-export interface OoxmlStyle {
-  id: string
+/** 页眉/页脚里的顶层段落（可直接改文字） */
+export interface OoxmlPartParagraph {
+  /** part 名，例如 word/header1.xml */
+  part: string
+  /** 该 part 根元素下第几个块（与 set_part_text 的 index 一致） */
+  index: number
+  text: string
+}
+
+export interface OoxmlStyle {  id: string
   name: string | null
   basedOn: string | null
   font: string | null
@@ -40,6 +48,9 @@ export interface OoxmlInspect {
   comments: number
   revisions: number
   sections: number
+  /** 页眉/页脚里的顶层段落 */
+  headerParagraphs: OoxmlPartParagraph[]
+  footerParagraphs: OoxmlPartParagraph[]
   preservedParts: string[]
 }
 
@@ -61,6 +72,7 @@ export interface OoxmlFormatOp {
     | 'set_cell_text'
     | 'merge_table_cells'
     | 'split_table_cell'
+    | 'set_part_text'
   styleId?: string
   index?: number
   font?: string
@@ -75,6 +87,8 @@ export interface OoxmlFormatOp {
   cols?: number
   /** 插入位置，默认 after */
   position?: 'before' | 'after'
+  /** set_part_text：页眉/页脚 part 名 */
+  part?: string
 }
 
 export const officeOoxml = {

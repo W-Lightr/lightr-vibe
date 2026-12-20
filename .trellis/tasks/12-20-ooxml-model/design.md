@@ -63,9 +63,17 @@ Word 的字体优先级：**直接格式 > 样式 > docDefaults**，并可能被
   导出时逐格比较（忽略空白差异），只生成改过的 `set_cell_text`。
   行/列数、表格数量与基线不一致时明确拒绝，避免静默丢改动。
 
+## 页眉 / 页脚文字（阶段四）
+
+- `root_block_ranges(xml, root)`：把原来的 body 扫描泛化成 body / `w:hdr` / `w:ftr` 三种根。
+- `inspect` 返回 `headerParagraphs` / `footerParagraphs`：`part + 块下标 + 文本`，编辑器仍只读。
+- `set_part_text`：只允许 `word/header*.xml` / `word/footer*.xml`，按块下标复用段落文字补丁；
+  多次改同一个 part 走内存缓存，不会互相覆盖；只替换目标 part，其余 part 字节不变。
+- 拒绝场景：part 不在页眉页脚白名单、块下标越界、目标不是段落、段落含域/超链接/修订。
+
 ## 后续阶段
 
 1. 打开时用 inspect 结果初始化视图（blockId/styleId/directFormat），替换旧 import。
 2. 保存走 patch（原文件 + 改动记录），草稿 schema v2。
-3. 表格结构 / 图片 / 节 / 页眉页脚 / 脚注编辑。
+3. 图片 / 脚注编辑。
 4. 批注、修订、域、比较红line（可复用 docx-engine 或 GenOffice CLI）。
