@@ -3343,6 +3343,14 @@ mod tests {
     }
 
     fn build_docx_binary(document: &str, styles: &str, extra: &[(&str, &[u8])]) -> Vec<u8> {
+        let owned: Vec<(String, Vec<u8>)> = extra
+            .iter()
+            .map(|(name, content)| (name.to_string(), content.to_vec()))
+            .collect();
+        write_docx(document, styles, &owned)
+    }
+
+    fn write_docx(document: &str, styles: &str, extra: &[(String, Vec<u8>)]) -> Vec<u8> {
         let cursor = Cursor::new(Vec::new());
         let mut writer = zip::ZipWriter::new(cursor);
         let options = zip::write::SimpleFileOptions::default();
@@ -3351,7 +3359,7 @@ mod tests {
         writer.start_file(STYLES_PART, options).unwrap();
         writer.write_all(styles.as_bytes()).unwrap();
         for (name, content) in extra {
-            writer.start_file(*name, options).unwrap();
+            writer.start_file(name.as_str(), options).unwrap();
             writer.write_all(content).unwrap();
         }
         writer.finish().unwrap().into_inner()
@@ -4487,7 +4495,6 @@ mod tests {
     }
 
     /// 真实文档语料回归：`LIGHTR_OOXML_CORPUS` 指向目录（默认 Downloads），最多 20 份。
-    /// 断言：可解析、无操作保存字节一致、改样式/字体成功且其它 part 不变。
     #[test]
     #[ignore]
     fn regression_corpus_from_env() {
@@ -4497,6 +4504,206 @@ mod tests {
                 std::env::var("USERPROFILE").unwrap_or_default()
             )
         });
+        run_corpus(&dir);
+    }
+
+    /// 合成语料：覆盖页眉页脚/脚注/批注/修订/图片/超链接/混合格式/表格等组合，
+    /// 每次 `cargo test` 都会跑，避免只有单点用例。
+    #[test]
+    fn regression_synthetic_corpus() {
+        let dir = std::env::temp_dir().join("lightr-ooxml-synthetic-corpus");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let corpus = synthetic_corpus();
+        assert!(corpus.len() >= 20, "合成语料至少 20 份");
+        for (name, bytes) in corpus {
+            std::fs::write(dir.join(name), bytes).unwrap();
+        }
+        run_corpus(dir.to_str().unwrap());
+    }
+
+    /// 生成 20 份结构各异的 docx（不依赖外部文件）。
+    fn synthetic_corpus() -> Vec<(String, Vec<u8>)> {
+        let mut docs: Vec<(String, Vec<u8>)> = Vec::new();
+        let png = fake_png(60, 40);
+        let rels_with_image = DOC_RELS.replace(
+            "</Relationships>",
+            "<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"media/image1.png\"/></Relationships>",
+        );
+        let image_extras = |rels: &str, media: bool| -> Vec<(String, Vec<u8>)> {
+            let mut extras: Vec<(String, Vec<u8>)> = vec![
+                (
+                    "[Content_Types].xml".to_string(),
+                    CONTENT_TYPES.as_bytes().to_vec(),
+                ),
+                (
+                    "word/_rels/document.xml.rels".to_string(),
+                    rels.as_bytes().to_vec(),
+                ),
+            ];
+            if media {
+                extras.push(("word/media/image1.png".to_string(), png.clone()));
+            }
+            extras
+        };
+
+        // 1-3：纯文字 + 不同字体（直接格式）
+        for (index, font) in ["宋体", "黑体", "楷体"].iter().enumerate() {
+            let doc = DOC.replace("楷体", font);
+            docs.push((format!("text-{index}.docx"), build_docx(&doc, STYLES, &[])));
+        }
+
+        // 4-6：表格（基础 / 合并单元格 / 带底纹）
+        docs.push(("table-basic.docx".into(), build_docx(TABLE_DOC, STYLES, &[])));
+        let merged = TABLE_DOC.replace(
+            "<w:tc><w:tcPr><w:shd w:fill=\"EEEEEE\"/></w:tcPr><w:p><w:r><w:t>A1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>B1</w:t></w:r></w:p></w:tc>",
+            "<w:tc><w:tcPr><w:gridSpan w:val=\"2\"/></w:tcPr><w:p><w:r><w:t>A1</w:t></w:r></w:p></w:tc>",
+        );
+        docs.push(("table-merged.docx".into(), build_docx(&merged, STYLES, &[])));
+        let vmerge = TABLE_DOC.replace(
+            "<w:tc><w:tcPr><w:shd w:fill=\"EEEEEE\"/></w:tcPr><w:p><w:r><w:t>A1</w:t></w:r></w:p></w:tc>",
+            "<w:tc><w:tcPr><w:vMerge w:val=\"restart\"/></w:tcPr><w:p><w:r><w:t>A1</w:t></w:r></w:p></w:tc>",
+        )
+        .replace(
+            "<w:tc><w:tcPr><w:shd w:fill=\"EEEEEE\"/></w:tcPr><w:p><w:r><w:t>A2</w:t></w:r></w:p></w:tc>",
+            "<w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p/></w:tc>",
+        );
+        docs.push(("table-vmerge.docx".into(), build_docx(&vmerge, STYLES, &[])));
+
+        // 7-8：页眉页脚 + 批注
+        docs.push(("rich.docx".into(), rich_docx()));
+        let multi_header = HEADER.replace(
+            "</w:hdr>",
+            "<w:p><w:r><w:t>第二行页眉</w:t></w:r></w:p></w:hdr>",
+        );
+        docs.push((
+            "rich-multi-header.docx".into(),
+            build_docx(
+                RICH_DOC,
+                STYLES,
+                &[
+                    ("word/header1.xml", multi_header.as_str()),
+                    ("word/footer1.xml", FOOTER),
+                    ("word/comments.xml", COMMENTS),
+                ],
+            ),
+        ));
+
+        // 9-10：脚注 / 尾注
+        docs.push((
+            "notes-footnote.docx".into(),
+            build_docx(RICH_DOC, STYLES, &[("word/footnotes.xml", FOOTNOTES)]),
+        ));
+        docs.push((
+            "notes-both.docx".into(),
+            build_docx(
+                RICH_DOC,
+                STYLES,
+                &[
+                    ("word/footnotes.xml", FOOTNOTES),
+                    ("word/endnotes.xml", ENDNOTES),
+                ],
+            ),
+        ));
+
+        // 11-13：超链接 / 混合格式 / 内容控件
+        let hyperlink_doc = RICH_DOC.replace(
+            "<w:tbl>",
+            "<w:p><w:r><w:t>前</w:t></w:r><w:hyperlink r:id=\"rId1\"><w:r><w:t>链接</w:t></w:r></w:hyperlink><w:r><w:t>后</w:t></w:r></w:p><w:tbl>",
+        );
+        docs.push(("inline-hyperlink.docx".into(), build_docx(&hyperlink_doc, STYLES, &[])));
+        let mixed_doc = RICH_DOC.replace(
+            "<w:tbl>",
+            "<w:p><w:r><w:t>普通</w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>重点</w:t></w:r><w:r><w:t>结尾</w:t></w:r></w:p><w:tbl>",
+        );
+        docs.push(("inline-mixed.docx".into(), build_docx(&mixed_doc, STYLES, &[])));
+        let sdt_doc = RICH_DOC.replace(
+            "<w:tbl>",
+            "<w:p><w:r><w:t>文</w:t></w:r><w:sdt><w:sdtPr/><w:sdtContent><w:r><w:t>控件</w:t></w:r></w:sdtContent></w:sdt></w:p><w:tbl>",
+        );
+        docs.push(("inline-sdt.docx".into(), build_docx(&sdt_doc, STYLES, &[])));
+
+        // 14-15：修订（内联 / 表格行）
+        let revisions_doc = RICH_DOC.replace(
+            "<w:tbl>",
+            "<w:p><w:r><w:t>保留</w:t></w:r><w:ins w:id=\"1\" w:author=\"a\"><w:r><w:t>新增</w:t></w:r></w:ins><w:del w:id=\"2\" w:author=\"a\"><w:r><w:delText>删除</w:delText></w:r></w:del><w:r><w:rPr><w:rPrChange w:id=\"3\" w:author=\"a\"><w:rPr/></w:rPrChange></w:rPr><w:t>后</w:t></w:r></w:p><w:tbl>",
+        );
+        docs.push(("revisions-inline.docx".into(), build_docx(&revisions_doc, STYLES, &[])));
+        let revisions_rows = revisions_doc.replace(
+            "<w:tbl>",
+            "<w:tbl><w:tr><w:trPr><w:del w:id=\"9\" w:author=\"a\"/></w:trPr><w:tc><w:p><w:r><w:t>删行</w:t></w:r></w:p></w:tc></w:tr>",
+        );
+        docs.push(("revisions-rows.docx".into(), build_docx(&revisions_rows, STYLES, &[])));
+
+        // 16-18：图片（引用 / 未引用 / 多张）
+        let image_doc = RICH_DOC.replace(
+            "<w:sectPr/>",
+            &format!("{}{}", inline_drawing("rId2", 300000, 200000, 1, "image1.png"), "<w:sectPr/>"),
+        );
+        docs.push((
+            "image-1.docx".into(),
+            write_docx(&image_doc, STYLES, &image_extras(&rels_with_image, true)),
+        ));
+        docs.push((
+            "image-orphan.docx".into(),
+            write_docx(RICH_DOC, STYLES, &image_extras(&rels_with_image, true)),
+        ));
+        let two_images = RICH_DOC.replace(
+            "<w:sectPr/>",
+            &format!(
+                "{}{}{}",
+                inline_drawing("rId2", 300000, 200000, 1, "image1.png"),
+                inline_drawing("rId3", 400000, 100000, 2, "image2.png"),
+                "<w:sectPr/>"
+            ),
+        );
+        let rels_two = DOC_RELS.replace(
+            "</Relationships>",
+            "<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"media/image1.png\"/><Relationship Id=\"rId3\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"media/image2.png\"/></Relationships>",
+        );
+        let mut extras_two = image_extras(&rels_two, true);
+        extras_two.push(("word/media/image2.png".to_string(), png.clone()));
+        docs.push((
+            "image-2.docx".into(),
+            write_docx(&two_images, STYLES, &extras_two),
+        ));
+
+        // 19-20：综合（页眉页脚 + 脚注 + 批注 + 表格 + 修订）
+        let combo_doc = RICH_DOC.replace(
+            "<w:tbl>",
+            "<w:p><w:ins w:id=\"5\" w:author=\"a\"><w:r><w:t>综合新增</w:t></w:r></w:ins></w:p><w:tbl>",
+        );
+        docs.push((
+            "combo-a.docx".into(),
+            build_docx(
+                &combo_doc,
+                STYLES,
+                &[
+                    ("word/header1.xml", HEADER),
+                    ("word/footer1.xml", FOOTER),
+                    ("word/comments.xml", COMMENTS),
+                    ("word/footnotes.xml", FOOTNOTES),
+                ],
+            ),
+        ));
+        docs.push((
+            "combo-b.docx".into(),
+            build_docx(
+                TABLE_DOC,
+                STYLES,
+                &[
+                    ("word/header1.xml", multi_header.as_str()),
+                    ("word/footer1.xml", FOOTER),
+                    ("word/endnotes.xml", ENDNOTES),
+                ],
+            ),
+        ));
+
+        docs
+    }
+
+    /// 对目录里的 docx 逐份跑同一套回归检查（真实语料与合成语料共用）。
+    fn run_corpus(dir: &str) {
         let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
             .expect("语料目录不可读")
             .flatten()
@@ -4525,6 +4732,44 @@ mod tests {
                     "{} 的 part 被改写: {name}",
                     file.display()
                 );
+            }
+
+            // 1.5) 段落文字补丁（含超链接/内容控件/混合格式的段落也要能改；
+            //      真实文档里遇到复杂域等合法拒绝就跳过）
+            if let Some(block) = inspected
+                .blocks
+                .iter()
+                .find(|block| block.kind == "paragraph" && !block.text.trim().is_empty())
+            {
+                let new_text = format!("{}（补丁）", block.text);
+                let ops = serde_json::json!([
+                    { "op": "set_paragraph_text", "index": block.index, "text": new_text }
+                ]);
+                match patch_bytes(&bytes, &ops) {
+                    Ok((patched, _, _)) => {
+                        let rechecked = inspect_bytes(&patched).unwrap();
+                        let updated = rechecked
+                            .blocks
+                            .iter()
+                            .find(|item| item.index == block.index)
+                            .expect("补丁后段落消失");
+                        assert_eq!(updated.text, new_text, "{}", file.display());
+                        let patched_parts = read_zip(&patched).unwrap();
+                        for (name, content) in before.iter() {
+                            if name == DOCUMENT_PART {
+                                continue;
+                            }
+                            assert_eq!(
+                                patched_parts.get(name),
+                                Some(content),
+                                "{} 文本补丁改写了 part: {name}",
+                                file.display()
+                            );
+                        }
+                        println!("  text #{} patched", block.index);
+                    }
+                    Err(error) => println!("  text #{} skipped: {error}", block.index),
+                }
             }
 
             // 2) 改第一个标题样式字体，验证生效且其它 part 不变
