@@ -172,7 +172,8 @@ fn tool_defs() -> Vec<serde_json::Value> {
                 "properties": {
                     "from": { "type": "integer", "minimum": 0, "description": "Start block index (default 0)." },
                     "count": { "type": "integer", "minimum": 1, "maximum": 200, "description": "Max blocks to return (default 40)." },
-                    "maxChars": { "type": "integer", "minimum": 200, "maximum": 60000, "description": "Char budget for block text (default 8000)." }
+                    "maxChars": { "type": "integer", "minimum": 200, "maximum": 60000, "description": "Char budget for block text (default 8000)." },
+                    "query": { "type": "string", "description": "Only return blocks whose text contains this string (case-insensitive)." }
                 }
             }
         }),
@@ -190,7 +191,7 @@ fn tool_defs() -> Vec<serde_json::Value> {
                             "type": "object",
                             "required": ["op"],
                             "properties": {
-                                "op": { "type": "string", "enum": ["replace_paragraph", "insert_paragraph", "append_paragraph", "insert_table", "replace_text", "replace_document", "set_title", "set_block_format", "set_table_style", "set_table_cell_style", "delete_block", "move_block", "insert_table_row", "delete_table_row", "insert_table_column", "delete_table_column", "set_table_cell_align", "set_table_column_widths", "set_table_header_row", "insert_image", "delete_image", "resize_image", "set_link", "remove_link", "set_list", "insert_page_break"] },
+                                "op": { "type": "string", "enum": ["replace_paragraph", "insert_paragraph", "append_paragraph", "insert_table", "replace_text", "replace_document", "set_title", "set_block_format", "set_table_style", "set_table_cell_style", "delete_block", "move_block", "insert_table_row", "delete_table_row", "insert_table_column", "delete_table_column", "set_table_cell_align", "set_table_column_widths", "set_table_header_row", "merge_table_cells", "split_table_cell", "insert_image", "delete_image", "resize_image", "set_image_align", "set_link", "remove_link", "set_list", "insert_page_break", "set_page_setup"] },
                                 "headers": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "Required for insert_table. Non-empty column names." },
                                 "rows": { "type": "array", "minItems": 1, "items": { "type": "array", "items": { "type": "string" } }, "description": "Required for insert_table. Data rows only, one string per column." },
                                 "index": { "type": "integer", "minimum": 0 },
@@ -226,7 +227,14 @@ fn tool_defs() -> Vec<serde_json::Value> {
                                 "image": { "type": "object", "description": "insert_image: {src|dataUrl, alt?, width?, height?}.", "properties": { "src": { "type": "string" }, "dataUrl": { "type": "string" }, "alt": { "type": "string" }, "width": { "type": "integer" }, "height": { "type": "integer" } } },
                                 "src": { "type": "string" },
                                 "href": { "type": "string", "description": "set_link: target URL." },
-                                "type": { "type": "string", "enum": ["bullet", "ordered", "none"], "description": "set_list: list type (none unwraps an existing list)." }
+                                "type": { "type": "string", "enum": ["bullet", "ordered", "none"], "description": "set_list: list type (none unwraps an existing list)." },
+                                "widthTwips": { "type": "integer", "description": "set_page_setup: page width in twips (A4 = 11906)." },
+                                "heightTwips": { "type": "integer", "description": "set_page_setup: page height in twips (A4 = 16838)." },
+                                "marginTop": { "type": "integer", "description": "set_page_setup: margins in twips." },
+                                "marginRight": { "type": "integer" },
+                                "marginBottom": { "type": "integer" },
+                                "marginLeft": { "type": "integer" },
+                                "orientation": { "type": "string", "enum": ["portrait", "landscape"] }
                             }
                         }
                     }

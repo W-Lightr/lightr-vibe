@@ -134,6 +134,29 @@ export const AcademicFormat = Extension.create({
         },
       },
       {
+        // 图片对齐（左/中/右）：图片是块级 inline=false 节点，用 margin 控制。
+        types: ['image'],
+        attributes: {
+          align: {
+            default: null,
+            parseHTML: (element: HTMLElement) => element.dataset.align ?? null,
+            renderHTML: (attrs: Record<string, unknown>) => {
+              const align = attrs.align
+              if (align === 'center') {
+                return { 'data-align': 'center', style: 'display: block; margin-left: auto; margin-right: auto' }
+              }
+              if (align === 'right') {
+                return { 'data-align': 'right', style: 'display: block; margin-left: auto; margin-right: 0' }
+              }
+              if (align === 'left') {
+                return { 'data-align': 'left', style: 'display: block; margin-left: 0; margin-right: auto' }
+              }
+              return {}
+            },
+          },
+        },
+      },
+      {
         // 表格也要锚到 docx 的 body 块下标，并记住导入时的单元格文本基线：
         // 补丁导出靠它判断“改过哪些单元格”，从而只写 `<w:tc>` 里的文字。
         types: ['table'],

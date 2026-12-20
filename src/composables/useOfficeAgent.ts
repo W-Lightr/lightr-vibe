@@ -57,6 +57,8 @@ const SYSTEM_PROMPTS: Record<OfficeAgentMode, string> = {
     '表格样式（斑马纹、表头底纹）用 set_table_style：{"op":"set_table_style","index":N,"zebra":true,"fill":"F7F7F7","headerFill":"EDEDED"}，clear:true 清除；单个单元格用 set_table_cell_style {index,row,col,fill}。' +
     '块顺序用 delete_block / move_block；表格增删行列用 insert_table_row/delete_table_row/insert_table_column/delete_table_column，单元格对齐与列宽用 set_table_cell_align / set_table_column_widths。' +
     '插入/替换段落可以用 runs 表达局部加粗/斜体/颜色/链接；链接用 set_link/remove_link，图片用 insert_image/delete_image/resize_image，列表用 set_list（from/to/type），分页符用 insert_page_break。' +
+    '页面设置（页边距/纸张/方向）用 set_page_setup（twips，A4 宽 11906 高 16838）。' +
+    '表格合并/拆分用 merge_table_cells / split_table_cell（首发列+行列数），图片对齐用 set_image_align；按关键字找块用 office_get_document 的 query 参数。' +
     '先核对已有表格，避免重复插入。不要把 Markdown 管道表格写进段落，不要编造数据、图片链接或占位图。' +
     '用户请求：',
   slide:

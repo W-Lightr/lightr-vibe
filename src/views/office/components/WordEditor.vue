@@ -171,7 +171,7 @@ const editor = useEditor({
   },
   onCreate: ({ editor: created }) => {
     // 编辑器就绪即注册，保证 Office AI 面板首次发送时 session/new 能注入 office MCP。
-    void registerOfficeDocument(OFFICE_DOC_ID, title.value, created.getJSON()).catch(
+    void registerOfficeDocument(OFFICE_DOC_ID, title.value, created.getJSON(), { ...pageSetup.value }).catch(
       () => undefined,
     )
     // 草稿带补丁栈时，优先按原文件重放（恢复成 docx 真相）
@@ -282,7 +282,7 @@ function persistDraft(): boolean {
     saveState.value = 'idle'
   }
   // 同步给主进程：Lightr Agent 的 office_get_document / office_apply_ops 读这份快照。
-  void updateOfficeDocument(OFFICE_DOC_ID, draft.title, draft.content).catch(() => undefined)
+  void updateOfficeDocument(OFFICE_DOC_ID, draft.title, draft.content, { ...pageSetup.value }).catch(() => undefined)
   if (saveTimer) {
     clearTimeout(saveTimer)
     saveTimer = null
@@ -554,7 +554,30 @@ function applyRemoteSnapshot(snapshot: OfficeDocumentSnapshot): void {
   if (snapshot.title !== title.value) title.value = snapshot.title
   const current = editor.value
   if (!current) return
-  if (JSON.stringify(current.getJSON()) === JSON.stringify(snapshot.content)) return
+  let pageChanged = false
+  if (snapshot.pageSetup) {
+    const next = snapshot.pageSetup
+    const merged = {
+      ...pageSetup.value,
+      ...(Number.isFinite(next.widthTwips) ? { widthTwips: next.widthTwips } : {}),
+      ...(Number.isFinite(next.heightTwips) ? { heightTwips: next.heightTwips } : {}),
+      ...(Number.isFinite(next.marginTop) ? { marginTop: next.marginTop } : {}),
+      ...(Number.isFinite(next.marginRight) ? { marginRight: next.marginRight } : {}),
+      ...(Number.isFinite(next.marginBottom) ? { marginBottom: next.marginBottom } : {}),
+      ...(Number.isFinite(next.marginLeft) ? { marginLeft: next.marginLeft } : {}),
+      ...(next.orientation === 'portrait' || next.orientation === 'landscape'
+        ? { orientation: next.orientation }
+        : {}),
+    }
+    if (JSON.stringify(merged) !== JSON.stringify(pageSetup.value)) {
+      pageSetup.value = merged
+      pageChanged = true
+    }
+  }
+  if (JSON.stringify(current.getJSON()) === JSON.stringify(snapshot.content)) {
+    if (pageChanged) persistDraft()
+    return
+  }
   current.commands.setContent(snapshot.content, { emitUpdate: false })
   // Agent 修改后立即落本地草稿，避免关闭窗口后用旧草稿覆盖 Agent 结果。
   persistDraft()
@@ -679,7 +702,7 @@ onMounted(async () => {
   await nextTick()
   const current = editor.value
   if (current) {
-    await registerOfficeDocument(OFFICE_DOC_ID, title.value, current.getJSON()).catch(
+    await registerOfficeDocument(OFFICE_DOC_ID, title.value, current.getJSON(), { ...pageSetup.value }).catch(
       () => undefined,
     )
   }

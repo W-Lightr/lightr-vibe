@@ -18,6 +18,9 @@ pub struct OfficeDocumentState {
     pub doc_id: String,
     pub title: String,
     pub content: Value,
+    /// 页面设置（页边距/纸张/方向）；由编辑器同步，Agent 可读写
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_setup: Option<Value>,
     pub updated_at: u64,
 }
 
@@ -48,6 +51,7 @@ static ACTIVE_SLIDES: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 static SHEETS: OnceLock<Mutex<HashMap<String, SheetState>>> = OnceLock::new();
 static ACTIVE_SHEET: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 static HISTORY: OnceLock<Mutex<HashMap<String, Vec<Value>>>> = OnceLock::new();
+static REDO: OnceLock<Mutex<HashMap<String, Vec<Value>>>> = OnceLock::new();
 const HISTORY_LIMIT: usize = 20;
 
 fn docs() -> &'static Mutex<HashMap<String, OfficeDocumentState>> {
@@ -91,6 +95,35 @@ fn push_history(key: String, value: Value) {
     if entry.len() > HISTORY_LIMIT {
         entry.remove(0);
     }
+}
+
+fn redo_stack() -> &'static Mutex<HashMap<String, Vec<Value>>> {
+    REDO.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn push_redo(key: String, value: Value) {
+    let mut map = redo_stack()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let entry = map.entry(key).or_default();
+    entry.push(value);
+    if entry.len() > HISTORY_LIMIT {
+        entry.remove(0);
+    }
+}
+
+fn pop_redo(key: &str) -> Option<Value> {
+    let mut map = redo_stack()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    map.get_mut(key).and_then(Vec::pop)
+}
+
+fn clear_redo(key: &str) {
+    let mut map = redo_stack()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    map.remove(key);
 }
 
 fn pop_history(key: &str) -> Option<Value> {
@@ -703,6 +736,43 @@ fn apply_ops(state: &mut OfficeDocumentState, ops: &[Value]) -> Result<Vec<Strin
             .and_then(Value::as_str)
             .ok_or_else(|| "op 缺少 op 字段".to_string())?;
         match kind {
+            "set_page_setup" => {
+                let mut setup = state.page_setup.clone().unwrap_or_else(|| json!({}));
+                if !setup.is_object() {
+                    setup = json!({});
+                }
+                let mut changed = 0usize;
+                for key in [
+                    "widthTwips",
+                    "heightTwips",
+                    "marginTop",
+                    "marginRight",
+                    "marginBottom",
+                    "marginLeft",
+                ] {
+                    if let Some(value) = op.get(key) {
+                        let Some(number) = value.as_u64() else {
+                            return Err(format!("{key} 必须是正整数（twips）"));
+                        };
+                        setup[key] = json!(number.clamp(1, 100_000));
+                        changed += 1;
+                    }
+                }
+                if let Some(orientation) = op.get("orientation").and_then(Value::as_str) {
+                    if orientation != "portrait" && orientation != "landscape" {
+                        return Err(format!(
+                            "orientation 只能是 portrait 或 landscape（收到 {orientation}）"
+                        ));
+                    }
+                    setup["orientation"] = json!(orientation);
+                    changed += 1;
+                }
+                if changed == 0 {
+                    return Err("set_page_setup 至少需要 widthTwips/heightTwips/页边距/orientation 之一".into());
+                }
+                state.page_setup = Some(setup);
+                summaries.push("已更新页面设置".to_string());
+            }
             "set_title" => {
                 let title = op
                     .get("title")
@@ -912,6 +982,12 @@ fn apply_ops(state: &mut OfficeDocumentState, ops: &[Value]) -> Result<Vec<Strin
                     if let Some(value) = image.get(key).and_then(Value::as_u64) {
                         attrs.insert(key.into(), json!(value));
                     }
+                }
+                if let Some(align) = image.get("align").and_then(Value::as_str) {
+                    if !matches!(align, "left" | "center" | "right") {
+                        return Err("image.align 只能是 left/center/right".into());
+                    }
+                    attrs.insert("align".into(), json!(align));
                 }
                 let node = json!({ "type": "image", "attrs": Value::Object(attrs) });
                 let children = state
@@ -1126,6 +1202,35 @@ fn apply_ops(state: &mut OfficeDocumentState, ops: &[Value]) -> Result<Vec<Strin
                 children.insert(index, json!({ "type": "pageBreak" }));
                 summaries.push(format!("已在索引 {index} 插入分页符"));
             }
+            "set_image_align" => {
+                let index = op
+                    .get("index")
+                    .and_then(Value::as_u64)
+                    .ok_or("set_image_align 缺少 index")? as usize;
+                let align = op
+                    .get("align")
+                    .and_then(Value::as_str)
+                    .unwrap_or("left");
+                if !matches!(align, "left" | "center" | "right") {
+                    return Err("align 只能是 left/center/right".into());
+                }
+                let children = state
+                    .content
+                    .get_mut("content")
+                    .and_then(Value::as_array_mut)
+                    .ok_or("当前文档缺少 content 数组")?;
+                let block = children
+                    .get_mut(index)
+                    .ok_or_else(|| format!("块索引越界：{index}"))?;
+                if block.get("type").and_then(Value::as_str) != Some("image") {
+                    return Err(format!("set_image_align 只支持图片块（第 {index} 块不是图片）"));
+                }
+                if !block.get("attrs").is_some_and(Value::is_object) {
+                    block["attrs"] = json!({});
+                }
+                block["attrs"]["align"] = json!(align);
+                summaries.push(format!("已设置第 {index} 张图片对齐 → {align}"));
+            }
             "insert_table_row" | "delete_table_row" | "insert_table_column"
             | "delete_table_column" => {
                 let index = op
@@ -1168,6 +1273,48 @@ fn apply_ops(state: &mut OfficeDocumentState, ops: &[Value]) -> Result<Vec<Strin
                             .ok_or("delete_table_column 缺少 col")? as usize;
                         delete_table_column(block, col)?
                     }
+                };
+                summaries.push(format!("表格 {index}：{summary}"));
+            }
+            "merge_table_cells" | "split_table_cell" => {
+                let index = op
+                    .get("index")
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| format!("{kind} 缺少 index（表格所在块下标）"))? as usize;
+                let blocks = state
+                    .content
+                    .get_mut("content")
+                    .and_then(Value::as_array_mut)
+                    .ok_or("当前文档缺少 content 数组")?;
+                let block = table_block_mut(blocks, index, kind)?;
+                let summary = if kind == "merge_table_cells" {
+                    let row = op
+                        .get("row")
+                        .and_then(Value::as_u64)
+                        .ok_or("merge_table_cells 缺少 row")? as usize;
+                    let col = op
+                        .get("col")
+                        .and_then(Value::as_u64)
+                        .ok_or("merge_table_cells 缺少 col")? as usize;
+                    let rows = op
+                        .get("rows")
+                        .and_then(Value::as_u64)
+                        .ok_or("merge_table_cells 缺少 rows")? as usize;
+                    let cols = op
+                        .get("cols")
+                        .and_then(Value::as_u64)
+                        .ok_or("merge_table_cells 缺少 cols")? as usize;
+                    merge_table_cells_json(block, row, col, rows, cols)?
+                } else {
+                    let row = op
+                        .get("row")
+                        .and_then(Value::as_u64)
+                        .ok_or("split_table_cell 缺少 row")? as usize;
+                    let col = op
+                        .get("col")
+                        .and_then(Value::as_u64)
+                        .ok_or("split_table_cell 缺少 col")? as usize;
+                    split_table_cell_json(block, row, col)?
                 };
                 summaries.push(format!("表格 {index}：{summary}"));
             }
@@ -1311,6 +1458,7 @@ fn apply_ops_and_emit(
     if let Ok(value) = serde_json::to_value(previous) {
         push_history(history_key("doc", &doc_id), value);
     }
+    clear_redo(&history_key("doc", &doc_id));
     {
         let mut map = docs()
             .lock()
@@ -1327,6 +1475,7 @@ pub fn office_doc_register(
     doc_id: String,
     title: String,
     content: Value,
+    page_setup: Option<Value>,
 ) -> Result<OfficeDocumentState, String> {
     if !content.is_object() {
         return Err("content 必须是 Tiptap JSON 对象".to_string());
@@ -1335,6 +1484,7 @@ pub fn office_doc_register(
         doc_id: doc_id.clone(),
         title,
         content,
+        page_setup,
         updated_at: now_ms(),
     };
     {
@@ -1352,6 +1502,7 @@ pub fn office_doc_update(
     doc_id: String,
     title: String,
     content: Value,
+    page_setup: Option<Value>,
 ) -> Result<OfficeDocumentState, String> {
     if !content.is_object() {
         return Err("content 必须是 Tiptap JSON 对象".to_string());
@@ -1360,6 +1511,7 @@ pub fn office_doc_update(
         doc_id: doc_id.clone(),
         title,
         content,
+        page_setup,
         updated_at: now_ms(),
     };
     {
@@ -1687,6 +1839,41 @@ pub fn office_doc_undo(
         .ok_or_else(|| "没有可撤销的 AI 修改".to_string())?;
     let mut state: OfficeDocumentState =
         serde_json::from_value(value).map_err(|error| error.to_string())?;
+    // 当前状态压入 redo 栈，支持多级撤销/重做
+    if let Some(current) = state_for(&doc_id) {
+        if let Ok(value) = serde_json::to_value(current) {
+            push_redo(history_key("doc", &doc_id), value);
+        }
+    }
+    state.updated_at = now_ms();
+    {
+        let mut map = docs()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        map.insert(doc_id.clone(), state.clone());
+    }
+    set_active_doc(&doc_id);
+    let _ = app.emit("office://document", &state);
+    Ok(state)
+}
+
+#[tauri::command]
+pub fn office_doc_redo(
+    app: AppHandle,
+    doc_id: Option<String>,
+) -> Result<OfficeDocumentState, String> {
+    let doc_id = doc_id
+        .or_else(active_doc_id)
+        .ok_or_else(|| "没有打开的 Office 文档".to_string())?;
+    let value = pop_redo(&history_key("doc", &doc_id))
+        .ok_or_else(|| "没有可重做的 AI 修改".to_string())?;
+    let mut state: OfficeDocumentState =
+        serde_json::from_value(value).map_err(|error| error.to_string())?;
+    if let Some(current) = state_for(&doc_id) {
+        if let Ok(value) = serde_json::to_value(current) {
+            push_history(history_key("doc", &doc_id), value);
+        }
+    }
     state.updated_at = now_ms();
     {
         let mut map = docs()
@@ -1910,6 +2097,7 @@ fn compact_document(
     from: usize,
     count: usize,
     max_chars: usize,
+    query: Option<&str>,
 ) -> Value {
     let blocks = state
         .content
@@ -1921,7 +2109,30 @@ fn compact_document(
     let mut entries: Vec<Value> = Vec::new();
     let mut truncated = false;
 
-    for (index, node) in blocks.iter().enumerate().skip(from).take(count) {
+    let needle = query.map(|value| value.trim().to_lowercase()).filter(|value| !value.is_empty());
+    let matched_total = needle
+        .as_ref()
+        .map(|needle| {
+            blocks
+                .iter()
+                .filter(|node| json_text(node).to_lowercase().contains(needle))
+                .count()
+        })
+        .unwrap_or(0);
+    let indices: Vec<usize> = match &needle {
+        Some(needle) => blocks
+            .iter()
+            .enumerate()
+            .filter(|(_, node)| json_text(node).to_lowercase().contains(needle))
+            .map(|(index, _)| index)
+            .skip(from)
+            .take(count)
+            .collect(),
+        None => (from..blocks.len().min(from.saturating_add(count))).collect(),
+    };
+
+    for index in indices.iter().copied() {
+        let node = &blocks[index];
         if budget == 0 {
             truncated = true;
             break;
@@ -2032,7 +2243,11 @@ fn compact_document(
         }
     }
 
-    let end = from + entries.len();
+    let end = indices.last().map(|index| index + 1).unwrap_or(from);
+    let more = match &needle {
+        Some(_) => indices.len() < matched_total.saturating_sub(from),
+        None => end < blocks.len(),
+    };
     json!({
         "docId": state.doc_id,
         "title": state.title,
@@ -2041,7 +2256,8 @@ fn compact_document(
         "range": { "from": from, "to": end },
         "blocks": entries,
         "outline": compact_outline(&blocks),
-        "truncated": truncated || end < blocks.len(),
+        "pageSetup": state.page_setup,
+        "truncated": truncated || more,
         "note": "只返回文档片段（默认 40 块 / 8000 字）。继续读用 {from,count}；写回用 office_apply_ops，index 就是这里的块索引。"
     })
 }
@@ -2574,6 +2790,150 @@ fn set_table_header_row(block: &mut Value, enabled: bool) -> Result<String, Stri
     })
 }
 
+fn cell_span(cell: &Value) -> (usize, usize) {
+    let colspan = cell
+        .get("attrs")
+        .and_then(|attrs| attrs.get("colspan"))
+        .and_then(Value::as_u64)
+        .unwrap_or(1)
+        .max(1) as usize;
+    let rowspan = cell
+        .get("attrs")
+        .and_then(|attrs| attrs.get("rowspan"))
+        .and_then(Value::as_u64)
+        .unwrap_or(1)
+        .max(1) as usize;
+    (colspan, rowspan)
+}
+
+fn empty_cell() -> Value {
+    json!({ "type": "tableCell", "content": [{ "type": "paragraph" }] })
+}
+
+fn merge_table_cells_json(
+    block: &mut Value,
+    row: usize,
+    col: usize,
+    rows: usize,
+    cols: usize,
+) -> Result<String, String> {
+    if rows == 0 || cols == 0 {
+        return Err("合并行数/列数必须大于 0".into());
+    }
+    if rows == 1 && cols == 1 {
+        return Err("合并区域至少要有 2 个单元格".into());
+    }
+    let all_rows = block
+        .get("content")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if row + rows > all_rows.len() {
+        return Err(format!(
+            "行越界：从第 {row} 行开始合并 {rows} 行（共 {} 行）",
+            all_rows.len()
+        ));
+    }
+    let width = all_rows
+        .first()
+        .and_then(|row| row.get("content"))
+        .and_then(Value::as_array)
+        .map(Vec::len)
+        .unwrap_or(0);
+    if width == 0 || all_rows.iter().any(|row| row.get("content").and_then(Value::as_array).map(Vec::len) != Some(width)) {
+        return Err("各行单元格数不一致，暂不支持合并（请改用「导出 Word」）".into());
+    }
+    if col + cols > width {
+        return Err(format!("列越界：从第 {col} 列开始合并 {cols} 列（共 {width} 列）"));
+    }
+    for r in row..row + rows {
+        let cells = all_rows[r]["content"].as_array().unwrap();
+        for c in col..col + cols {
+            let (cs, rs) = cell_span(&cells[c]);
+            if cs > 1 || rs > 1 {
+                return Err(format!(
+                    "合并区域包含已合并的单元格（第 {r} 行第 {c} 列），请先拆分"
+                ));
+            }
+        }
+    }
+
+    let rows_mut = table_rows_mut(block)?;
+    {
+        let cell = &mut rows_mut[row]["content"][col];
+        if !cell.get("attrs").is_some_and(Value::is_object) {
+            cell["attrs"] = json!({});
+        }
+        cell["attrs"]["colspan"] = json!(cols);
+        cell["attrs"]["rowspan"] = json!(rows);
+    }
+    for r in (row..row + rows).rev() {
+        let cells = rows_mut[r]
+            .get_mut("content")
+            .and_then(Value::as_array_mut)
+            .ok_or("表格行缺少单元格")?;
+        for c in (col + 1..col + cols).rev() {
+            if c < cells.len() {
+                cells.remove(c);
+            }
+        }
+    }
+    Ok(format!("已合并第 {row} 行第 {col} 列起的 {rows}×{cols} 区域"))
+}
+
+fn split_table_cell_json(block: &mut Value, row: usize, col: usize) -> Result<String, String> {
+    let all_rows = block
+        .get("content")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if row >= all_rows.len() {
+        return Err(format!("行越界：{row}（共 {} 行）", all_rows.len()));
+    }
+    let width = all_rows[row]
+        .get("content")
+        .and_then(Value::as_array)
+        .map(Vec::len)
+        .unwrap_or(0);
+    if col >= width {
+        return Err(format!("列越界：{col}（第 {row} 行共 {width} 列）"));
+    }
+    let target = &all_rows[row]["content"][col];
+    let (colspan, rowspan) = cell_span(target);
+    if colspan <= 1 && rowspan <= 1 {
+        return Err(format!("第 {row} 行第 {col} 列的单元格没有合并，无需拆分"));
+    }
+
+    let rows_mut = table_rows_mut(block)?;
+    // 先把目标格恢复成 1×1
+    {
+        let cell = &mut rows_mut[row]["content"][col];
+        if let Some(attrs) = cell.get_mut("attrs").and_then(Value::as_object_mut) {
+            attrs.remove("colspan");
+            attrs.remove("rowspan");
+        }
+    }
+    let fillers = colspan.saturating_sub(1);
+    for r in row..row + rowspan {
+        if r >= rows_mut.len() {
+            break;
+        }
+        let cells = rows_mut[r]
+            .get_mut("content")
+            .and_then(Value::as_array_mut)
+            .ok_or("表格行缺少单元格")?;
+        let at = if r == row {
+            col + 1
+        } else {
+            col.min(cells.len())
+        };
+        for offset in 0..fillers {
+            cells.insert(at + offset, empty_cell());
+        }
+    }
+    Ok(format!("已拆分第 {row} 行第 {col} 列的合并单元格"))
+}
+
 pub fn call_tool(app: &AppHandle, conn_id: &str, tool: &str, arguments: &Value) -> Value {
     // Pin a tab's connection to its resource. Never fall back to a different tab on lookup failure.
     let result = tab_target(conn_id, tool).and_then(|target| {
@@ -2587,7 +2947,8 @@ pub fn call_tool(app: &AppHandle, conn_id: &str, tool: &str, arguments: &Value) 
                     let from = arg_usize(arguments, "from", 0, 0, 100_000);
                     let count = arg_usize(arguments, "count", 40, 1, 200);
                     let max_chars = arg_usize(arguments, "maxChars", 8_000, 200, 60_000);
-                    compact_document(&state, from, count, max_chars)
+                    let query = arguments.get("query").and_then(Value::as_str);
+                    compact_document(&state, from, count, max_chars, query)
                 }),
             "office_apply_ops" => {
                 let ops = arguments.get("ops").cloned().unwrap_or(Value::Null);
@@ -2660,6 +3021,7 @@ mod tests {
                     { "type": "paragraph", "attrs": { "textAlign": null }, "content": [{ "type": "text", "text": "第二段" }] }
                 ]
             }),
+            page_setup: None,
             updated_at: 0,
         }
     }
@@ -2686,10 +3048,11 @@ mod tests {
             doc_id: "doc".into(),
             title: "长文档".into(),
             content: json!({ "type": "doc", "content": blocks }),
+            page_setup: None,
             updated_at: 0,
         };
 
-        let page = compact_document(&state, 0, 10, 2_000);
+        let page = compact_document(&state, 0, 10, 2_000, None);
         assert_eq!(page["blockCount"], json!(62));
         assert_eq!(page["range"]["from"], json!(0));
         assert_eq!(page["range"]["to"], json!(10));
@@ -2704,7 +3067,7 @@ mod tests {
             .sum();
         assert!(text_size <= 2_000, "字符预算失效: {text_size}");
 
-        let tail = compact_document(&state, 60, 40, 8_000);
+        let tail = compact_document(&state, 60, 40, 8_000, None);
         assert_eq!(tail["range"]["from"], json!(60));
         assert_eq!(tail["range"]["to"], json!(62));
         assert_eq!(tail["truncated"], json!(false));
@@ -2965,7 +3328,7 @@ mod tests {
                 ] }
             ] }
         ] });
-        let doc = compact_document(&state, 0, 10, 8000);
+        let doc = compact_document(&state, 0, 10, 8000, None);
         let first = &doc["blocks"][0];
         assert_eq!(first["format"]["align"], json!("center"));
         assert_eq!(first["format"]["lineHeight"], json!("1.5"));
@@ -3056,6 +3419,87 @@ mod tests {
             json!({ "op": "delete_image", "index": 0 }),
             json!({ "op": "set_link", "index": 0, "find": "不存在", "href": "https://x" }),
             json!({ "op": "set_list", "from": 0, "type": "wat" }),
+        ] {
+            assert!(apply_ops(&mut state, &[bad]).is_err(), "应当拒绝");
+        }
+    }
+
+    #[test]
+    fn set_page_setup_updates_state_and_is_readable() {
+        let mut state = sample_state();
+        apply_ops(&mut state, &[
+            json!({ "op": "set_page_setup", "widthTwips": 11906, "heightTwips": 16838, "marginLeft": 1440, "orientation": "landscape" })
+        ]).unwrap();
+        let setup = state.page_setup.as_ref().expect("page_setup 应写入");
+        assert_eq!(setup["widthTwips"], json!(11906));
+        assert_eq!(setup["marginLeft"], json!(1440));
+        assert_eq!(setup["orientation"], json!("landscape"));
+        let doc = compact_document(&state, 0, 10, 8000, None);
+        assert_eq!(doc["pageSetup"]["orientation"], json!("landscape"));
+
+        for bad in [
+            json!({ "op": "set_page_setup" }),
+            json!({ "op": "set_page_setup", "orientation": "diagonal" }),
+            json!({ "op": "set_page_setup", "widthTwips": -5 }),
+        ] {
+            assert!(apply_ops(&mut state, &[bad]).is_err(), "应当拒绝");
+        }
+    }
+
+    #[test]
+    fn image_align_table_merge_split_and_query() {
+        let mut state = sample_state();
+        state.content = json!({ "type": "doc", "content": [
+            { "type": "paragraph", "content": [{ "type": "text", "text": "关键字：报价单" }] },
+            { "type": "table", "content": [
+                { "type": "tableRow", "content": [
+                    { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "A" }] }] },
+                    { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "B" }] }] }
+                ] },
+                { "type": "tableRow", "content": [
+                    { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "C" }] }] },
+                    { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "D" }] }] }
+                ] }
+            ] }
+        ] });
+
+        // 图片对齐
+        apply_ops(&mut state, &[json!({ "op": "insert_image", "image": { "src": "data:image/png;base64,AAA", "align": "center" } })]).unwrap();
+        let image_index = state.content["content"].as_array().unwrap().len() - 1;
+        assert_eq!(state.content["content"][image_index]["attrs"]["align"], json!("center"));
+        apply_ops(&mut state, &[json!({ "op": "set_image_align", "index": image_index, "align": "right" })]).unwrap();
+        assert_eq!(state.content["content"][image_index]["attrs"]["align"], json!("right"));
+
+        // 合并 1×2，再拆分
+        apply_ops(&mut state, &[json!({ "op": "merge_table_cells", "index": 1, "row": 0, "col": 0, "rows": 1, "cols": 2 })]).unwrap();
+        let table = &state.content["content"][1];
+        let row0 = table["content"][0]["content"].as_array().unwrap();
+        assert_eq!(row0.len(), 1);
+        assert_eq!(row0[0]["attrs"]["colspan"], json!(2));
+        apply_ops(&mut state, &[json!({ "op": "split_table_cell", "index": 1, "row": 0, "col": 0 })]).unwrap();
+        let table = &state.content["content"][1];
+        assert_eq!(table["content"][0]["content"].as_array().unwrap().len(), 2);
+
+        // 纵向合并 2×1，再拆分
+        apply_ops(&mut state, &[json!({ "op": "merge_table_cells", "index": 1, "row": 0, "col": 0, "rows": 2, "cols": 1 })]).unwrap();
+        let table = &state.content["content"][1];
+        assert_eq!(table["content"][0]["content"][0]["attrs"]["rowspan"], json!(2));
+        apply_ops(&mut state, &[json!({ "op": "split_table_cell", "index": 1, "row": 0, "col": 0 })]).unwrap();
+        let table = &state.content["content"][1];
+        assert_eq!(table["content"][1]["content"].as_array().unwrap().len(), 2);
+
+        // 查询定位：只返回包含关键字的块
+        let found = compact_document(&state, 0, 10, 8000, Some("报价单"));
+        let blocks = found["blocks"].as_array().unwrap();
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0]["index"], json!(0));
+        assert_eq!(found["truncated"], json!(false));
+
+        for bad in [
+            json!({ "op": "merge_table_cells", "index": 1, "row": 0, "col": 0, "rows": 1, "cols": 1 }),
+            json!({ "op": "merge_table_cells", "index": 1, "row": 0, "col": 0, "rows": 9, "cols": 1 }),
+            json!({ "op": "split_table_cell", "index": 1, "row": 1, "col": 1 }),
+            json!({ "op": "set_image_align", "index": 0, "align": "middle" }),
         ] {
             assert!(apply_ops(&mut state, &[bad]).is_err(), "应当拒绝");
         }

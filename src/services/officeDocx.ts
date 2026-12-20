@@ -390,8 +390,18 @@ function blockNodes(
         if (image) {
           const width = Math.min(225400, Math.max(1, Number(node.attrs?.width) || 320))
           const height = Math.min(225400, Math.max(1, Number(node.attrs?.height) || 200))
+          const align = node.attrs?.align
+          const alignment =
+            align === 'center'
+              ? AlignmentType.CENTER
+              : align === 'right'
+                ? AlignmentType.RIGHT
+                : align === 'left'
+                  ? AlignmentType.LEFT
+                  : undefined
           out.push(
             new Paragraph({
+              alignment,
               children: [
                 new ImageRun({ type: image.type, data: image.data, transformation: { width, height } }),
               ],

@@ -12,6 +12,15 @@ export interface OfficeDocumentSnapshot {
   docId: string
   title: string
   content: JSONContent
+  pageSetup?: {
+    widthTwips: number
+    heightTwips: number
+    marginTop: number
+    marginRight: number
+    marginBottom: number
+    marginLeft: number
+    orientation: 'portrait' | 'landscape'
+  }
   updatedAt: number
 }
 
@@ -20,9 +29,10 @@ export async function registerOfficeDocument(
   docId: string,
   title: string,
   content: JSONContent,
+  pageSetup?: OfficeDocumentSnapshot['pageSetup'],
 ): Promise<void> {
   if (!isTauri()) return
-  await invoke('office_doc_register', { docId, title, content })
+  await invoke('office_doc_register', { docId, title, content, pageSetup })
 }
 
 /** 同步编辑器最新内容到主进程（Agent 读取/修改用） */
@@ -30,9 +40,10 @@ export async function updateOfficeDocument(
   docId: string,
   title: string,
   content: JSONContent,
+  pageSetup?: OfficeDocumentSnapshot['pageSetup'],
 ): Promise<void> {
   if (!isTauri()) return
-  await invoke('office_doc_update', { docId, title, content })
+  await invoke('office_doc_update', { docId, title, content, pageSetup })
 }
 
 /** 是否已有 Office 文档注册（发送前门禁） */
@@ -124,6 +135,12 @@ export async function onSheetUpdated(
 export async function undoOfficeDocument(docId?: string): Promise<void> {
   if (!isTauri()) throw new Error('仅桌面端支持撤销')
   await invoke('office_doc_undo', { docId })
+}
+
+/** 重做上一次被撤销的 AI 修改 */
+export async function redoOfficeDocument(docId?: string): Promise<void> {
+  if (!isTauri()) throw new Error('仅桌面端支持重做')
+  await invoke('office_doc_redo', { docId })
 }
 
 /** 撤销上一次 AI 幻灯片修改 */

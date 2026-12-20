@@ -1867,8 +1867,8 @@ fn mcp_servers_for(app: &AppHandle, conn_id: &str, engine: AgentType, interactiv
             builtins.push(kb);
         }
     }
-    // Office 窗口注册了当前文档/幻灯片时，只给内置 Lightr Agent 注入 office 工具。
-    if engine == AgentType::LightrAgent
+    // Office 窗口注册了当前文档/幻灯片时，给所有支持 MCP 的引擎注入 office 工具。
+    if crate::engine::get_agent_meta(engine).supports_mcp
         && crate::builtin_tools::is_enabled(crate::builtin_tools::ID_OFFICE)
         && (crate::office::has_active_document()
             || crate::office::has_active_slide_deck()

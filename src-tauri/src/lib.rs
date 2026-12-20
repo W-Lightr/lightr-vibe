@@ -182,6 +182,7 @@ pub fn run() {
             office::sheet_sync_active,
             office::sheet_apply_cells,
             office::office_doc_undo,
+            office::office_doc_redo,
             office::slide_deck_undo,
             office::sheet_undo,
             fs::fs_list_dir,
