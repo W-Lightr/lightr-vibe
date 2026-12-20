@@ -2,6 +2,7 @@
 // why: 后续 Word / 表格 / 演示会各自扩展，但模式枚举先保持最小稳定集合。
 
 import type { JSONContent } from '@tiptap/core'
+import type { OoxmlFormatOp } from '../services/officeOoxml'
 
 export type OfficeMode = 'doc' | 'sheet' | 'slide'
 
@@ -29,10 +30,10 @@ export interface PageSetup {
   orientation: 'portrait' | 'landscape'
 }
 
-/** Word 文档草稿：Tiptap JSON 是编辑器视图；docx 来源与导入基线一并保存（v2）。 */
+/** Word 文档草稿：Tiptap JSON 是编辑器视图；docx 来源与导入基线一并保存（v2），v3 起带补丁栈。 */
 export interface OfficeDocDraft {
-  /** 1 = 旧草稿；2 = 带 docx 来源/基线（补丁导出用） */
-  version: 1 | 2
+  /** 1 = 旧草稿；2 = 带 docx 来源/基线；3 = 带补丁栈（原文件 + ops 重放） */
+  version: 1 | 2 | 3
   title: string
   content: JSONContent
   updatedAt: number
@@ -46,6 +47,8 @@ export interface OfficeDocDraft {
   blockFormats?: Array<{ font: string | null; sizePt: number | null }>
   /** v2：导入时文档里的表格块下标（检测表格被删除等结构改动） */
   blockTables?: number[]
+  /** v3：相对 sourcePath 的补丁栈（重开时优先重放，恢复成 docx 真相） */
+  ops?: OoxmlFormatOp[]
 }
 
 /** 幻灯片文本元素（与 Rust SlideDeckState 的 camelCase 字段一致） */

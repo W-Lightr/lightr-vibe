@@ -165,6 +165,19 @@ export const officeOoxml = {
     return invoke<OoxmlInspect>('ooxml_inspect', { path })
   },
 
+  /** 解析内存里的 docx（草稿重放补丁用）。 */
+  async inspectBytes(bytes: Uint8Array): Promise<OoxmlInspect> {
+    if (!isTauri()) throw new Error('OOXML 工具需要在桌面端使用')
+    return invoke<OoxmlInspect>('ooxml_inspect_bytes', { bytes: Array.from(bytes) })
+  },
+
+  /** 把补丁应用到源文件，直接返回新 docx 字节（不落盘）。 */
+  async patchBytes(path: string, ops: OoxmlFormatOp[]): Promise<Uint8Array> {
+    if (!isTauri()) throw new Error('OOXML 工具需要在桌面端使用')
+    const data = await invoke<number[]>('ooxml_patch_bytes', { path, ops })
+    return new Uint8Array(data)
+  },
+
   /** 选一张同格式图片（取消返回 null）。 */
   async pickImage(extension: string): Promise<string | null> {
     if (!isTauri()) throw new Error('OOXML 工具需要在桌面端使用')

@@ -3377,6 +3377,20 @@ pub(crate) fn ooxml_inspect(path: String) -> Result<InspectResult, String> {
     inspect_bytes(&bytes)
 }
 
+/// 直接解析内存里的 docx（草稿重放补丁后用，不落盘）。
+#[tauri::command]
+pub(crate) fn ooxml_inspect_bytes(bytes: Vec<u8>) -> Result<InspectResult, String> {
+    inspect_bytes(&bytes)
+}
+
+/// 把补丁应用到源文件并直接返回新 docx 字节（草稿“原文件 + op 栈”重放用）。
+#[tauri::command]
+pub(crate) fn ooxml_patch_bytes(path: String, ops: Value) -> Result<Vec<u8>, String> {
+    let bytes = std::fs::read(&path).map_err(|error| format!("读取 docx 失败: {error}"))?;
+    let (output, _, _) = patch_bytes(&bytes, &ops)?;
+    Ok(output)
+}
+
 #[tauri::command]
 pub(crate) fn ooxml_patch_format(
     path: String,

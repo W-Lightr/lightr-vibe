@@ -15,7 +15,7 @@ import Subscript from '@tiptap/extension-subscript'
 import Image from '@tiptap/extension-image'
 import { useAppearance } from '../../../composables/useAppearance'
 import { Moon, Sun, ZoomIn, ZoomOut } from 'lucide-vue-next'
-import type { JSONContent } from '@tiptap/core'
+import type { JSONContent, Editor } from '@tiptap/core'
 import { buildDocxBlob, docxFilename, DEFAULT_PAGE_SETUP, twipsToPx } from '../../../services/officeDocx'
 import { officeOoxml, type OoxmlFormatOp } from '../../../services/officeOoxml'
 import { saveBlob } from '../../../services/fileSave'
@@ -174,6 +174,8 @@ const editor = useEditor({
     void registerOfficeDocument(OFFICE_DOC_ID, title.value, created.getJSON()).catch(
       () => undefined,
     )
+    // 草稿带补丁栈时，优先按原文件重放（恢复成 docx 真相）
+    void replayDraftStack(created)
   },
   onTransaction: () => {
     transactionTick.value += 1
@@ -234,7 +236,7 @@ function isOfficeDocDraft(value: unknown): value is OfficeDocDraft {
   if (!value || typeof value !== 'object') return false
   const draft = value as Partial<OfficeDocDraft>
   return (
-    draft.version === 1 &&
+    (draft.version === 1 || draft.version === 2 || draft.version === 3) &&
     typeof draft.title === 'string' &&
     typeof draft.updatedAt === 'number' &&
     isJsonContent(draft.content)
@@ -255,8 +257,10 @@ function loadDraft(): OfficeDocDraft | null {
 function persistDraft(): boolean {
   const current = editor.value
   if (!current) return false
+  // v3：把“相对原文件的补丁栈”一起存下来，重开时优先按原文件重放
+  const diff = collectOoxmlOps()
   const draft: OfficeDocDraft = {
-    version: 2,
+    version: 3,
     title: title.value.trim() || '未命名文档',
     content: current.getJSON(),
     updatedAt: Date.now(),
@@ -265,6 +269,7 @@ function persistDraft(): boolean {
     ...(ooxmlBlockTexts.value ? { blockTexts: ooxmlBlockTexts.value } : {}),
     ...(ooxmlBlockFormats.value ? { blockFormats: ooxmlBlockFormats.value } : {}),
     ...(ooxmlBlockTables.value ? { blockTables: ooxmlBlockTables.value } : {}),
+    ...(diff.ops.length && !diff.error ? { ops: diff.ops } : {}),
   }
   try {
     localStorage.setItem(DRAFT_KEY, JSON.stringify(draft))
@@ -414,18 +419,51 @@ function collectTableOps(content: JSONContent): { ops: OoxmlFormatOp[]; error: s
   return { ops, error: null }
 }
 
-async function exportOoxmlCopy(): Promise<void> {
-  const current = editor.value
+/** 草稿 v3：用“原文件 + 补丁栈”重建视图，确保重开看到的是 docx 真相。 */
+async function replayDraftStack(current: Editor): Promise<void> {
+  const draft = initialDraft
   const sourcePath = ooxmlSourcePath.value
-  if (!current || !sourcePath || exporting.value) return
-  const blocks = (current.getJSON().content ?? []).filter(
+  if (!draft || draft.version !== 3 || !draft.ops?.length || !sourcePath) return
+  try {
+    const bytes = await officeOoxml.patchBytes(sourcePath, draft.ops)
+    const [{ importDocx }, { annotateContentWithOoxml }] = await Promise.all([
+      import('../../../services/officeDocxImport'),
+      import('../../../services/officeOoxmlImport'),
+    ])
+    const parsed = await importDocx(new Blob([new Uint8Array(bytes)]))
+    const inspect = await officeOoxml.inspectBytes(bytes)
+    const annotation = annotateContentWithOoxml(parsed.content, inspect)
+    current.commands.setContent(parsed.content, { emitUpdate: false })
+    // 基线切到“已应用补丁”的文档，后续 diff 从新基线算起
+    ooxmlBlockTexts.value = annotation.texts
+    ooxmlBlockFormats.value = annotation.formats
+    ooxmlBlockTables.value = annotation.tables
+    if (parsed.pageSetup) pageSetup.value = { ...pageSetup.value, ...parsed.pageSetup }
+    // onCreate 时 editor.value 还没赋值，等一拍再落草稿（此时 ops 已清空）
+    void nextTick(() => persistDraft())
+  } catch (error) {
+    // 源文件被移动/删除或补丁失效：退回缓存内容，不打断编辑
+    message.warning(
+      `草稿补丁重放失败，已按缓存内容恢复：${error instanceof Error ? error.message : String(error)}`,
+    )
+  }
+}
+
+/** 把当前编辑状态和导入基线做 diff，得到要写回源文档的补丁列表。 */
+function collectOoxmlOps(): { ops: OoxmlFormatOp[]; error: string | null } {
+  const current = editor.value
+  if (!current) return { ops: [], error: '编辑器未就绪' }
+  const json = current.getJSON()
+  const blocks = (json.content ?? []).filter(
     (node) => node.type === 'paragraph' || node.type === 'heading',
   )
   const baselineTexts = ooxmlBlockTexts.value
   const baselineFormats = ooxmlBlockFormats.value
   if (!baselineTexts || blocks.length !== baselineTexts.length) {
-    message.warning('文档结构有改动（增删段落/表格）：补丁保存暂不支持，请改用「导出 Word」')
-    return
+    return {
+      ops: [],
+      error: '文档结构有改动（增删段落/表格）：补丁保存暂不支持，请改用「导出 Word」',
+    }
   }
 
   const ops: OoxmlFormatOp[] = []
@@ -434,8 +472,7 @@ async function exportOoxmlCopy(): Promise<void> {
     const attrs = (node.attrs ?? {}) as Record<string, unknown>
     const index = attrs.ooxmlBlockIndex
     if (typeof index !== 'number') {
-      message.warning('文档缺少 OOXML 块信息，无法补丁保存；请重新打开该 docx')
-      return
+      return { ops: [], error: '文档缺少 OOXML 块信息，无法补丁保存；请重新打开该 docx' }
     }
     const text = textOfNode(node).trim()
     if (text !== baselineTexts[i]) {
@@ -462,13 +499,20 @@ async function exportOoxmlCopy(): Promise<void> {
   }
 
   // 表格只支持“改单元格文字”，结构变化明确拒绝
-  const table = collectTableOps(current.getJSON())
-  if (table.error) {
-    message.warning(table.error)
+  const table = collectTableOps(json)
+  if (table.error) return { ops: [], error: table.error }
+  ops.push(...table.ops)
+  return { ops, error: null }
+}
+
+async function exportOoxmlCopy(): Promise<void> {
+  const sourcePath = ooxmlSourcePath.value
+  if (!sourcePath || exporting.value) return
+  const { ops, error } = collectOoxmlOps()
+  if (error) {
+    message.warning(error)
     return
   }
-  ops.push(...table.ops)
-
   if (!ops.length) {
     message.info('没有需要写入的改动')
     return
@@ -483,6 +527,8 @@ async function exportOoxmlCopy(): Promise<void> {
     exporting.value = false
   }
 }
+
+
 
 /** Agent 通过 lightr-office 修改文档后，主进程把新快照发回当前窗口 */
 function applyRemoteSnapshot(snapshot: OfficeDocumentSnapshot): void {

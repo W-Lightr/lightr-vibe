@@ -264,7 +264,9 @@ pub fn run() {
             builtin_tools::app_debug_mode_set,
             // 完整 OOXML 模型（第一阶段）：包检查 + 字体补丁
             ooxml::ooxml_inspect,
+            ooxml::ooxml_inspect_bytes,
             ooxml::ooxml_patch_format,
+            ooxml::ooxml_patch_bytes,
             // 自动化（task 10-26-automation-scheduler）：CRUD + 调度引擎
             automation::automation_list,
             automation::automation_get,

@@ -168,6 +168,17 @@ Word 的字体优先级：**直接格式 > 样式 > docDefaults**，并可能被
 - 拒绝：嵌套域（TOC/PAGEREF 等）、字段不完整（缺 end）、新文本丢了域结果。
 - 同时把“保留 span 会覆盖多个子 run”的情况处理好了：输出时跳到 span 末尾，避免同段 run 被重复输出。
 
+## 草稿 v3：原文件 + 补丁栈（阶段十四）
+
+- 草稿仍保存 Tiptap JSON（视图兜底）与导入基线；v3 额外保存 `ops`：
+  保存时用 `collectOoxmlOps()` 对当前视图做 diff（段落文本/块级字体、表格单元格文本），得到相对源文件的补丁栈。
+- 重开流程：`onCreate` 时若有 `sourcePath + ops`，调用新命令 `ooxml_patch_bytes`（内存打补丁，不落盘）→
+  `importDocx` 重新导入 → `ooxml_inspect_bytes` 重新标注 → `setContent`。
+  基线切到“已应用补丁”的文档，`ops` 变空，后续编辑从新基线继续 diff。
+- 失败降级：源文件被移动/删除、补丁失效、解析失败时保留缓存 JSON 视图并提示，不打断编辑。
+- 页面设置随重放结果同步；`persistDraft` 延后一拍执行（`onCreate` 时 `editor.value` 尚未赋值）。
+- 补丁栈只用于“重开恢复”，不替代 Tiptap 的撤销历史；图片 op 不会进栈（编辑器没有图片编辑入口）。
+
 ## 后续阶段
 
 1. 打开时用 inspect 结果初始化视图（blockId/styleId/directFormat），替换旧 import。
