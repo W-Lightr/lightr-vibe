@@ -107,6 +107,10 @@ const commentPreview = ref(
   props.initialImport?.commentPreview ?? initialDraft?.commentPreview ?? [],
 )
 const showNotes = ref(false)
+/** Word 原稿记录的页数（docProps/app.xml），用于校验我们的分页 */
+const expectedPages = ref<number | undefined>(
+  props.initialImport?.expectedPages ?? initialDraft?.expectedPages,
+)
 
 const paperWidthPx = computed(() => twipsToPx(pageSetup.value.widthTwips))
 const paperHeightPx = computed(() => twipsToPx(pageSetup.value.heightTwips))
@@ -312,6 +316,7 @@ function persistDraft(): boolean {
     ...(sourceOps.value.length ? { sourceOps: sourceOps.value } : {}),
     ...(notePreview.value.length ? { notePreview: notePreview.value } : {}),
     ...(commentPreview.value.length ? { commentPreview: commentPreview.value } : {}),
+    ...(expectedPages.value ? { expectedPages: expectedPages.value } : {}),
     ...(diff.ops.length && !diff.error ? { ops: diff.ops } : {}),
   }
   try {
@@ -901,7 +906,21 @@ onMounted(async () => {
       class="flex h-6 shrink-0 items-center justify-between border-t border-line bg-surface-panel px-3 text-[11.5px] text-neutral-600"
     >
       <div class="flex min-w-0 items-center overflow-hidden whitespace-nowrap">
-        <span class="tnum mr-3.5">第 {{ currentPage }} 页 共 {{ totalPages }} 页</span>
+        <span
+          class="tnum mr-3.5"
+          :class="expectedPages && expectedPages !== totalPages ? 'text-amber-600' : ''"
+          :title="
+            expectedPages
+              ? expectedPages === totalPages
+                ? '与 Word 原稿页数一致'
+                : `Word 原稿 ${expectedPages} 页，当前排版 ${totalPages} 页（字体/换行差异可能导致偏差）`
+              : undefined
+          "
+        >
+          第 {{ currentPage }} 页 共 {{ totalPages }} 页<template v-if="expectedPages && expectedPages !== totalPages">
+            （Word {{ expectedPages }} 页）</template
+          >
+        </span>
         <span class="tnum mr-3.5">{{ wordCount }} 字</span>
         <span v-if="sourceOps.length" class="mr-3.5 text-amber-600" title="导出保真副本时写入源 docx">
           待写入源文件 {{ sourceOps.length }} 项

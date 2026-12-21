@@ -28,6 +28,8 @@ export type ImportedDocx = Awaited<ReturnType<typeof importDocx>> & {
   /** 只读预览：脚注/尾注、批注 */
   notePreview?: Array<{ kind: string; id: string; index: number; text: string }>
   commentPreview?: Array<{ id: string; author: string | null; index: number; text: string }>
+  /** docProps/app.xml 里 Word 保存时记录的页数（校验分页用） */
+  expectedPages?: number
 }
 export type ImportedOfficeFile =
   | { kind: 'doc'; title: string; data: ImportedDocx }
@@ -153,6 +155,7 @@ export async function openOfficeFile(): Promise<ImportedOfficeFile | null> {
           footerParagraphs,
           headerText: headerParagraphs.map((item) => item.text).join('\n'),
           footerText: footerParagraphs.map((item) => item.text).join('\n'),
+          expectedPages: inspect.expectedPages ?? undefined,
           notePreview: (inspect.notes ?? []).map((item) => ({
             kind: item.kind,
             id: item.id,

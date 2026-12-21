@@ -60,6 +60,8 @@ export interface OfficeDocDraft {
   /** 导入时的脚注/尾注与批注（只读预览） */
   notePreview?: Array<{ kind: string; id: string; index: number; text: string }>
   commentPreview?: Array<{ id: string; author: string | null; index: number; text: string }>
+  /** Word 原稿页数（docProps/app.xml），用于校验分页 */
+  expectedPages?: number
 }
 
 /** 幻灯片文本元素（与 Rust SlideDeckState 的 camelCase 字段一致） */

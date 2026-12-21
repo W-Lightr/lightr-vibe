@@ -21,6 +21,16 @@ export interface OoxmlBlock {
   cells?: string[][] | null
   /** 表格块：单元格底纹（RRGGBB，无则 null） */
   cellFills?: Array<Array<string | null>> | null
+  /** 段落布局（样式继承解析后）：Word 原始行距/段距/首行缩进/分页控制 */
+  wordLine?: number | null
+  wordLineRule?: string | null
+  spaceBefore?: number | null
+  spaceAfter?: number | null
+  firstLineChars?: number | null
+  firstLineTwips?: number | null
+  keepNext?: boolean | null
+  pageBreakBefore?: boolean | null
+  widowControl?: boolean | null
 }
 
 /** 页眉/页脚里的顶层段落（可直接改文字） */
@@ -85,6 +95,8 @@ export interface OoxmlInspect {
   commentParagraphs: OoxmlCommentParagraph[]
   /** 包内图片（word/media/*） */
   images: OoxmlImage[]
+  /** docProps/app.xml 中 Word 保存时记录的页数（校验分页用） */
+  expectedPages?: number | null
   preservedParts: string[]
 }
 

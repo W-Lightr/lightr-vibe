@@ -56,6 +56,34 @@ export function annotateContentWithOoxml(
     // 只补块级默认值：run 级 mark（导入时已带）优先。
     if (stack && !attrs.fontFamily) attrs.fontFamily = stack
     if (meta.sizePt && !attrs.fontSize) attrs.fontSize = `${meta.sizePt}pt`
+    // 段落布局：直接格式已由导入写入；缺的用样式链解析结果补齐（贴近 Word 分页）
+    if (meta.wordLine != null && attrs.wordLine == null) {
+      attrs.wordLine = meta.wordLine
+      attrs.wordLineRule = meta.wordLineRule ?? 'auto'
+      if ((meta.wordLineRule ?? 'auto') === 'auto' && attrs.lineHeight == null) {
+        attrs.lineHeight = String(meta.wordLine / 240)
+      }
+    }
+    if (meta.spaceBefore != null && attrs.spaceBefore == null) attrs.spaceBefore = meta.spaceBefore
+    if (meta.spaceAfter != null && attrs.spaceAfter == null) attrs.spaceAfter = meta.spaceAfter
+    if (
+      meta.firstLineChars != null &&
+      attrs.firstLineChars == null &&
+      attrs.firstLineTwips == null
+    ) {
+      attrs.firstLineChars = meta.firstLineChars
+    } else if (
+      meta.firstLineTwips != null &&
+      attrs.firstLineChars == null &&
+      attrs.firstLineTwips == null
+    ) {
+      attrs.firstLineTwips = meta.firstLineTwips
+    }
+    if (meta.keepNext === true && attrs.keepNext == null) attrs.keepNext = true
+    if (meta.pageBreakBefore === true && attrs.pageBreakBefore == null) {
+      attrs.pageBreakBefore = true
+    }
+    if (meta.widowControl === false && attrs.widowControl == null) attrs.widowControl = false
     matched += 1
   })
 

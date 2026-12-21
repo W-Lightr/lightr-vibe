@@ -47,6 +47,25 @@ pub(crate) struct DocBlock {
     /// 表格块：单元格底纹（RRGGBB 大写，无则 null），用于斑马纹等补丁
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cell_fills: Option<Vec<Vec<Option<String>>>>,
+    /// 段落布局（直接格式 → 样式链 → docDefaults 解析后的结果），用于贴近 Word 分页
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub word_line: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub word_line_rule: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub space_before: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub space_after: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_line_chars: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_line_twips: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keep_next: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_break_before: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub widow_control: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -125,6 +144,9 @@ pub(crate) struct InspectResult {
     pub comment_paragraphs: Vec<CommentParagraph>,
     /// 包内图片（word/media/*），可直接整体替换
     pub images: Vec<ImagePart>,
+    /// docProps/app.xml 里 Word 保存时记录的页数（用于校验我们的分页）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected_pages: Option<u32>,
     /// 解析时跳过的 part（原样保留，不在本阶段编辑）
     pub preserved_parts: Vec<String>,
 }
@@ -140,6 +162,97 @@ pub(crate) struct PatchReport {
 // ---------- 样式模型 ----------
 
 #[derive(Debug, Clone, Default)]
+struct ParaSpacing {
+    line: Option<i64>,
+    line_rule: Option<String>,
+    before: Option<i64>,
+    after: Option<i64>,
+    first_line_chars: Option<i64>,
+    first_line: Option<i64>,
+    keep_next: Option<bool>,
+    page_break_before: Option<bool>,
+    widow_control: Option<bool>,
+}
+
+impl ParaSpacing {
+    /// 只补齐当前缺失的字段（直接格式 > 样式 > docDefaults）。
+    fn fill_from(&mut self, other: &ParaSpacing) {
+        if self.line.is_none() {
+            self.line = other.line;
+        }
+        if self.line_rule.is_none() {
+            self.line_rule = other.line_rule.clone();
+        }
+        if self.before.is_none() {
+            self.before = other.before;
+        }
+        if self.after.is_none() {
+            self.after = other.after;
+        }
+        if self.first_line_chars.is_none() {
+            self.first_line_chars = other.first_line_chars;
+        }
+        if self.first_line.is_none() {
+            self.first_line = other.first_line;
+        }
+        if self.keep_next.is_none() {
+            self.keep_next = other.keep_next;
+        }
+        if self.page_break_before.is_none() {
+            self.page_break_before = other.page_break_before;
+        }
+        if self.widow_control.is_none() {
+            self.widow_control = other.widow_control;
+        }
+    }
+}
+
+/// 读取 `w:spacing` 的 line/lineRule/before/after。
+fn read_spacing_attrs(event: &quick_xml::events::BytesStart<'_>, target: &mut ParaSpacing) {
+    if let Some(line) = attr_value(event, "w:line").and_then(|value| value.parse::<i64>().ok()) {
+        if line > 0 {
+            target.line = Some(line);
+        }
+    }
+    if let Some(rule) = attr_value(event, "w:lineRule") {
+        target.line_rule = Some(rule);
+    }
+    if let Some(before) = attr_value(event, "w:before").and_then(|value| value.parse::<i64>().ok()) {
+        if before >= 0 {
+            target.before = Some(before);
+        }
+    }
+    if let Some(after) = attr_value(event, "w:after").and_then(|value| value.parse::<i64>().ok()) {
+        if after >= 0 {
+            target.after = Some(after);
+        }
+    }
+}
+
+/// 读取 `w:ind` 的首行缩进（firstLineChars 优先，其次 firstLine twips）。
+fn read_indent_attrs(event: &quick_xml::events::BytesStart<'_>, target: &mut ParaSpacing) {
+    if let Some(chars) = attr_value(event, "w:firstLineChars")
+        .and_then(|value| value.parse::<i64>().ok())
+    {
+        if chars > 0 {
+            target.first_line_chars = Some(chars);
+        }
+    }
+    if let Some(first) = attr_value(event, "w:firstLine").and_then(|value| value.parse::<i64>().ok()) {
+        if first > 0 {
+            target.first_line = Some(first);
+        }
+    }
+}
+
+fn flag_value(event: &quick_xml::events::BytesStart<'_>) -> bool {
+    match attr_value(event, "w:val") {
+        Some(value) => matches!(value.as_str(), "1" | "true" | "on" | "True"),
+        None => true,
+    }
+}
+
+#[derive(Debug, Clone, Default)]
 struct Style {
     id: String,
     name: Option<String>,
@@ -148,6 +261,7 @@ struct Style {
     size_pt: Option<f32>,
     outline_level: Option<u8>,
     theme_font: bool,
+    spacing: ParaSpacing,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -155,6 +269,7 @@ struct Styles {
     map: HashMap<String, Style>,
     default_font: Option<String>,
     default_size_pt: Option<f32>,
+    default_spacing: ParaSpacing,
 }
 
 #[allow(deprecated)] // quick-xml 0.41 的替代 API 需要 Decoder；这里沿用旧的 unescape_value 保持行为不变
@@ -192,6 +307,7 @@ fn parse_styles(xml: &str) -> Styles {
     let mut reader = Reader::from_str(xml);
     let mut current: Option<Style> = None;
     let mut in_default_rpr = false;
+    let mut in_default_ppr = false;
     loop {
         match reader.read_event() {
             Ok(Event::Start(event)) | Ok(Event::Empty(event)) => {
@@ -199,7 +315,37 @@ fn parse_styles(xml: &str) -> Styles {
                 let name = local.as_ref();
                 match name {
                     b"rPrDefault" => in_default_rpr = true,
+                    b"pPrDefault" => in_default_ppr = true,
                     b"rPr" => {}
+                    b"spacing" => {
+                        if in_default_ppr {
+                            read_spacing_attrs(&event, &mut styles.default_spacing);
+                        } else if let Some(style) = current.as_mut() {
+                            read_spacing_attrs(&event, &mut style.spacing);
+                        }
+                    }
+                    b"ind" => {
+                        if in_default_ppr {
+                            read_indent_attrs(&event, &mut styles.default_spacing);
+                        } else if let Some(style) = current.as_mut() {
+                            read_indent_attrs(&event, &mut style.spacing);
+                        }
+                    }
+                    b"keepNext" | b"pageBreakBefore" | b"widowControl" => {
+                        let flag = flag_value(&event);
+                        let target = if in_default_ppr {
+                            Some(&mut styles.default_spacing)
+                        } else {
+                            current.as_mut().map(|style| &mut style.spacing)
+                        };
+                        if let Some(spacing) = target {
+                            match name {
+                                b"keepNext" => spacing.keep_next = Some(flag),
+                                b"pageBreakBefore" => spacing.page_break_before = Some(flag),
+                                _ => spacing.widow_control = Some(flag),
+                            }
+                        }
+                    }
                     b"style" => {
                         if let Some(id) = attr_value(&event, "w:styleId") {
                             current = Some(Style {
@@ -258,6 +404,7 @@ fn parse_styles(xml: &str) -> Styles {
                 let local = event.local_name();
                 match local.as_ref() {
                     b"rPrDefault" => in_default_rpr = false,
+                    b"pPrDefault" => in_default_ppr = false,
                     b"style" => {
                         if let Some(style) = current.take() {
                             styles.map.insert(style.id.clone(), style);
@@ -305,6 +452,26 @@ fn resolve_style<'a>(styles: &'a Styles, id: &str) -> (Option<String>, Option<f3
         size.or_else(|| styles.default_size_pt),
         outline,
     )
+}
+
+/// 沿 basedOn 链解析段落间距/行距/分页控制（样式 > docDefaults）。
+fn resolve_style_spacing(styles: &Styles, id: &str) -> ParaSpacing {
+    let mut out = ParaSpacing::default();
+    let mut cursor = Some(id.to_string());
+    let mut depth = 0;
+    while let Some(current) = cursor {
+        if depth > 10 {
+            break;
+        }
+        depth += 1;
+        let Some(style) = styles.map.get(&current) else {
+            break;
+        };
+        out.fill_from(&style.spacing);
+        cursor = style.based_on.clone();
+    }
+    out.fill_from(&styles.default_spacing);
+    out
 }
 
 // ---------- 文档块 ----------
@@ -454,6 +621,7 @@ struct ParagraphInfo {
     run_font: Option<String>,
     run_size_pt: Option<f32>,
     bold: bool,
+    spacing: ParaSpacing,
 }
 
 /// 解析单个 `<w:p>` 片段：pStyle、首 run 的字体/字号、文本。
@@ -471,6 +639,15 @@ fn parse_paragraph(fragment: &str) -> ParagraphInfo {
                         if info.style_id.is_none() {
                             info.style_id = attr_value(event, "w:val");
                         }
+                    }
+                    b"spacing" if !in_run => read_spacing_attrs(event, &mut info.spacing),
+                    b"ind" if !in_run => read_indent_attrs(event, &mut info.spacing),
+                    b"keepNext" if !in_run => info.spacing.keep_next = Some(flag_value(event)),
+                    b"pageBreakBefore" if !in_run => {
+                        info.spacing.page_break_before = Some(flag_value(event))
+                    }
+                    b"widowControl" if !in_run => {
+                        info.spacing.widow_control = Some(flag_value(event))
                     }
                     b"r" => in_run = true,
                     b"rPr" => {
@@ -586,6 +763,15 @@ pub(crate) fn inspect_bytes(bytes: &[u8]) -> Result<InspectResult, String> {
                 merged,
                 cells: Some(cells),
                 cell_fills: Some(cell_fills),
+                word_line: None,
+                word_line_rule: None,
+                space_before: None,
+                space_after: None,
+                first_line_chars: None,
+                first_line_twips: None,
+                keep_next: None,
+                page_break_before: None,
+                widow_control: None,
             });
             continue;
         }
@@ -598,6 +784,12 @@ pub(crate) fn inspect_bytes(bytes: &[u8]) -> Result<InspectResult, String> {
             .as_deref()
             .map(|id| resolve_style(&styles, id))
             .unwrap_or((styles.default_font.clone(), styles.default_size_pt, None));
+        // 直接格式优先，缺的从样式链 / docDefaults 继承
+        let mut spacing = info.spacing.clone();
+        match info.style_id.as_deref() {
+            Some(style_id) => spacing.fill_from(&resolve_style_spacing(&styles, style_id)),
+            None => spacing.fill_from(&styles.default_spacing),
+        }
         let level = heading_level(info.style_id.as_deref(), outline);
         blocks.push(DocBlock {
             index,
@@ -613,6 +805,15 @@ pub(crate) fn inspect_bytes(bytes: &[u8]) -> Result<InspectResult, String> {
             merged: false,
             cells: None,
             cell_fills: None,
+            word_line: spacing.line,
+            word_line_rule: spacing.line_rule,
+            space_before: spacing.before,
+            space_after: spacing.after,
+            first_line_chars: spacing.first_line_chars,
+            first_line_twips: spacing.first_line,
+            keep_next: spacing.keep_next,
+            page_break_before: spacing.page_break_before,
+            widow_control: spacing.widow_control,
         });
     }
 
@@ -745,6 +946,17 @@ pub(crate) fn inspect_bytes(bytes: &[u8]) -> Result<InspectResult, String> {
         .collect();
     images.sort_by(|a, b| a.part.cmp(&b.part));
 
+    // docProps/app.xml 里 Word 保存时记录的页数（用于校验我们的分页）
+    let expected_pages = parts
+        .get("docProps/app.xml")
+        .map(|raw| String::from_utf8_lossy(raw).into_owned())
+        .and_then(|xml| {
+            let start = xml.find("<Pages>")? + "<Pages>".len();
+            let end = xml[start..].find("</Pages>")? + start;
+            xml[start..end].trim().parse::<u32>().ok()
+        })
+        .filter(|pages| *pages > 0);
+
     Ok(InspectResult {
         blocks,
         styles: style_list,
@@ -760,6 +972,7 @@ pub(crate) fn inspect_bytes(bytes: &[u8]) -> Result<InspectResult, String> {
         notes,
         comment_paragraphs,
         images,
+        expected_pages,
         preserved_parts,
     })
 }
@@ -3939,6 +4152,43 @@ mod tests {
         ] {
             assert!(patch_bytes(&build_docx(TABLE_DOC, STYLES, &[]), &bad).is_err(), "应当拒绝: {bad}");
         }
+    }
+
+    #[test]
+    fn inspect_resolves_style_spacing_and_expected_pages() {
+        let styles = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+<w:docDefaults><w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="240" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>
+<w:style w:type="paragraph" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
+<w:style w:type="paragraph" w:styleId="BodyText"><w:name w:val="Body Text"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:before="120" w:after="240" w:line="360" w:lineRule="auto"/><w:ind w:firstLineChars="200"/><w:keepNext/></w:pPr></w:style>
+</w:styles>"#;
+        let doc = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+<w:p><w:pPr><w:pStyle w:val="BodyText"/></w:pPr><w:r><w:t>继承样式行距</w:t></w:r></w:p>
+<w:p><w:pPr><w:spacing w:line="400" w:lineRule="exact"/></w:pPr><w:r><w:t>直接行距</w:t></w:r></w:p>
+<w:sectPr/>
+</w:body></w:document>"#;
+        let bytes = build_docx(
+            doc,
+            styles,
+            &[(
+                "docProps/app.xml",
+                "<Properties><Pages>5</Pages></Properties>",
+            )],
+        );
+        let inspected = inspect_bytes(&bytes).unwrap();
+        assert_eq!(inspected.expected_pages, Some(5));
+        let inherited = &inspected.blocks[0];
+        assert_eq!(inherited.word_line, Some(360));
+        assert_eq!(inherited.word_line_rule.as_deref(), Some("auto"));
+        assert_eq!(inherited.space_before, Some(120));
+        assert_eq!(inherited.space_after, Some(240));
+        assert_eq!(inherited.first_line_chars, Some(200));
+        assert_eq!(inherited.keep_next, Some(true));
+        let direct = &inspected.blocks[1];
+        assert_eq!(direct.word_line, Some(400));
+        assert_eq!(direct.word_line_rule.as_deref(), Some("exact"));
+        assert_eq!(direct.space_after, Some(160), "未直接设置的段后继承 docDefaults");
     }
 
     #[test]
