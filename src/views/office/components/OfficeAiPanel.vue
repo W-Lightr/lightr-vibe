@@ -3,7 +3,7 @@
 // POC 阶段直接建立独立 ACP 会话，通过 lightr-office MCP 读写当前文档 JSON。
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useMessage } from 'naive-ui'
-import { Brain, ChevronRight, FileText, LoaderCircle, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Send, Sparkles, Undo2, Wrench } from 'lucide-vue-next'
+import { Brain, ChevronRight, FileText, LoaderCircle, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Redo2, Send, Sparkles, Undo2, Wrench } from 'lucide-vue-next'
 import appLogo from '../../../../src-tauri/icons/icon.png'
 import { useOfficeAgent, type OfficeAgentMessage } from '../../../composables/useOfficeAgent'
 import type { OfficeReference } from '../../../services/officeReferences'
@@ -17,6 +17,7 @@ import {
   hasActiveSheet,
   hasActiveSlideDeck,
   undoOfficeDocument,
+  redoOfficeDocument,
   undoSheet,
   undoSlideDeck,
 } from '../../../services/officeService'
@@ -278,6 +279,22 @@ async function undoLast(): Promise<void> {
   } catch (error) {
     toast.warning(`撤销失败：${error instanceof Error ? error.message : String(error)}`)
   }
+}
+
+function redoLast(): void {
+  if (!isDesktop.value) {
+    toast.info('重做 AI 修改需要在桌面端使用')
+    return
+  }
+  if (mode !== 'doc') {
+    toast.info('当前模式暂不支持重做')
+    return
+  }
+  void redoOfficeDocument(props.resourceId)
+    .then(() => toast.success('已重做上一次 AI 修改'))
+    .catch((error: unknown) => {
+      toast.warning(`重做失败：${error instanceof Error ? error.message : String(error)}`)
+    })
 }
 
 function submit() {
@@ -640,6 +657,15 @@ watch(
         @click="undoLast"
       >
         <Undo2 class="h-4 w-4" />
+      </button>
+      <button
+        v-if="mode === 'doc'"
+        class="flex h-[26px] w-[26px] shrink-0 cursor-pointer items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-surface-hover hover:text-neutral-900"
+        title="重做 AI 修改"
+        :disabled="busy"
+        @click="redoLast"
+      >
+        <Redo2 class="h-4 w-4" />
       </button>
       <button
         class="flex h-[26px] w-[26px] shrink-0 cursor-pointer items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-surface-hover hover:text-neutral-900"
