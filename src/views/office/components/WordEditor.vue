@@ -853,6 +853,8 @@ onMounted(async () => {
                 minHeight: `${paperHeightPx}px`,
                 padding: pagePadding,
                 '--page-pad-x': `${twipsToPx(pageSetup.marginLeft)}px`,
+                '--page-content-h': `${contentHeightPx}px`,
+                '--page-gap': '28px',
               }"
             >
               <div class="pointer-events-none absolute" :style="{ inset: pagePadding }" aria-hidden="true">
@@ -950,6 +952,19 @@ onMounted(async () => {
   background: var(--color-surface-raised);
 }
 
+/* 深色纸张同样按“页高 + 间隔”重复铺底（放在 shorthand 之后，覆盖 background-image） */
+.page-sheet.dark-paper {
+  background-image: repeating-linear-gradient(
+    to bottom,
+    var(--color-surface-raised) 0,
+    var(--color-surface-raised) var(--page-content-h, 900px),
+    #242424 var(--page-content-h, 900px),
+    #242424 calc(var(--page-content-h, 900px) + var(--page-gap, 28px))
+  );
+  background-origin: content-box;
+  background-clip: content-box;
+}
+
 
 
 .page-sheet.dark-paper :deep(span[style*="color: rgb(0, 0, 0)"]:not([style*="background-color"])) {
@@ -969,19 +984,29 @@ onMounted(async () => {
   --color-surface-active: rgb(17 24 39 / 8.5%);
   --color-line: rgb(17 24 39 / 10%);
   --color-line-strong: rgb(17 24 39 / 16%);
-  background: #fff;
+  background-color: #fff;
 }
 
 /* 分页间隔：由 PagedLayout 在块边界插入，铺满纸张宽度形成"一页一页"的视觉分隔 */
 :deep(.page-gap) {
   margin-left: calc(-1 * var(--page-pad-x, 0px));
   margin-right: calc(-1 * var(--page-pad-x, 0px));
-  background: light-dark(#e6e6e6, #242424);
-  box-shadow:
-    inset 0 10px 10px -10px rgb(0 0 0 / 8%),
-    inset 0 -10px 10px -10px rgb(0 0 0 / 8%);
+  background: transparent;
   pointer-events: none;
   user-select: none;
+}
+
+/* 纸张按“页高 + 间隔”重复铺底：白页 + 灰色页间隔，和插入的 page-gap 对齐 */
+.page-sheet:not(.dark-paper) {
+  background-image: repeating-linear-gradient(
+    to bottom,
+    #ffffff 0,
+    #ffffff var(--page-content-h, 900px),
+    #e6e6e6 var(--page-content-h, 900px),
+    #e6e6e6 calc(var(--page-content-h, 900px) + var(--page-gap, 28px))
+  );
+  background-origin: content-box;
+  background-clip: content-box;
 }
 
 .page-sheet {

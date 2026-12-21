@@ -36,12 +36,14 @@ function computeBreaks(view: EditorView, pageHeight: number, gap: number): Break
   const breaks: BreakPoint[] = []
   let used = 0
   view.state.doc.forEach((node, offset) => {
+    const dom = view.nodeDOM(offset)
+    const element = dom instanceof HTMLElement ? dom : null
     if (node.type.name === 'pageBreak') {
+      // 显式分页符：把当前页剩余空间也留白，下一页从页首开始
+      breaks.push({ pos: offset + node.nodeSize, height: Math.max(8, pageHeight - used + gap) })
       used = 0
       return
     }
-    const dom = view.nodeDOM(offset)
-    const element = dom instanceof HTMLElement ? dom : null
     if (!element) return
     const style = window.getComputedStyle(element)
     const height =
