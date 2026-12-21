@@ -31,31 +31,54 @@ function signatureOf(breaks: BreakPoint[]): string {
   return breaks.map((b) => `${b.pos}:${Math.round(b.height)}`).join(',')
 }
 
-function computeBreaks(view: EditorView, pageHeight: number, gap: number): BreakPoint[] {
+function computeBreaks(
+  view: EditorView,
+  pageHeight: number,
+  gap: number,
+  current: BreakPoint[],
+): BreakPoint[] {
   if (pageHeight <= 0) return []
+  // 用真实 DOM 位置测量，并扣掉上一轮已插入的页间隔，得到"无间隔流"坐标，避免误差累积。
+  const origin = view.dom.getBoundingClientRect().top
+  const pendingGaps = [...current]
+    .map((item) => ({ pos: item.pos, height: item.height }))
+    .sort((a, b) => a.pos - b.pos)
   const breaks: BreakPoint[] = []
-  let used = 0
+  let removed = 0
+  let gapIndex = 0
+  let pageStart = 0
+  let forceBreak = false
   view.state.doc.forEach((node, offset) => {
-    const dom = view.nodeDOM(offset)
-    const element = dom instanceof HTMLElement ? dom : null
+    while (gapIndex < pendingGaps.length && pendingGaps[gapIndex].pos <= offset) {
+      removed += pendingGaps[gapIndex].height
+      gapIndex += 1
+    }
     if (node.type.name === 'pageBreak') {
-      // 显式分页符：把当前页剩余空间也留白，下一页从页首开始
-      breaks.push({ pos: offset + node.nodeSize, height: Math.max(8, pageHeight - used + gap) })
-      used = 0
+      forceBreak = true
       return
     }
+    const dom = view.nodeDOM(offset)
+    const element = dom instanceof HTMLElement ? dom : null
     if (!element) return
-    const style = window.getComputedStyle(element)
-    const height =
-      element.getBoundingClientRect().height +
-      (Number.parseFloat(style.marginTop) || 0) +
-      (Number.parseFloat(style.marginBottom) || 0)
+    const rect = element.getBoundingClientRect()
+    const height = rect.height
     if (!Number.isFinite(height) || height <= 0) return
-    if (used > 0 && used + height > pageHeight && height <= pageHeight) {
-      breaks.push({ pos: offset, height: Math.max(8, pageHeight - used + gap) })
-      used = 0
+    const top = rect.top - origin - removed
+    if (
+      (forceBreak || top - pageStart + height > pageHeight) &&
+      height <= pageHeight &&
+      top > pageStart
+    ) {
+      breaks.push({
+        pos: offset,
+        height: Math.max(8, pageStart + pageHeight - top + gap),
+      })
+      pageStart = top
     }
-    used = height > pageHeight ? height % pageHeight : used + height
+    forceBreak = false
+    if (height > pageHeight) {
+      pageStart = top + (height % pageHeight)
+    }
   })
   return breaks
 }
@@ -137,7 +160,7 @@ export const PagedLayout = Extension.create({
               frame = 0
               const state = pagedKey.getState(editorView.state)
               if (!state || editorView.composing) return
-              const breaks = computeBreaks(editorView, state.pageHeight, state.gap)
+              const breaks = computeBreaks(editorView, state.pageHeight, state.gap, state.breaks)
               const signature = signatureOf(breaks)
               if (signature === state.signature) return
               const tr = editorView.state.tr.setMeta(pagedKey, {
