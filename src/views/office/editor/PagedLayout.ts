@@ -47,9 +47,8 @@ function computeBreaks(view: EditorView, pageHeight: number, gap: number): Break
     const dom = view.nodeDOM(offset)
     const element = dom instanceof HTMLElement ? dom : null
     if (!element) return
-    const attrs = (node.attrs ?? {}) as Record<string, unknown>
-    const pageBreakBefore = attrs.pageBreakBefore === true
-    if (!pendingBreak && !pageBreakBefore) return
+    // 只认显式的分页符节点（pageBreak）；段前分页属性不参与，避免整篇被拆成一页一段
+    if (!pendingBreak) return
     const rect = element.getBoundingClientRect()
     const top = rect.top - origin
     // 补足当前页剩余空间 + 页间间隔，让该块从下一张纸的正文区顶部开始；

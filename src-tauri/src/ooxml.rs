@@ -4192,6 +4192,7 @@ mod tests {
     }
 
     #[test]
+    #[test]
     fn inspect_reports_table_dimensions() {
         let bytes = build_docx(TABLE_DOC, STYLES, &[]);
         let inspect = inspect_bytes(&bytes).unwrap();
