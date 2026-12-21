@@ -6,6 +6,8 @@ import {
   BorderStyle,
   Document,
   ExternalHyperlink,
+  Footer,
+  Header,
   HeadingLevel,
   ImageRun,
   LevelFormat,
@@ -437,6 +439,28 @@ export async function buildDocxBlob(doc: OfficeDocDraft, setup: PageSetup = DEFA
     numbering: { config: NUMBERING_CONFIG },
     sections: [
       {
+        ...(doc.headerText?.trim()
+          ? {
+              headers: {
+                default: new Header({
+                  children: doc.headerText
+                    .split('\n')
+                    .map((line) => new Paragraph({ text: line, alignment: AlignmentType.CENTER })),
+                }),
+              },
+            }
+          : {}),
+        ...(doc.footerText?.trim()
+          ? {
+              footers: {
+                default: new Footer({
+                  children: doc.footerText
+                    .split('\n')
+                    .map((line) => new Paragraph({ text: line, alignment: AlignmentType.CENTER })),
+                }),
+              },
+            }
+          : {}),
         properties: {
           page: {
             size: {

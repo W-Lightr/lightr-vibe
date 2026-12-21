@@ -84,6 +84,17 @@ const ooxmlBlockFormats = ref<Array<{ font: string | null; sizePt: number | null
 const ooxmlBlockTables = ref<number[] | undefined>(
   props.initialImport?.blockTables ?? initialDraft?.blockTables,
 )
+/** 页眉/页脚文本：来自导入的 docx，可由 AI 修改并实时渲染 */
+const headerText = ref(props.initialImport?.headerText ?? initialDraft?.headerText ?? '')
+const footerText = ref(props.initialImport?.footerText ?? initialDraft?.footerText ?? '')
+const headerBaseline = ref(props.initialImport?.headerText ?? initialDraft?.headerText ?? '')
+const footerBaseline = ref(props.initialImport?.footerText ?? initialDraft?.footerText ?? '')
+const headerParagraphs = ref(
+  props.initialImport?.headerParagraphs ?? initialDraft?.headerParagraphs ?? [],
+)
+const footerParagraphs = ref(
+  props.initialImport?.footerParagraphs ?? initialDraft?.footerParagraphs ?? [],
+)
 const paperWidthPx = computed(() => twipsToPx(pageSetup.value.widthTwips))
 const paperHeightPx = computed(() => twipsToPx(pageSetup.value.heightTwips))
 const pagePadding = computed(() => {
@@ -171,7 +182,7 @@ const editor = useEditor({
   },
   onCreate: ({ editor: created }) => {
     // 编辑器就绪即注册，保证 Office AI 面板首次发送时 session/new 能注入 office MCP。
-    void registerOfficeDocument(OFFICE_DOC_ID, title.value, created.getJSON(), { ...pageSetup.value }).catch(
+    void registerOfficeDocument(OFFICE_DOC_ID, title.value, created.getJSON(), { ...pageSetup.value }, headerText.value, footerText.value).catch(
       () => undefined,
     )
     // 草稿带补丁栈时，优先按原文件重放（恢复成 docx 真相）
@@ -269,6 +280,10 @@ function persistDraft(): boolean {
     ...(ooxmlBlockTexts.value ? { blockTexts: ooxmlBlockTexts.value } : {}),
     ...(ooxmlBlockFormats.value ? { blockFormats: ooxmlBlockFormats.value } : {}),
     ...(ooxmlBlockTables.value ? { blockTables: ooxmlBlockTables.value } : {}),
+    ...(headerText.value ? { headerText: headerText.value } : {}),
+    ...(footerText.value ? { footerText: footerText.value } : {}),
+    ...(headerParagraphs.value.length ? { headerParagraphs: headerParagraphs.value } : {}),
+    ...(footerParagraphs.value.length ? { footerParagraphs: footerParagraphs.value } : {}),
     ...(diff.ops.length && !diff.error ? { ops: diff.ops } : {}),
   }
   try {
@@ -282,7 +297,7 @@ function persistDraft(): boolean {
     saveState.value = 'idle'
   }
   // 同步给主进程：Lightr Agent 的 office_get_document / office_apply_ops 读这份快照。
-  void updateOfficeDocument(OFFICE_DOC_ID, draft.title, draft.content, { ...pageSetup.value }).catch(() => undefined)
+  void updateOfficeDocument(OFFICE_DOC_ID, draft.title, draft.content, { ...pageSetup.value }, headerText.value, footerText.value).catch(() => undefined)
   if (saveTimer) {
     clearTimeout(saveTimer)
     saveTimer = null
@@ -520,6 +535,23 @@ function collectOoxmlOps(): { ops: OoxmlFormatOp[]; error: string | null } {
   const table = collectTableOps(json)
   if (table.error) return { ops: [], error: table.error }
   ops.push(...table.ops)
+
+  // 页眉/页脚：编辑器里改动后，保真导出只支持“原件只有一个段落”的直接换文字
+  const chrome: Array<{ label: string; current: string; baseline: string; paragraphs: Array<{ part: string; index: number }> }> = [
+    { label: '页眉', current: headerText.value.trim(), baseline: headerBaseline.value.trim(), paragraphs: headerParagraphs.value },
+    { label: '页脚', current: footerText.value.trim(), baseline: footerBaseline.value.trim(), paragraphs: footerParagraphs.value },
+  ]
+  for (const item of chrome) {
+    if (item.current === item.baseline) continue
+    if (item.paragraphs.length === 1) {
+      ops.push({ op: 'set_part_text', part: item.paragraphs[0].part, index: item.paragraphs[0].index, text: item.current })
+      continue
+    }
+    if (item.paragraphs.length > 1) {
+      return { ops: [], error: `${item.label}有多个段落，保真导出暂不支持写入；请改用「导出 Word」` }
+    }
+    return { ops: [], error: `原件没有${item.label}，保真导出暂不支持新增；请改用「导出 Word」` }
+  }
   return { ops, error: null }
 }
 
@@ -574,15 +606,25 @@ function applyRemoteSnapshot(snapshot: OfficeDocumentSnapshot): void {
       pageChanged = true
     }
   }
+  const nextHeader = typeof snapshot.headerText === 'string' ? snapshot.headerText : ''
+  const nextFooter = typeof snapshot.footerText === 'string' ? snapshot.footerText : ''
+  let chromeChanged = false
+  if (nextHeader !== headerText.value) {
+    headerText.value = nextHeader
+    chromeChanged = true
+  }
+  if (nextFooter !== footerText.value) {
+    footerText.value = nextFooter
+    chromeChanged = true
+  }
   if (JSON.stringify(current.getJSON()) === JSON.stringify(snapshot.content)) {
-    if (pageChanged) persistDraft()
+    if (pageChanged || chromeChanged) persistDraft()
     return
   }
   current.commands.setContent(snapshot.content, { emitUpdate: false })
   // Agent 修改后立即落本地草稿，避免关闭窗口后用旧草稿覆盖 Agent 结果。
   persistDraft()
 }
-
 /** 格式刷：两步式（复制 → 应用），存 marks + 段落 attrs */
 interface FormatBrush {
   marks: NonNullable<JSONContent['marks']>
@@ -702,7 +744,7 @@ onMounted(async () => {
   await nextTick()
   const current = editor.value
   if (current) {
-    await registerOfficeDocument(OFFICE_DOC_ID, title.value, current.getJSON(), { ...pageSetup.value }).catch(
+    await registerOfficeDocument(OFFICE_DOC_ID, title.value, current.getJSON(), { ...pageSetup.value }, headerText.value, footerText.value).catch(
       () => undefined,
     )
   }
@@ -783,7 +825,17 @@ onMounted(async () => {
                 <span class="page-mark -bottom-2 -left-2 border-b border-l" />
                 <span class="page-mark -right-2 -bottom-2 border-r border-b" />
               </div>
+              <div
+                v-if="headerText"
+                class="doc-chrome doc-header"
+                :title="`页眉：${headerText}`"
+              >{{ headerText }}</div>
               <EditorContent :editor="editor" />
+              <div
+                v-if="footerText"
+                class="doc-chrome doc-footer"
+                :title="`页脚：${footerText}`"
+              >{{ footerText }}</div>
             </div>
           </div>
         </div>
@@ -850,6 +902,33 @@ onMounted(async () => {
 .page-sheet.dark-paper {
   color: var(--color-neutral-800);
   background: var(--color-surface-raised);
+}
+
+/* 页眉/页脚：只读渲染（AI 或导入写入），模拟 Word 页眉页脚区域 */
+.doc-chrome {
+  font-size: 11px;
+  line-height: 1.5;
+  color: #808080;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+
+.doc-header {
+  margin-bottom: 10px;
+  border-bottom: 1px solid #ececec;
+  padding-bottom: 4px;
+}
+
+.doc-footer {
+  margin-top: 10px;
+  border-top: 1px solid #ececec;
+  padding-top: 4px;
+}
+
+.dark-paper .doc-chrome {
+  color: #9aa0a8;
+  border-color: #3a3a3a;
 }
 
 .page-sheet.dark-paper :deep(span[style*="color: rgb(0, 0, 0)"]:not([style*="background-color"])) {

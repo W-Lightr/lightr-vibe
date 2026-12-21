@@ -154,6 +154,21 @@ export const AcademicFormat = Extension.create({
               return {}
             },
           },
+          /** 环绕：left/right = 浮动，文字绕图（近似 Word 的“四周型”） */
+          wrap: {
+            default: null,
+            parseHTML: (element: HTMLElement) => element.dataset.wrap ?? null,
+            renderHTML: (attrs: Record<string, unknown>) => {
+              const wrap = attrs.wrap
+              if (wrap === 'left') {
+                return { 'data-wrap': 'left', style: 'float: left; margin: 0 12px 8px 0' }
+              }
+              if (wrap === 'right') {
+                return { 'data-wrap': 'right', style: 'float: right; margin: 0 0 8px 12px' }
+              }
+              return {}
+            },
+          },
         },
       },
       {

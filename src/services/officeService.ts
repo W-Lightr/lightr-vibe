@@ -21,6 +21,8 @@ export interface OfficeDocumentSnapshot {
     marginLeft: number
     orientation: 'portrait' | 'landscape'
   }
+  headerText?: string | null
+  footerText?: string | null
   updatedAt: number
 }
 
@@ -30,9 +32,11 @@ export async function registerOfficeDocument(
   title: string,
   content: JSONContent,
   pageSetup?: OfficeDocumentSnapshot['pageSetup'],
+  headerText?: string | null,
+  footerText?: string | null,
 ): Promise<void> {
   if (!isTauri()) return
-  await invoke('office_doc_register', { docId, title, content, pageSetup })
+  await invoke('office_doc_register', { docId, title, content, pageSetup, headerText, footerText })
 }
 
 /** 同步编辑器最新内容到主进程（Agent 读取/修改用） */
@@ -41,9 +45,11 @@ export async function updateOfficeDocument(
   title: string,
   content: JSONContent,
   pageSetup?: OfficeDocumentSnapshot['pageSetup'],
+  headerText?: string | null,
+  footerText?: string | null,
 ): Promise<void> {
   if (!isTauri()) return
-  await invoke('office_doc_update', { docId, title, content, pageSetup })
+  await invoke('office_doc_update', { docId, title, content, pageSetup, headerText, footerText })
 }
 
 /** 是否已有 Office 文档注册（发送前门禁） */

@@ -21,11 +21,15 @@
 
 ## 阶段 P2：文档级（部分完成）
 
-- [x] 多级撤销 + redo（HISTORY + REDO 栈；`office_doc_undo` / `office_doc_redo`）
+- [x] 多级撤销 + redo（HISTORY + REDO 栈；`office_doc_undo` / `office_doc_redo`），AI 面板工具栏有撤销/重做按钮
 - [x] office MCP 对所有 `supports_mcp` 引擎注入（不再只限 Lightr Agent）
 - [x] 读取增强：`get_document {query}` 按关键字定位块
-- [ ] 页眉页脚/脚注/批注/修订接 Agent：这些内容不在 Tiptap JSON 里，需要新增“docx 侧工具 + 状态桥”，单独立项
-- [ ] 撤销/重做的 UI 入口（命令与 service 已就绪）
+- [x] 页眉页脚实时渲染：编辑器画布顶部/底部显示 header/footer；`set_header_text/set_footer_text` 改状态即刷新；
+      草稿保存、导出 Word 写 Header/Footer、保真导出对“单段落页眉页脚”生成 `set_part_text`
+- [x] 图片环绕（近似）：`set_image_wrap {left|right|none}`，编辑器用 CSS float 实现文字绕图；
+      导出 Word 仍按内联输出（docx 库不支持 anchor）
+- [ ] 页眉页脚在编辑器内直接手动编辑（当前只能 AI 改 / 导入）
+- [ ] docx 级内容工具化到 Agent（脚注/批注/修订），需要“改 docx + 回推重载”或补丁栈方案
 
 ## 后续
 - P2 剩余：docx 级内容（页眉页脚/脚注/批注/修订）工具化 + 撤销 UI

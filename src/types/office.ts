@@ -49,6 +49,12 @@ export interface OfficeDocDraft {
   blockTables?: number[]
   /** v3：相对 sourcePath 的补丁栈（重开时优先重放，恢复成 docx 真相） */
   ops?: OoxmlFormatOp[]
+  /** 页眉/页脚文本（编辑器实时渲染，AI 可改） */
+  headerText?: string
+  footerText?: string
+  /** 导入时页眉/页脚段落（保真补丁定位用） */
+  headerParagraphs?: Array<{ part: string; index: number; text: string }>
+  footerParagraphs?: Array<{ part: string; index: number; text: string }>
 }
 
 /** 幻灯片文本元素（与 Rust SlideDeckState 的 camelCase 字段一致） */

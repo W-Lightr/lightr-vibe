@@ -21,6 +21,11 @@ pub struct OfficeDocumentState {
     /// 页面设置（页边距/纸张/方向）；由编辑器同步，Agent 可读写
     #[serde(skip_serializing_if = "Option::is_none")]
     pub page_setup: Option<Value>,
+    /// 页眉/页脚文本（编辑器实时渲染，导出时写入 docx）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub header_text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub footer_text: Option<String>,
     pub updated_at: u64,
 }
 
@@ -736,6 +741,24 @@ fn apply_ops(state: &mut OfficeDocumentState, ops: &[Value]) -> Result<Vec<Strin
             .and_then(Value::as_str)
             .ok_or_else(|| "op 缺少 op 字段".to_string())?;
         match kind {
+            "set_header_text" | "set_footer_text" => {
+                let text = op
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| format!("{kind} 需要 text"))?;
+                let text: String = text.trim_end().chars().take(2000).collect();
+                let value = if text.trim().is_empty() { None } else { Some(text) };
+                if kind == "set_header_text" {
+                    state.header_text = value;
+                } else {
+                    state.footer_text = value;
+                }
+                summaries.push(if kind == "set_header_text" {
+                    "已更新页眉".to_string()
+                } else {
+                    "已更新页脚".to_string()
+                });
+            }
             "set_page_setup" => {
                 let mut setup = state.page_setup.clone().unwrap_or_else(|| json!({}));
                 if !setup.is_object() {
@@ -989,6 +1012,14 @@ fn apply_ops(state: &mut OfficeDocumentState, ops: &[Value]) -> Result<Vec<Strin
                     }
                     attrs.insert("align".into(), json!(align));
                 }
+                if let Some(wrap) = image.get("wrap").and_then(Value::as_str) {
+                    if !matches!(wrap, "none" | "left" | "right") {
+                        return Err("image.wrap 只能是 none/left/right".into());
+                    }
+                    if wrap != "none" {
+                        attrs.insert("wrap".into(), json!(wrap));
+                    }
+                }
                 let node = json!({ "type": "image", "attrs": Value::Object(attrs) });
                 let children = state
                     .content
@@ -1202,18 +1233,11 @@ fn apply_ops(state: &mut OfficeDocumentState, ops: &[Value]) -> Result<Vec<Strin
                 children.insert(index, json!({ "type": "pageBreak" }));
                 summaries.push(format!("已在索引 {index} 插入分页符"));
             }
-            "set_image_align" => {
+            "set_image_align" | "set_image_wrap" => {
                 let index = op
                     .get("index")
                     .and_then(Value::as_u64)
-                    .ok_or("set_image_align 缺少 index")? as usize;
-                let align = op
-                    .get("align")
-                    .and_then(Value::as_str)
-                    .unwrap_or("left");
-                if !matches!(align, "left" | "center" | "right") {
-                    return Err("align 只能是 left/center/right".into());
-                }
+                    .ok_or_else(|| format!("{kind} 缺少 index"))? as usize;
                 let children = state
                     .content
                     .get_mut("content")
@@ -1223,13 +1247,32 @@ fn apply_ops(state: &mut OfficeDocumentState, ops: &[Value]) -> Result<Vec<Strin
                     .get_mut(index)
                     .ok_or_else(|| format!("块索引越界：{index}"))?;
                 if block.get("type").and_then(Value::as_str) != Some("image") {
-                    return Err(format!("set_image_align 只支持图片块（第 {index} 块不是图片）"));
+                    return Err(format!("{kind} 只支持图片块（第 {index} 块不是图片）"));
                 }
                 if !block.get("attrs").is_some_and(Value::is_object) {
                     block["attrs"] = json!({});
                 }
-                block["attrs"]["align"] = json!(align);
-                summaries.push(format!("已设置第 {index} 张图片对齐 → {align}"));
+                if kind == "set_image_align" {
+                    let align = op.get("align").and_then(Value::as_str).unwrap_or("left");
+                    if !matches!(align, "left" | "center" | "right") {
+                        return Err("align 只能是 left/center/right".into());
+                    }
+                    block["attrs"]["align"] = json!(align);
+                    summaries.push(format!("已设置第 {index} 张图片对齐 → {align}"));
+                } else {
+                    let wrap = op.get("wrap").and_then(Value::as_str).unwrap_or("none");
+                    if !matches!(wrap, "none" | "left" | "right") {
+                        return Err("wrap 只能是 none/left/right".into());
+                    }
+                    if wrap == "none" {
+                        if let Some(attrs) = block.get_mut("attrs").and_then(Value::as_object_mut) {
+                            attrs.remove("wrap");
+                        }
+                    } else {
+                        block["attrs"]["wrap"] = json!(wrap);
+                    }
+                    summaries.push(format!("已设置第 {index} 张图片环绕 → {wrap}"));
+                }
             }
             "insert_table_row" | "delete_table_row" | "insert_table_column"
             | "delete_table_column" => {
@@ -1476,6 +1519,8 @@ pub fn office_doc_register(
     title: String,
     content: Value,
     page_setup: Option<Value>,
+    header_text: Option<String>,
+    footer_text: Option<String>,
 ) -> Result<OfficeDocumentState, String> {
     if !content.is_object() {
         return Err("content 必须是 Tiptap JSON 对象".to_string());
@@ -1485,6 +1530,8 @@ pub fn office_doc_register(
         title,
         content,
         page_setup,
+        header_text,
+        footer_text,
         updated_at: now_ms(),
     };
     {
@@ -1503,6 +1550,8 @@ pub fn office_doc_update(
     title: String,
     content: Value,
     page_setup: Option<Value>,
+    header_text: Option<String>,
+    footer_text: Option<String>,
 ) -> Result<OfficeDocumentState, String> {
     if !content.is_object() {
         return Err("content 必须是 Tiptap JSON 对象".to_string());
@@ -1512,6 +1561,8 @@ pub fn office_doc_update(
         title,
         content,
         page_setup,
+        header_text,
+        footer_text,
         updated_at: now_ms(),
     };
     {
@@ -2257,6 +2308,8 @@ fn compact_document(
         "blocks": entries,
         "outline": compact_outline(&blocks),
         "pageSetup": state.page_setup,
+        "headerText": state.header_text,
+        "footerText": state.footer_text,
         "truncated": truncated || more,
         "note": "只返回文档片段（默认 40 块 / 8000 字）。继续读用 {from,count}；写回用 office_apply_ops，index 就是这里的块索引。"
     })
@@ -3022,6 +3075,8 @@ mod tests {
                 ]
             }),
             page_setup: None,
+            header_text: None,
+            footer_text: None,
             updated_at: 0,
         }
     }
@@ -3049,6 +3104,8 @@ mod tests {
             title: "长文档".into(),
             content: json!({ "type": "doc", "content": blocks }),
             page_setup: None,
+            header_text: None,
+            footer_text: None,
             updated_at: 0,
         };
 
@@ -3469,6 +3526,10 @@ mod tests {
         assert_eq!(state.content["content"][image_index]["attrs"]["align"], json!("center"));
         apply_ops(&mut state, &[json!({ "op": "set_image_align", "index": image_index, "align": "right" })]).unwrap();
         assert_eq!(state.content["content"][image_index]["attrs"]["align"], json!("right"));
+        apply_ops(&mut state, &[json!({ "op": "set_image_wrap", "index": image_index, "wrap": "left" })]).unwrap();
+        assert_eq!(state.content["content"][image_index]["attrs"]["wrap"], json!("left"));
+        apply_ops(&mut state, &[json!({ "op": "set_image_wrap", "index": image_index, "wrap": "none" })]).unwrap();
+        assert!(state.content["content"][image_index]["attrs"].get("wrap").is_none());
 
         // 合并 1×2，再拆分
         apply_ops(&mut state, &[json!({ "op": "merge_table_cells", "index": 1, "row": 0, "col": 0, "rows": 1, "cols": 2 })]).unwrap();
@@ -3503,6 +3564,24 @@ mod tests {
         ] {
             assert!(apply_ops(&mut state, &[bad]).is_err(), "应当拒绝");
         }
+    }
+
+    #[test]
+    fn set_header_and_footer_text_updates_state() {
+        let mut state = sample_state();
+        apply_ops(&mut state, &[
+            json!({ "op": "set_header_text", "text": "项目周报" }),
+            json!({ "op": "set_footer_text", "text": "内部资料" })
+        ]).unwrap();
+        assert_eq!(state.header_text.as_deref(), Some("项目周报"));
+        assert_eq!(state.footer_text.as_deref(), Some("内部资料"));
+        let doc = compact_document(&state, 0, 10, 8000, None);
+        assert_eq!(doc["headerText"], json!("项目周报"));
+        assert_eq!(doc["footerText"], json!("内部资料"));
+
+        // 空字符串清除
+        apply_ops(&mut state, &[json!({ "op": "set_header_text", "text": "  " })]).unwrap();
+        assert!(state.header_text.is_none());
     }
 
     #[test]

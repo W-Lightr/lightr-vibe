@@ -18,6 +18,11 @@ export type ImportedDocx = Awaited<ReturnType<typeof importDocx>> & {
   blockFormats?: Array<{ font: string | null; sizePt: number | null }>
   /** 导入时文档里的表格块下标（检测表格被删除等结构改动） */
   blockTables?: number[]
+  /** 页眉/页脚文本与段落定位（编辑器实时显示、保真补丁用） */
+  headerText?: string
+  footerText?: string
+  headerParagraphs?: Array<{ part: string; index: number; text: string }>
+  footerParagraphs?: Array<{ part: string; index: number; text: string }>
 }
 export type ImportedOfficeFile =
   | { kind: 'doc'; title: string; data: ImportedDocx }
@@ -127,6 +132,8 @@ export async function openOfficeFile(): Promise<ImportedOfficeFile | null> {
       const inspect = await invoke<OoxmlInspect>('ooxml_inspect', { path: selected })
       const annotation = annotateContentWithOoxml(parsed.content, inspect)
       if (annotation.note) parsed.skipped.push(annotation.note)
+      const headerParagraphs = inspect.headerParagraphs ?? []
+      const footerParagraphs = inspect.footerParagraphs ?? []
       return {
         kind: 'doc',
         title,
@@ -137,6 +144,10 @@ export async function openOfficeFile(): Promise<ImportedOfficeFile | null> {
           blockTexts: annotation.texts,
           blockFormats: annotation.formats,
           blockTables: annotation.tables,
+          headerParagraphs,
+          footerParagraphs,
+          headerText: headerParagraphs.map((item) => item.text).join('\n'),
+          footerText: footerParagraphs.map((item) => item.text).join('\n'),
         },
       }
     } catch (error) {

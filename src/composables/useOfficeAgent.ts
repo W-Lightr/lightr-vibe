@@ -59,6 +59,8 @@ const SYSTEM_PROMPTS: Record<OfficeAgentMode, string> = {
     '插入/替换段落可以用 runs 表达局部加粗/斜体/颜色/链接；链接用 set_link/remove_link，图片用 insert_image/delete_image/resize_image，列表用 set_list（from/to/type），分页符用 insert_page_break。' +
     '页面设置（页边距/纸张/方向）用 set_page_setup（twips，A4 宽 11906 高 16838）。' +
     '表格合并/拆分用 merge_table_cells / split_table_cell（首发列+行列数），图片对齐用 set_image_align；按关键字找块用 office_get_document 的 query 参数。' +
+    '页眉页脚用 set_header_text / set_footer_text（编辑器实时显示，空字符串清除）。' +
+    '图片环绕用 set_image_wrap（left/right 浮动，文字绕图；导出 Word 时按内联近似）。' +
     '先核对已有表格，避免重复插入。不要把 Markdown 管道表格写进段落，不要编造数据、图片链接或占位图。' +
     '用户请求：',
   slide:
