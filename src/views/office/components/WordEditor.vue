@@ -117,6 +117,12 @@ const pagePadding = computed(() => {
 const contentHeightPx = computed(() =>
   Math.max(400, paperHeightPx.value - twipsToPx(pageSetup.value.marginTop + pageSetup.value.marginBottom)),
 )
+/** 页间分割线厚度（像素）：页卡片之间露出的画布底色 */
+const PAGE_DIVIDER_PX = 16
+/** 页间隔 = 上页边距 + 下页边距 + 分割线：保证每页都有自己的页边距 */
+const pageGapPx = computed(
+  () => twipsToPx(pageSetup.value.marginTop + pageSetup.value.marginBottom) + PAGE_DIVIDER_PX,
+)
 const currentIndent = computed(() => {
   void transactionTick.value
   return Number(editor.value?.getAttributes('paragraph')?.indent ?? 0)
@@ -201,7 +207,7 @@ const editor = useEditor({
     )
     // 草稿带补丁栈时，优先按原文件重放（恢复成 docx 真相）
     void replayDraftStack(created)
-    created.commands.updatePageLayout({ pageHeight: contentHeightPx.value, gap: 28 })
+    created.commands.updatePageLayout({ pageHeight: contentHeightPx.value, gap: pageGapPx.value })
   },
   onTransaction: () => {
     transactionTick.value += 1
@@ -228,16 +234,16 @@ const saveLabel = computed(() => {
 function measurePages(): void {
   const dom = editor.value?.view.dom
   if (!dom) return
-  const scale = zoom.value / 100 || 1
-  const height = dom.getBoundingClientRect().height / scale
-  totalPages.value = Math.max(1, Math.ceil(height / contentHeightPx.value))
+  // 页数 = 页间隔（PagedLayout 插入的 widget）数量 + 1
+  const pages = Math.max(1, dom.querySelectorAll('.page-gap').length + 1)
+  totalPages.value = pages
   if (currentPage.value > totalPages.value) currentPage.value = totalPages.value
 }
 
 function handleCanvasScroll(): void {
   const el = canvasRef.value
   if (!el) return
-  const pageHeight = paperHeightPx.value * (zoom.value / 100)
+  const pageHeight = (paperHeightPx.value + PAGE_DIVIDER_PX) * (zoom.value / 100)
   const page = 1 + Math.floor(el.scrollTop / pageHeight)
   currentPage.value = Math.min(Math.max(1, page), totalPages.value)
 }
@@ -253,7 +259,7 @@ watch([transactionTick, pageSetup], async () => {
 })
 
 watch(contentHeightPx, (height) => {
-  editor.value?.commands.updatePageLayout({ pageHeight: height, gap: 28 })
+  editor.value?.commands.updatePageLayout({ pageHeight: height, gap: pageGapPx.value })
 })
 
 function isJsonContent(value: unknown): value is JSONContent {
@@ -850,11 +856,14 @@ onMounted(async () => {
               class="page-sheet"
               :class="{ 'show-marks': showMarks, 'dark-paper': isDark && !whitePaper }"
               :style="{
-                minHeight: `${paperHeightPx}px`,
+                minHeight: `${totalPages * paperHeightPx + (totalPages - 1) * PAGE_DIVIDER_PX}px`,
                 padding: pagePadding,
                 '--page-pad-x': `${twipsToPx(pageSetup.marginLeft)}px`,
                 '--page-content-h': `${contentHeightPx}px`,
-                '--page-gap': '28px',
+                '--page-bottom-margin': `${twipsToPx(pageSetup.marginBottom)}px`,
+                '--page-top-margin': `${twipsToPx(pageSetup.marginTop)}px`,
+                '--page-divider': `${PAGE_DIVIDER_PX}px`,
+                '--page-gap': `${pageGapPx}px`,
               }"
             >
               <div class="pointer-events-none absolute" :style="{ inset: pagePadding }" aria-hidden="true">
@@ -863,6 +872,17 @@ onMounted(async () => {
                 <span class="page-mark -bottom-2 -left-2 border-b border-l" />
                 <span class="page-mark -right-2 -bottom-2 border-r border-b" />
               </div>
+              <!-- 分页纸张：每页一张白纸卡片，间隔 G = 上/下页边距 + 分割线，和正文流对齐 -->
+              <div
+                v-for="page in totalPages"
+                :key="page"
+                class="page-card"
+                :style="{
+                  top: `${(page - 1) * (contentHeightPx + pageGapPx)}px`,
+                  height: `${paperHeightPx}px`,
+                }"
+                aria-hidden="true"
+              />
               <EditorContent :editor="editor" />
             </div>
           </div>
@@ -949,20 +969,7 @@ onMounted(async () => {
 <style scoped>
 .page-sheet.dark-paper {
   color: var(--color-neutral-800);
-  background: var(--color-surface-raised);
-}
-
-/* 深色纸张同样按“页高 + 间隔”重复铺底（放在 shorthand 之后，覆盖 background-image） */
-.page-sheet.dark-paper {
-  background-image: repeating-linear-gradient(
-    to bottom,
-    var(--color-surface-raised) 0,
-    var(--color-surface-raised) var(--page-content-h, 900px),
-    #242424 var(--page-content-h, 900px),
-    #242424 calc(var(--page-content-h, 900px) + var(--page-gap, 28px))
-  );
-  background-origin: content-box;
-  background-clip: content-box;
+  background: transparent;
 }
 
 
@@ -984,10 +991,35 @@ onMounted(async () => {
   --color-surface-active: rgb(17 24 39 / 8.5%);
   --color-line: rgb(17 24 39 / 10%);
   --color-line-strong: rgb(17 24 39 / 16%);
-  background-color: #fff;
+  background-color: transparent;
 }
 
-/* 分页间隔：由 PagedLayout 在块边界插入，铺满纸张宽度形成"一页一页"的视觉分隔 */
+/* 分页纸张：每页一张卡片（白纸/深色纸），铺满纸张宽度；页间露出画布底色形成分隔 */
+.page-card {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 0;
+  border-radius: 2px;
+  background: #fff;
+  outline: 1px solid rgba(0, 0, 0, 0.08);
+  box-shadow:
+    0 1px 3px rgb(0 0 0 / 28%),
+    0 4px 16px rgb(0 0 0 / 10%);
+  pointer-events: none;
+}
+
+.page-sheet.dark-paper .page-card {
+  background: var(--color-surface-raised);
+}
+
+/* 正文层压在纸张卡片之上 */
+.page-sheet > :not(.page-card):not(.pointer-events-none) {
+  position: relative;
+  z-index: 1;
+}
+
+/* 分页间隔：由 PagedLayout 在块边界插入，占位 = 上下页边距 + 分割线 */
 :deep(.page-gap) {
   margin-left: calc(-1 * var(--page-pad-x, 0px));
   margin-right: calc(-1 * var(--page-pad-x, 0px));
@@ -996,27 +1028,11 @@ onMounted(async () => {
   user-select: none;
 }
 
-/* 纸张按“页高 + 间隔”重复铺底：白页 + 灰色页间隔，和插入的 page-gap 对齐 */
-.page-sheet:not(.dark-paper) {
-  background-image: repeating-linear-gradient(
-    to bottom,
-    #ffffff 0,
-    #ffffff var(--page-content-h, 900px),
-    #e6e6e6 var(--page-content-h, 900px),
-    #e6e6e6 calc(var(--page-content-h, 900px) + var(--page-gap, 28px))
-  );
-  background-origin: content-box;
-  background-clip: content-box;
-}
-
 .page-sheet {
   position: relative;  /* 尺寸与内边距由页面设置内联 style 提供 */
-  outline: 1px solid rgba(0, 0, 0, 0.08);
-  border-radius: 2px;
-  /* 与 GenOffice docs 的纸张阴影一致（--docs-page-shadow） */
-  box-shadow:
-    0 1px 3px rgb(0 0 0 / 28%),
-    0 4px 16px rgb(0 0 0 / 10%);
+  background: transparent;
+  outline: none;
+  box-shadow: none;
 }
 
 .page-mark {
