@@ -95,6 +95,39 @@ const headerParagraphs = ref(
 const footerParagraphs = ref(
   props.initialImport?.footerParagraphs ?? initialDraft?.footerParagraphs ?? [],
 )
+/** 页眉/页脚手动编辑（contenteditable：只在 blur/AI 更新时同步，避免打断输入） */
+const headerEl = ref<HTMLDivElement | null>(null)
+const footerEl = ref<HTMLDivElement | null>(null)
+const headerEditing = ref(false)
+const footerEditing = ref(false)
+
+function chromeText(el: HTMLElement | null): string {
+  const text = (el?.innerText ?? '').replace(/\u00a0/g, ' ')
+  return text.replace(/[ \t]+\n/g, '\n').trim()
+}
+
+function syncChrome(el: HTMLDivElement | null, text: string): void {
+  if (!el) return
+  if (el === document.activeElement) return
+  if (el.innerText === text) return
+  el.innerText = text
+}
+
+function commitChrome(kind: 'header' | 'footer'): void {
+  const el = kind === 'header' ? headerEl.value : footerEl.value
+  const text = chromeText(el)
+  const current = kind === 'header' ? headerText.value : footerText.value
+  if (kind === 'header') headerEditing.value = false
+  else footerEditing.value = false
+  if (text === current.trim()) return
+  if (kind === 'header') headerText.value = text
+  else footerText.value = text
+  if (el) el.innerText = text
+  persistDraft()
+}
+
+watch(headerText, (text) => syncChrome(headerEl.value, text))
+watch(footerText, (text) => syncChrome(footerEl.value, text))
 const paperWidthPx = computed(() => twipsToPx(pageSetup.value.widthTwips))
 const paperHeightPx = computed(() => twipsToPx(pageSetup.value.heightTwips))
 const pagePadding = computed(() => {
@@ -742,6 +775,8 @@ onMounted(async () => {
   window.addEventListener('beforeunload', flushDraft)
   window.addEventListener('keydown', onGlobalKeydown)
   await nextTick()
+  syncChrome(headerEl.value, headerText.value)
+  syncChrome(footerEl.value, footerText.value)
   const current = editor.value
   if (current) {
     await registerOfficeDocument(OFFICE_DOC_ID, title.value, current.getJSON(), { ...pageSetup.value }, headerText.value, footerText.value).catch(
@@ -826,16 +861,30 @@ onMounted(async () => {
                 <span class="page-mark -right-2 -bottom-2 border-r border-b" />
               </div>
               <div
-                v-if="headerText"
+                ref="headerEl"
                 class="doc-chrome doc-header"
-                :title="`页眉：${headerText}`"
-              >{{ headerText }}</div>
+                :class="{ 'is-editing': headerEditing }"
+                contenteditable="true"
+                spellcheck="false"
+                data-placeholder="点击添加页眉"
+                title="点击编辑页眉"
+                @focus="headerEditing = true"
+                @blur="commitChrome('header')"
+                @keydown.enter.prevent="($event.target as HTMLElement).blur()"
+              />
               <EditorContent :editor="editor" />
               <div
-                v-if="footerText"
+                ref="footerEl"
                 class="doc-chrome doc-footer"
-                :title="`页脚：${footerText}`"
-              >{{ footerText }}</div>
+                :class="{ 'is-editing': footerEditing }"
+                contenteditable="true"
+                spellcheck="false"
+                data-placeholder="点击添加页脚"
+                title="点击编辑页脚"
+                @focus="footerEditing = true"
+                @blur="commitChrome('footer')"
+                @keydown.enter.prevent="($event.target as HTMLElement).blur()"
+              />
             </div>
           </div>
         </div>
@@ -904,14 +953,31 @@ onMounted(async () => {
   background: var(--color-surface-raised);
 }
 
-/* 页眉/页脚：只读渲染（AI 或导入写入），模拟 Word 页眉页脚区域 */
+/* 页眉/页脚：可直接点击编辑（contenteditable），AI 修改时自动刷新 */
 .doc-chrome {
+  min-height: 1.6em;
+  border-radius: 3px;
   font-size: 11px;
-  line-height: 1.5;
+  line-height: 1.6;
   color: #808080;
   white-space: pre-wrap;
   word-break: break-word;
-  user-select: text;
+  outline: none;
+  cursor: text;
+}
+
+.doc-chrome:hover {
+  background: rgba(0, 0, 0, 0.02);
+}
+
+.doc-chrome.is-editing {
+  background: rgba(24, 90, 189, 0.04);
+  box-shadow: 0 0 0 1px rgba(24, 90, 189, 0.18);
+}
+
+.doc-chrome:empty::before {
+  color: #c4c4c4;
+  content: attr(data-placeholder);
 }
 
 .doc-header {
