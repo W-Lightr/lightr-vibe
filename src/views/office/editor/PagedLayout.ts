@@ -31,30 +31,17 @@ function signatureOf(breaks: BreakPoint[]): string {
   return breaks.map((b) => `${b.pos}:${Math.round(b.height)}`).join(',')
 }
 
-function computeBreaks(
-  view: EditorView,
-  pageHeight: number,
-  gap: number,
-  current: BreakPoint[],
-): BreakPoint[] {
+function computeBreaks(view: EditorView, pageHeight: number, gap: number): BreakPoint[] {
   if (pageHeight <= 0) return []
-  // 用真实 DOM 位置测量，并扣掉上一轮已插入的页间隔，得到"无间隔流"坐标，避免误差累积。
+  // 测量前临时隐藏页间隔（调用方负责），这里拿到的是"纯正文流"位置：
+  // 不依赖上一轮 breaks，避免插入间隔后 margin 折叠变化导致的抖动/空白页。
   const origin = view.dom.getBoundingClientRect().top
-  const pendingGaps = [...current]
-    .map((item) => ({ pos: item.pos, height: item.height }))
-    .sort((a, b) => a.pos - b.pos)
   const breaks: BreakPoint[] = []
-  let removed = 0
-  let gapIndex = 0
   let pageStart = 0
   let forceBreak = false
   // keepNext 链：溢出时把分页点提前到链首（标题与下一段同页）
   let chain: { pos: number; top: number } | null = null
   view.state.doc.forEach((node, offset) => {
-    while (gapIndex < pendingGaps.length && pendingGaps[gapIndex].pos <= offset) {
-      removed += pendingGaps[gapIndex].height
-      gapIndex += 1
-    }
     if (node.type.name === 'pageBreak') {
       forceBreak = true
       chain = null
@@ -66,7 +53,7 @@ function computeBreaks(
     const rect = element.getBoundingClientRect()
     const height = rect.height
     if (!Number.isFinite(height) || height <= 0) return
-    const top = rect.top - origin - removed
+    const top = rect.top - origin
     const attrs = (node.attrs ?? {}) as Record<string, unknown>
     const pageBreakBefore = attrs.pageBreakBefore === true
     const keepNext = attrs.keepNext === true
@@ -176,7 +163,9 @@ export const PagedLayout = Extension.create({
               frame = 0
               const state = pagedKey.getState(editorView.state)
               if (!state || editorView.composing) return
-              const breaks = computeBreaks(editorView, state.pageHeight, state.gap, state.breaks)
+              editorView.dom.classList.add('paged-measuring')
+              const breaks = computeBreaks(editorView, state.pageHeight, state.gap)
+              editorView.dom.classList.remove('paged-measuring')
               const signature = signatureOf(breaks)
               if (signature === state.signature) return
               const tr = editorView.state.tr.setMeta(pagedKey, {

@@ -1047,6 +1047,17 @@ onMounted(async () => {
   user-select: none;
 }
 
+/* 测量分页时临时隐藏页间隔，拿到纯正文流位置（避免反馈抖动） */
+:deep(.doc-editor.paged-measuring .page-gap) {
+  display: none !important;
+}
+
+/* 文档流改成纵向 flex：块间 margin 不折叠，插入/移除页间隔时位移严格等于间隔高度 */
+:deep(.doc-editor) {
+  display: flex;
+  flex-direction: column;
+}
+
 .page-sheet {
   position: relative;  /* 尺寸与内边距由页面设置内联 style 提供 */
   background: transparent;
