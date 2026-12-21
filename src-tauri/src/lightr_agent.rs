@@ -327,6 +327,7 @@ pub fn write_runtime_config(
 }
 
 /// 按当前设置 + 指定模型重写某连接的运行时配置（新会话/重连时调用）。
+#[allow(dead_code)] // 保留给外部会话初始化入口，当前由 write_runtime_config_for_preserving_mode 覆盖
 pub fn write_runtime_config_for(conn_id: &str, model: &str) -> Result<(), String> {
     let root = goose_root_dir()?;
     write_runtime_config(&root, conn_id, &read_settings(), model).map(|_| ())

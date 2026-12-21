@@ -157,6 +157,7 @@ struct Styles {
     default_size_pt: Option<f32>,
 }
 
+#[allow(deprecated)] // quick-xml 0.41 的替代 API 需要 Decoder；这里沿用旧的 unescape_value 保持行为不变
 fn attr_value(event: &quick_xml::events::BytesStart<'_>, key: &str) -> Option<String> {
     for attr in event.attributes().flatten() {
         if attr.key.as_ref() == key.as_bytes() {

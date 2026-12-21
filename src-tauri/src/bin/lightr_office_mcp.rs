@@ -6,6 +6,9 @@
 //! 用法（由主进程注入 `session/new.mcpServers` 的 args）：
 //!   lightr-office-mcp --socket 127.0.0.1:<port> --token <secret> --conn-id <connId>
 
+// `office_apply_ops` 的 JSON schema 已经很大，默认递归上限不够宏展开。
+#![recursion_limit = "512"]
+
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
 use std::process::ExitCode;
