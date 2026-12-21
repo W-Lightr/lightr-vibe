@@ -191,7 +191,7 @@ fn tool_defs() -> Vec<serde_json::Value> {
                             "type": "object",
                             "required": ["op"],
                             "properties": {
-                                "op": { "type": "string", "enum": ["replace_paragraph", "insert_paragraph", "append_paragraph", "insert_table", "replace_text", "replace_document", "set_title", "set_block_format", "set_table_style", "set_table_cell_style", "delete_block", "move_block", "insert_table_row", "delete_table_row", "insert_table_column", "delete_table_column", "set_table_cell_align", "set_table_column_widths", "set_table_header_row", "merge_table_cells", "split_table_cell", "insert_image", "delete_image", "resize_image", "set_image_align", "set_image_wrap", "set_link", "remove_link", "set_list", "insert_page_break", "set_page_setup", "set_header_text", "set_footer_text"] },
+                                "op": { "type": "string", "enum": ["replace_paragraph", "insert_paragraph", "append_paragraph", "insert_table", "replace_text", "replace_document", "set_title", "set_block_format", "set_table_style", "set_table_cell_style", "delete_block", "move_block", "insert_table_row", "delete_table_row", "insert_table_column", "delete_table_column", "set_table_cell_align", "set_table_column_widths", "set_table_header_row", "merge_table_cells", "split_table_cell", "insert_image", "delete_image", "resize_image", "set_image_align", "set_image_wrap", "set_link", "remove_link", "set_list", "insert_page_break", "set_page_setup", "set_header_text", "set_footer_text", "set_part_text", "set_note_text", "accept_revisions", "reject_revisions", "clear_source_ops"] },
                                 "headers": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "Required for insert_table. Non-empty column names." },
                                 "rows": { "type": "array", "minItems": 1, "items": { "type": "array", "items": { "type": "string" } }, "description": "Required for insert_table. Data rows only, one string per column." },
                                 "index": { "type": "integer", "minimum": 0 },
@@ -235,7 +235,10 @@ fn tool_defs() -> Vec<serde_json::Value> {
                                 "marginRight": { "type": "integer" },
                                 "marginBottom": { "type": "integer" },
                                 "marginLeft": { "type": "integer" },
-                                "orientation": { "type": "string", "enum": ["portrait", "landscape"] }
+                                "orientation": { "type": "string", "enum": ["portrait", "landscape"] },
+                                "part": { "type": "string", "description": "set_part_text: word/headerN.xml or word/footerN.xml." },
+                                "noteKind": { "type": "string", "enum": ["footnote", "endnote", "comment"], "description": "set_note_text: which docx note part to patch." },
+                                "noteId": { "type": "string", "description": "set_note_text: Word note/comment id." }
                             }
                         }
                     }

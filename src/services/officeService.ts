@@ -6,6 +6,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import type { JSONContent } from '@tiptap/core'
 import type { SheetSnapshot, SlideDeckSnapshot, SlidePage } from '../types/office'
+import type { OoxmlFormatOp } from './officeOoxml'
 import { isTauri } from '../utils/isTauri'
 
 export interface OfficeDocumentSnapshot {
@@ -23,6 +24,7 @@ export interface OfficeDocumentSnapshot {
   }
   headerText?: string | null
   footerText?: string | null
+  sourceOps?: OoxmlFormatOp[]
   updatedAt: number
 }
 
@@ -34,9 +36,10 @@ export async function registerOfficeDocument(
   pageSetup?: OfficeDocumentSnapshot['pageSetup'],
   headerText?: string | null,
   footerText?: string | null,
+  sourceOps?: OoxmlFormatOp[],
 ): Promise<void> {
   if (!isTauri()) return
-  await invoke('office_doc_register', { docId, title, content, pageSetup, headerText, footerText })
+  await invoke('office_doc_register', { docId, title, content, pageSetup, headerText, footerText, sourceOps })
 }
 
 /** 同步编辑器最新内容到主进程（Agent 读取/修改用） */
@@ -47,9 +50,10 @@ export async function updateOfficeDocument(
   pageSetup?: OfficeDocumentSnapshot['pageSetup'],
   headerText?: string | null,
   footerText?: string | null,
+  sourceOps?: OoxmlFormatOp[],
 ): Promise<void> {
   if (!isTauri()) return
-  await invoke('office_doc_update', { docId, title, content, pageSetup, headerText, footerText })
+  await invoke('office_doc_update', { docId, title, content, pageSetup, headerText, footerText, sourceOps })
 }
 
 /** 是否已有 Office 文档注册（发送前门禁） */

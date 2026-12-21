@@ -23,6 +23,8 @@ export type ImportedDocx = Awaited<ReturnType<typeof importDocx>> & {
   footerText?: string
   headerParagraphs?: Array<{ part: string; index: number; text: string }>
   footerParagraphs?: Array<{ part: string; index: number; text: string }>
+  /** 待写入源文件的 docx 级补丁（脚注/批注/修订） */
+  sourceOps?: import('./officeOoxml').OoxmlFormatOp[]
 }
 export type ImportedOfficeFile =
   | { kind: 'doc'; title: string; data: ImportedDocx }

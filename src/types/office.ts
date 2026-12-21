@@ -49,6 +49,8 @@ export interface OfficeDocDraft {
   blockTables?: number[]
   /** v3：相对 sourcePath 的补丁栈（重开时优先重放，恢复成 docx 真相） */
   ops?: OoxmlFormatOp[]
+  /** 待应用的 docx 级补丁（页眉页脚/脚注/批注/修订），导出保真副本时统一应用 */
+  sourceOps?: OoxmlFormatOp[]
   /** 页眉/页脚文本（编辑器实时渲染，AI 可改） */
   headerText?: string
   footerText?: string

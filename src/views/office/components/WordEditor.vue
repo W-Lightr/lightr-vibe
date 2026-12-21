@@ -95,6 +95,10 @@ const headerParagraphs = ref(
 const footerParagraphs = ref(
   props.initialImport?.footerParagraphs ?? initialDraft?.footerParagraphs ?? [],
 )
+/** 待写入源 docx 的补丁（脚注/批注/修订/页眉页脚 part），导出保真副本时统一应用 */
+const sourceOps = ref<OoxmlFormatOp[]>(
+  props.initialImport?.sourceOps ?? initialDraft?.sourceOps ?? [],
+)
 /** 页眉/页脚手动编辑（contenteditable：只在 blur/AI 更新时同步，避免打断输入） */
 const headerEl = ref<HTMLDivElement | null>(null)
 const footerEl = ref<HTMLDivElement | null>(null)
@@ -215,7 +219,7 @@ const editor = useEditor({
   },
   onCreate: ({ editor: created }) => {
     // 编辑器就绪即注册，保证 Office AI 面板首次发送时 session/new 能注入 office MCP。
-    void registerOfficeDocument(OFFICE_DOC_ID, title.value, created.getJSON(), { ...pageSetup.value }, headerText.value, footerText.value).catch(
+    void registerOfficeDocument(OFFICE_DOC_ID, title.value, created.getJSON(), { ...pageSetup.value }, headerText.value, footerText.value, sourceOps.value).catch(
       () => undefined,
     )
     // 草稿带补丁栈时，优先按原文件重放（恢复成 docx 真相）
@@ -317,6 +321,7 @@ function persistDraft(): boolean {
     ...(footerText.value ? { footerText: footerText.value } : {}),
     ...(headerParagraphs.value.length ? { headerParagraphs: headerParagraphs.value } : {}),
     ...(footerParagraphs.value.length ? { footerParagraphs: footerParagraphs.value } : {}),
+    ...(sourceOps.value.length ? { sourceOps: sourceOps.value } : {}),
     ...(diff.ops.length && !diff.error ? { ops: diff.ops } : {}),
   }
   try {
@@ -330,7 +335,7 @@ function persistDraft(): boolean {
     saveState.value = 'idle'
   }
   // 同步给主进程：Lightr Agent 的 office_get_document / office_apply_ops 读这份快照。
-  void updateOfficeDocument(OFFICE_DOC_ID, draft.title, draft.content, { ...pageSetup.value }, headerText.value, footerText.value).catch(() => undefined)
+  void updateOfficeDocument(OFFICE_DOC_ID, draft.title, draft.content, { ...pageSetup.value }, headerText.value, footerText.value, sourceOps.value).catch(() => undefined)
   if (saveTimer) {
     clearTimeout(saveTimer)
     saveTimer = null
@@ -596,13 +601,19 @@ async function exportOoxmlCopy(): Promise<void> {
     message.warning(error)
     return
   }
-  if (!ops.length) {
+  if (!ops.length && !sourceOps.value.length) {
     message.info('没有需要写入的改动')
     return
   }
   exporting.value = true
   try {
-    const report = await officeOoxml.patch(sourcePath, ops)
+    const pending = sourceOps.value
+    const allOps = pending.length ? [...ops, ...pending] : ops
+    const report = await officeOoxml.patch(sourcePath, allOps)
+    if (pending.length) {
+      sourceOps.value = []
+      persistDraft()
+    }
     message.success(`已生成保真副本：${report.outputPath}`)
   } catch (e) {
     message.error(`保真导出失败：${e instanceof Error ? e.message : String(e)}`)
@@ -649,6 +660,13 @@ function applyRemoteSnapshot(snapshot: OfficeDocumentSnapshot): void {
   if (nextFooter !== footerText.value) {
     footerText.value = nextFooter
     chromeChanged = true
+  }
+  if (Array.isArray(snapshot.sourceOps)) {
+    const next = snapshot.sourceOps as OoxmlFormatOp[]
+    if (JSON.stringify(next) !== JSON.stringify(sourceOps.value)) {
+      sourceOps.value = next
+      chromeChanged = true
+    }
   }
   if (JSON.stringify(current.getJSON()) === JSON.stringify(snapshot.content)) {
     if (pageChanged || chromeChanged) persistDraft()
@@ -779,7 +797,7 @@ onMounted(async () => {
   syncChrome(footerEl.value, footerText.value)
   const current = editor.value
   if (current) {
-    await registerOfficeDocument(OFFICE_DOC_ID, title.value, current.getJSON(), { ...pageSetup.value }, headerText.value, footerText.value).catch(
+    await registerOfficeDocument(OFFICE_DOC_ID, title.value, current.getJSON(), { ...pageSetup.value }, headerText.value, footerText.value, sourceOps.value).catch(
       () => undefined,
     )
   }
@@ -897,6 +915,9 @@ onMounted(async () => {
       <div class="flex min-w-0 items-center overflow-hidden whitespace-nowrap">
         <span class="tnum mr-3.5">第 {{ currentPage }} 页 共 {{ totalPages }} 页</span>
         <span class="tnum mr-3.5">{{ wordCount }} 字</span>
+        <span v-if="sourceOps.length" class="mr-3.5 text-amber-600" title="导出保真副本时写入源 docx">
+          待写入源文件 {{ sourceOps.length }} 项
+        </span>
         <span class="truncate opacity-85">{{ saveLabel }}</span>
       </div>
       <div class="flex shrink-0 items-center gap-1">

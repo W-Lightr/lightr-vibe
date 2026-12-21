@@ -60,6 +60,7 @@ const SYSTEM_PROMPTS: Record<OfficeAgentMode, string> = {
     '页面设置（页边距/纸张/方向）用 set_page_setup（twips，A4 宽 11906 高 16838）。' +
     '表格合并/拆分用 merge_table_cells / split_table_cell（首发列+行列数），图片对齐用 set_image_align；按关键字找块用 office_get_document 的 query 参数。' +
     '页眉页脚用 set_header_text / set_footer_text（编辑器实时显示，空字符串清除）。' +
+    '脚注/批注/修订这类 docx 内容用 set_note_text / accept_revisions / reject_revisions 入队，导出「保真副本」时统一写入；clear_source_ops 清空队列。' +
     '图片环绕用 set_image_wrap（left/right 浮动，文字绕图；导出 Word 时按内联近似）。' +
     '先核对已有表格，避免重复插入。不要把 Markdown 管道表格写进段落，不要编造数据、图片链接或占位图。' +
     '用户请求：',

@@ -26,6 +26,9 @@ pub struct OfficeDocumentState {
     pub header_text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub footer_text: Option<String>,
+    /// 待应用的 docx 级补丁（脚注/批注/修订/页眉页脚 part），导出保真副本时统一应用
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub source_ops: Vec<Value>,
     pub updated_at: u64,
 }
 
@@ -741,6 +744,15 @@ fn apply_ops(state: &mut OfficeDocumentState, ops: &[Value]) -> Result<Vec<Strin
             .and_then(Value::as_str)
             .ok_or_else(|| "op 缺少 op 字段".to_string())?;
         match kind {
+            "set_part_text" | "set_note_text" | "accept_revisions" | "reject_revisions" => {
+                let label = queue_source_op(state, op)?;
+                summaries.push(format!("已加入待写入队列：{label}"));
+            }
+            "clear_source_ops" => {
+                let count = state.source_ops.len();
+                state.source_ops.clear();
+                summaries.push(format!("已清空 {count} 项待写入的 docx 补丁"));
+            }
             "set_header_text" | "set_footer_text" => {
                 let text = op
                     .get("text")
@@ -1521,6 +1533,7 @@ pub fn office_doc_register(
     page_setup: Option<Value>,
     header_text: Option<String>,
     footer_text: Option<String>,
+    source_ops: Option<Vec<Value>>,
 ) -> Result<OfficeDocumentState, String> {
     if !content.is_object() {
         return Err("content 必须是 Tiptap JSON 对象".to_string());
@@ -1532,6 +1545,7 @@ pub fn office_doc_register(
         page_setup,
         header_text,
         footer_text,
+        source_ops: source_ops.unwrap_or_default(),
         updated_at: now_ms(),
     };
     {
@@ -1552,6 +1566,7 @@ pub fn office_doc_update(
     page_setup: Option<Value>,
     header_text: Option<String>,
     footer_text: Option<String>,
+    source_ops: Option<Vec<Value>>,
 ) -> Result<OfficeDocumentState, String> {
     if !content.is_object() {
         return Err("content 必须是 Tiptap JSON 对象".to_string());
@@ -1563,6 +1578,7 @@ pub fn office_doc_update(
         page_setup,
         header_text,
         footer_text,
+        source_ops: source_ops.unwrap_or_default(),
         updated_at: now_ms(),
     };
     {
@@ -2310,6 +2326,13 @@ fn compact_document(
         "pageSetup": state.page_setup,
         "headerText": state.header_text,
         "footerText": state.footer_text,
+        "pendingDocxOps": state.source_ops.len(),
+        "pendingDocxOpLabels": state
+            .source_ops
+            .iter()
+            .take(10)
+            .map(source_op_label)
+            .collect::<Vec<_>>(),
         "truncated": truncated || more,
         "note": "只返回文档片段（默认 40 块 / 8000 字）。继续读用 {from,count}；写回用 office_apply_ops，index 就是这里的块索引。"
     })
@@ -2987,6 +3010,83 @@ fn split_table_cell_json(block: &mut Value, row: usize, col: usize) -> Result<St
     Ok(format!("已拆分第 {row} 行第 {col} 列的合并单元格"))
 }
 
+const SOURCE_OP_LIMIT: usize = 200;
+
+fn source_op_label(op: &Value) -> String {
+    let kind = op.get("op").and_then(Value::as_str).unwrap_or("?");
+    let index = op.get("index").and_then(Value::as_u64).unwrap_or(0);
+    match kind {
+        "set_part_text" => format!(
+            "{} 第 {} 段文本",
+            op.get("part").and_then(Value::as_str).unwrap_or("part"),
+            index
+        ),
+        "set_note_text" => format!(
+            "{} {} 第 {} 段文本",
+            op.get("noteKind").and_then(Value::as_str).unwrap_or("note"),
+            op.get("noteId").and_then(Value::as_str).unwrap_or(""),
+            index
+        ),
+        "accept_revisions" => "接受全部修订".to_string(),
+        "reject_revisions" => "拒绝全部修订".to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// docx 级补丁（页眉页脚/脚注/批注/修订）只入队，导出保真副本时统一应用。
+fn queue_source_op(state: &mut OfficeDocumentState, op: &Value) -> Result<String, String> {
+    let kind = op
+        .get("op")
+        .and_then(Value::as_str)
+        .ok_or("docx op 缺少 op 字段")?;
+    match kind {
+        "set_part_text" => {
+            let part = op
+                .get("part")
+                .and_then(Value::as_str)
+                .ok_or("set_part_text 需要 part")?;
+            if !(part.starts_with("word/header") || part.starts_with("word/footer"))
+                || !part.ends_with(".xml")
+            {
+                return Err(format!(
+                    "set_part_text 只支持页眉/页脚 part（收到 {part}）"
+                ));
+            }
+            op.get("index")
+                .and_then(Value::as_u64)
+                .ok_or("set_part_text 需要 index")?;
+            op.get("text")
+                .and_then(Value::as_str)
+                .ok_or("set_part_text 需要 text")?;
+        }
+        "set_note_text" => {
+            let note_kind = op
+                .get("noteKind")
+                .and_then(Value::as_str)
+                .ok_or("set_note_text 需要 noteKind")?;
+            if !matches!(note_kind, "footnote" | "endnote" | "comment") {
+                return Err("noteKind 只能是 footnote/endnote/comment".into());
+            }
+            op.get("noteId")
+                .and_then(Value::as_str)
+                .ok_or("set_note_text 需要 noteId")?;
+            op.get("index")
+                .and_then(Value::as_u64)
+                .ok_or("set_note_text 需要 index")?;
+            op.get("text")
+                .and_then(Value::as_str)
+                .ok_or("set_note_text 需要 text")?;
+        }
+        "accept_revisions" | "reject_revisions" => {}
+        other => return Err(format!("不支持的 docx op：{other}")),
+    }
+    if state.source_ops.len() >= SOURCE_OP_LIMIT {
+        return Err("待写入的 docx 补丁过多，请先导出保真副本".into());
+    }
+    state.source_ops.push(op.clone());
+    Ok(source_op_label(op))
+}
+
 pub fn call_tool(app: &AppHandle, conn_id: &str, tool: &str, arguments: &Value) -> Value {
     // Pin a tab's connection to its resource. Never fall back to a different tab on lookup failure.
     let result = tab_target(conn_id, tool).and_then(|target| {
@@ -3077,6 +3177,7 @@ mod tests {
             page_setup: None,
             header_text: None,
             footer_text: None,
+            source_ops: Vec::new(),
             updated_at: 0,
         }
     }
@@ -3106,6 +3207,7 @@ mod tests {
             page_setup: None,
             header_text: None,
             footer_text: None,
+            source_ops: Vec::new(),
             updated_at: 0,
         };
 
@@ -3582,6 +3684,31 @@ mod tests {
         // 空字符串清除
         apply_ops(&mut state, &[json!({ "op": "set_header_text", "text": "  " })]).unwrap();
         assert!(state.header_text.is_none());
+    }
+
+    #[test]
+    fn docx_ops_queue_until_export() {
+        let mut state = sample_state();
+        apply_ops(&mut state, &[
+            json!({ "op": "set_part_text", "part": "word/header1.xml", "index": 0, "text": "新页眉" }),
+            json!({ "op": "set_note_text", "noteKind": "comment", "noteId": "1", "index": 0, "text": "改批注" }),
+            json!({ "op": "accept_revisions" })
+        ]).unwrap();
+        assert_eq!(state.source_ops.len(), 3);
+        let doc = compact_document(&state, 0, 10, 8000, None);
+        assert_eq!(doc["pendingDocxOps"], json!(3));
+        assert_eq!(doc["pendingDocxOpLabels"].as_array().unwrap().len(), 3);
+
+        for bad in [
+            json!({ "op": "set_part_text", "part": "word/document.xml", "index": 0, "text": "x" }),
+            json!({ "op": "set_part_text", "part": "word/header1.xml", "text": "x" }),
+            json!({ "op": "set_note_text", "noteKind": "unknown", "noteId": "1", "index": 0, "text": "x" }),
+            json!({ "op": "unknown_docx_op" }),
+        ] {
+            assert!(apply_ops(&mut state, &[bad]).is_err(), "应当拒绝");
+        }
+        apply_ops(&mut state, &[json!({ "op": "clear_source_ops" })]).unwrap();
+        assert!(state.source_ops.is_empty());
     }
 
     #[test]
