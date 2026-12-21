@@ -4,18 +4,12 @@
 import type { JSONContent } from '@tiptap/core'
 import type { OoxmlInspect } from './officeOoxml'
 
-/** docx 字体名 → CSS 字体栈（中文名与英文名互补，避免回退成默认字体）。 */
+/** docx 字体名 → CSS 字体栈：只保留同类别通用兜底，避免跨字体 fallback 改变断行/行高。 */
 export function fontStackForDocx(font: string): string {
   const name = font.trim()
   if (!name) return ''
-  const lower = name.toLowerCase()
-  const serif =
-    /宋|song|simsun|times|serif|仿宋|楷/.test(lower) || /宋|仿宋|楷/.test(name)
-  const fallbacks = serif
-    ? ['SimSun', 'Songti SC', 'serif']
-    : ['SimHei', 'Heiti SC', 'sans-serif']
-  const unique = fallbacks.filter((item) => item.toLowerCase() !== lower)
-  return [`"${name}"`, ...unique.map((item) => `"${item}"`)].join(', ')
+  const serif = /宋|song|simsun|times|serif|仿宋|楷|fang|kai/i.test(name)
+  return `"${name}", ${serif ? 'serif' : 'sans-serif'}`
 }
 
 export interface OoxmlAnnotation {

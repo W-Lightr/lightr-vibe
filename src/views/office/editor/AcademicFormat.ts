@@ -1,6 +1,75 @@
 import { Extension } from '@tiptap/core'
 import { academicStyle } from '../../../utils/academicStyle'
 
+let measureContext: CanvasRenderingContext2D | null | undefined
+const naturalHeightCache = new Map<string, number>()
+
+/** 字体自然行高（px）：优先 canvas 真实字体度量，失败退回 1.2em。 */
+function naturalLineHeightPx(family: string, sizePt: number): number {
+  const key = `${family}|${sizePt}`
+  const cached = naturalHeightCache.get(key)
+  if (cached) return cached
+  let height = sizePt * (96 / 72) * 1.2
+  try {
+    if (measureContext === undefined) {
+      measureContext = document.createElement('canvas').getContext('2d')
+    }
+    if (measureContext) {
+      measureContext.font = `${sizePt}pt ${family || 'SimSun'}`
+      const metrics = measureContext.measureText('国Ag')
+      const ascent = metrics.fontBoundingBoxAscent
+      const descent = metrics.fontBoundingBoxDescent
+      if (Number.isFinite(ascent) && Number.isFinite(descent) && ascent + descent > 0) {
+        height = ascent + descent
+      }
+    }
+  } catch {
+    // 非浏览器环境：使用估算值
+  }
+  naturalHeightCache.set(key, height)
+  return height
+}
+
+/** 1 twip = 1/20 pt；pt → px 按 96dpi。 */
+function twipsToPxString(twips: number): string {
+  return `${((twips / 20) * (96 / 72)).toFixed(2)}px`
+}
+
+/** 按 Word 的 spacing（line/lineRule、before/after）生成 CSS，让行距/段距接近 Word。 */
+function wordLayoutStyles(attrs: Record<string, unknown>): string[] {
+  const styles: string[] = []
+  const familyRaw =
+    typeof attrs.fontFamily === 'string' && attrs.fontFamily
+      ? attrs.fontFamily.split(',')[0].replace(/["']/g, '').trim()
+      : 'SimSun'
+  const sizePt = Number.parseFloat(String(attrs.fontSize ?? '')) || 12
+  const line = Number(attrs.wordLine)
+  const rule = typeof attrs.wordLineRule === 'string' ? attrs.wordLineRule : 'auto'
+  if (Number.isFinite(line) && line > 0) {
+    if (rule === 'exact') {
+      styles.push(`line-height: ${((line / 20) * (96 / 72)).toFixed(2)}px`)
+    } else if (rule === 'atLeast') {
+      const minPx = (line / 20) * (96 / 72)
+      styles.push(`line-height: ${Math.max(minPx, naturalLineHeightPx(familyRaw, sizePt)).toFixed(2)}px`)
+    } else {
+      const multiple = line / 240
+      styles.push(`line-height: ${(naturalLineHeightPx(familyRaw, sizePt) * multiple).toFixed(2)}px`)
+    }
+  }
+  const before = Number(attrs.spaceBefore)
+  const after = Number(attrs.spaceAfter)
+  if (Number.isFinite(before) && before >= 0) styles.push(`margin-top: ${twipsToPxString(before)}`)
+  if (Number.isFinite(after) && after >= 0) styles.push(`margin-bottom: ${twipsToPxString(after)}`)
+  const firstLineChars = Number(attrs.firstLineChars)
+  const firstLineTwips = Number(attrs.firstLineTwips)
+  if (Number.isFinite(firstLineChars) && firstLineChars > 0) {
+    styles.push(`text-indent: ${firstLineChars / 100}em`)
+  } else if (Number.isFinite(firstLineTwips) && firstLineTwips > 0) {
+    styles.push(`text-indent: ${twipsToPxString(firstLineTwips)}`)
+  }
+  return styles
+}
+
 /** 任意 CSS 颜色（#rgb/#rrggbb/rgb()/rgba()）→ #RRGGBB；识别失败返回 null。 */
 function normalizeHexColor(value: string): string | null {
   const text = value.trim()
@@ -97,6 +166,52 @@ export const AcademicFormat = Extension.create({
                 ...(attrs.academicRole ? { 'data-academic-role': attrs.academicRole } : {}),
                 ...(style ? { style } : {}),
               }
+            },
+          },
+          /** 以下为 Word 分页/行距原始信息（导入时从 pPr 读取），用于贴近 Word 分页 */
+          wordLine: {
+            default: null,
+            renderHTML: () => ({}),
+          },
+          wordLineRule: {
+            default: null,
+            renderHTML: () => ({}),
+          },
+          spaceBefore: {
+            default: null,
+            renderHTML: () => ({}),
+          },
+          spaceAfter: {
+            default: null,
+            renderHTML: () => ({}),
+          },
+          keepNext: {
+            default: null,
+            renderHTML: () => ({}),
+          },
+          pageBreakBefore: {
+            default: null,
+            renderHTML: () => ({}),
+          },
+          widowControl: {
+            default: null,
+            renderHTML: () => ({}),
+          },
+          firstLineChars: {
+            default: null,
+            renderHTML: () => ({}),
+          },
+          firstLineTwips: {
+            default: null,
+            renderHTML: () => ({}),
+          },
+          /** 按 Word 行距/段距生成 CSS（放在 academicRole 之后，覆盖预设） */
+          wordLayout: {
+            default: null,
+            renderHTML: (attrs: Record<string, unknown>) => {
+              const styles = wordLayoutStyles(attrs)
+              if (!styles.length) return {}
+              return { style: styles.join('; ') }
             },
           },
         },

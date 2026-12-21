@@ -48,6 +48,8 @@ function computeBreaks(
   let gapIndex = 0
   let pageStart = 0
   let forceBreak = false
+  // keepNext 链：溢出时把分页点提前到链首（标题与下一段同页）
+  let chain: { pos: number; top: number } | null = null
   view.state.doc.forEach((node, offset) => {
     while (gapIndex < pendingGaps.length && pendingGaps[gapIndex].pos <= offset) {
       removed += pendingGaps[gapIndex].height
@@ -55,6 +57,7 @@ function computeBreaks(
     }
     if (node.type.name === 'pageBreak') {
       forceBreak = true
+      chain = null
       return
     }
     const dom = view.nodeDOM(offset)
@@ -64,20 +67,33 @@ function computeBreaks(
     const height = rect.height
     if (!Number.isFinite(height) || height <= 0) return
     const top = rect.top - origin - removed
-    if (
-      (forceBreak || top - pageStart + height > pageHeight) &&
-      height <= pageHeight &&
-      top > pageStart
-    ) {
-      breaks.push({
-        pos: offset,
-        height: Math.max(8, pageStart + pageHeight - top + gap),
-      })
-      pageStart = top
+    const attrs = (node.attrs ?? {}) as Record<string, unknown>
+    const pageBreakBefore = attrs.pageBreakBefore === true
+    const keepNext = attrs.keepNext === true
+    const overflow = top - pageStart + height > pageHeight && top > pageStart
+    const needBreak = height <= pageHeight && (pageBreakBefore || forceBreak || overflow)
+    if (needBreak) {
+      const useChain = !pageBreakBefore && !forceBreak && chain && chain.top > pageStart
+      const breakPos = useChain ? chain!.pos : offset
+      const breakTop = useChain ? chain!.top : top
+      if (breakTop > pageStart) {
+        breaks.push({
+          pos: breakPos,
+          height: Math.max(8, pageStart + pageHeight - breakTop + gap),
+        })
+        pageStart = breakTop
+      }
+      chain = null
     }
     forceBreak = false
+    if (keepNext) {
+      if (!chain) chain = { pos: offset, top }
+    } else if (!needBreak) {
+      chain = null
+    }
     if (height > pageHeight) {
       pageStart = top + (height % pageHeight)
+      chain = null
     }
   })
   return breaks

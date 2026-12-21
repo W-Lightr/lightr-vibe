@@ -223,24 +223,58 @@ function paragraphFromNode(node: JSONContent, list?: ListContext, indentTwip = 0
   const blockIndent = !list && indentLevel > 0 ? indentLevel * 480 : 0
   // Word 以百分之一字符表示首行缩进。保留独立的段落左缩进。
   const em = Number(node.attrs?.firstLineIndent)
-  const firstLineChars = !inTable && !list && node.type === 'paragraph' && role === 'body'
-    && Number.isFinite(em) && em > 0 ? Math.round(em * 100) : undefined
+  const attrFirstLineChars = Number(node.attrs?.firstLineChars)
+  const firstLineChars =
+    Number.isFinite(attrFirstLineChars) && attrFirstLineChars > 0
+      ? Math.round(attrFirstLineChars)
+      : !inTable && !list && node.type === 'paragraph' && role === 'body'
+          && Number.isFinite(em) && em > 0
+        ? Math.round(em * 100)
+        : undefined
   const left = indentTwip + blockIndent || undefined
+  // 导入的 Word 行距/段距原值优先（保留 lineRule 与 twips）
+  const wordLine = Number(node.attrs?.wordLine)
+  const wordRule = String(node.attrs?.wordLineRule ?? 'auto')
+  const spaceBefore = Number(node.attrs?.spaceBefore)
+  const spaceAfter = Number(node.attrs?.spaceAfter)
+  const spacing = Number.isFinite(wordLine) && wordLine > 0
+    ? {
+        line: Math.round(wordLine),
+        lineRule:
+          wordRule === 'exact'
+            ? LineRuleType.EXACT
+            : wordRule === 'atLeast'
+              ? LineRuleType.AT_LEAST
+              : LineRuleType.AUTO,
+        ...(Number.isFinite(spaceBefore) && spaceBefore >= 0
+          ? { before: Math.round(spaceBefore) }
+          : preset
+            ? { before: preset.before * 20 }
+            : {}),
+        ...(Number.isFinite(spaceAfter) && spaceAfter >= 0
+          ? { after: Math.round(spaceAfter) }
+          : preset
+            ? { after: preset.after * 20 }
+            : {}),
+      }
+    : Number.isFinite(lineHeight) && lineHeight > 0
+      ? {
+          line: Math.round(lineHeight * 240),
+          lineRule: LineRuleType.AUTO,
+          ...(preset ? { before: preset.before * 20, after: preset.after * 20 } : {}),
+        }
+      : undefined
   return new Paragraph({
     children: inlineChildren(node.content, role),
     ...(alignment ? { alignment } : {}),
     heading: role === 'title' ? HeadingLevel.TITLE : node.type === 'heading' ? headingFor(node.attrs?.level) : undefined,
     ...(list ? { numbering: { reference: list.reference, level: list.level } } : {}),
     indent: left || firstLineChars ? { left, firstLineChars } : undefined,
-    ...(heading ? { keepNext: true, keepLines: true } : {}),
-    ...(preset ? { widowControl: true } : {}),
-    ...(Number.isFinite(lineHeight) && lineHeight > 0
-      ? { spacing: {
-          line: Math.round(lineHeight * 240),
-          lineRule: LineRuleType.AUTO,
-          ...(preset ? { before: preset.before * 20, after: preset.after * 20 } : {}),
-        } }
-      : {}),
+    ...(node.attrs?.keepNext === true || heading ? { keepNext: true } : {}),
+    ...(node.attrs?.pageBreakBefore === true ? { pageBreakBefore: true } : {}),
+    ...(heading ? { keepLines: true } : {}),
+    ...(node.attrs?.widowControl === false || preset ? { widowControl: true } : {}),
+    ...(spacing ? { spacing } : {}),
   })
 }
 

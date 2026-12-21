@@ -106,14 +106,34 @@ function paragraphAttrs(pPr: Element | null): Record<string, unknown> {
       10,
     )
     if (Number.isFinite(left) && left > 0) attrs.indent = Math.min(8, Math.round(left / 480))
+    const firstLineChars = Number.parseInt(ind.getAttributeNS(W, 'firstLineChars') ?? '', 10)
+    const firstLine = Number.parseInt(ind.getAttributeNS(W, 'firstLine') ?? '', 10)
+    if (Number.isFinite(firstLineChars) && firstLineChars > 0) attrs.firstLineChars = firstLineChars
+    else if (Number.isFinite(firstLine) && firstLine > 0) attrs.firstLineTwips = firstLine
   }
 
   const spacing = child(pPr, 'spacing')
   if (spacing) {
     const line = Number.parseInt(spacing.getAttributeNS(W, 'line') ?? '', 10)
     const rule = spacing.getAttributeNS(W, 'lineRule') ?? 'auto'
-    if (Number.isFinite(line) && line > 0 && rule === 'auto') attrs.lineHeight = String(line / 240)
+    if (Number.isFinite(line) && line > 0) {
+      attrs.wordLine = line
+      attrs.wordLineRule = rule
+      if (rule === 'auto') attrs.lineHeight = String(line / 240)
+      else attrs.lineHeight = `${line / 20}pt`
+    }
+    const before = Number.parseInt(spacing.getAttributeNS(W, 'before') ?? '', 10)
+    const after = Number.parseInt(spacing.getAttributeNS(W, 'after') ?? '', 10)
+    if (Number.isFinite(before) && before >= 0) attrs.spaceBefore = before
+    if (Number.isFinite(after) && after >= 0) attrs.spaceAfter = after
   }
+  // 分页控制：标题与下段同页 / 段前分页 / 孤行控制
+  const keepNext = child(pPr, 'keepNext')
+  if (keepNext && isOn(keepNext)) attrs.keepNext = true
+  const pageBreakBefore = child(pPr, 'pageBreakBefore')
+  if (pageBreakBefore && isOn(pageBreakBefore)) attrs.pageBreakBefore = true
+  const widowControl = child(pPr, 'widowControl')
+  if (widowControl) attrs.widowControl = isOn(widowControl)
 
   return attrs
 }

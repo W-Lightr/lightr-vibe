@@ -37,6 +37,8 @@ export const BlockLineHeight = Extension.create<BlockLineHeightOptions>({
             default: null,
             parseHTML: (element) => element.style.lineHeight || null,
             renderHTML: (attributes) => {
+              // 有 Word 原始行距（wordLine）时由 AcademicFormat.wordLayout 统一换算，避免被倍数覆盖
+              if (attributes.wordLine) return {}
               const value = attributes.lineHeight as string | null
               if (!value) return {}
               return { style: `line-height: ${value}` }
