@@ -25,6 +25,9 @@ export type ImportedDocx = Awaited<ReturnType<typeof importDocx>> & {
   footerParagraphs?: Array<{ part: string; index: number; text: string }>
   /** 待写入源文件的 docx 级补丁（脚注/批注/修订） */
   sourceOps?: import('./officeOoxml').OoxmlFormatOp[]
+  /** 只读预览：脚注/尾注、批注 */
+  notePreview?: Array<{ kind: string; id: string; index: number; text: string }>
+  commentPreview?: Array<{ id: string; author: string | null; index: number; text: string }>
 }
 export type ImportedOfficeFile =
   | { kind: 'doc'; title: string; data: ImportedDocx }
@@ -150,6 +153,18 @@ export async function openOfficeFile(): Promise<ImportedOfficeFile | null> {
           footerParagraphs,
           headerText: headerParagraphs.map((item) => item.text).join('\n'),
           footerText: footerParagraphs.map((item) => item.text).join('\n'),
+          notePreview: (inspect.notes ?? []).map((item) => ({
+            kind: item.kind,
+            id: item.id,
+            index: item.index,
+            text: item.text,
+          })),
+          commentPreview: (inspect.commentParagraphs ?? []).map((item) => ({
+            id: item.id,
+            author: item.author,
+            index: item.index,
+            text: item.text,
+          })),
         },
       }
     } catch (error) {

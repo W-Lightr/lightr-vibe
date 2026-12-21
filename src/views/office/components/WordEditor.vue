@@ -14,7 +14,7 @@ import Superscript from '@tiptap/extension-superscript'
 import Subscript from '@tiptap/extension-subscript'
 import Image from '@tiptap/extension-image'
 import { useAppearance } from '../../../composables/useAppearance'
-import { Moon, Sun, ZoomIn, ZoomOut } from 'lucide-vue-next'
+import { Moon, Sun, ZoomIn, ZoomOut, MessageSquareText } from 'lucide-vue-next'
 import type { JSONContent, Editor } from '@tiptap/core'
 import { buildDocxBlob, docxFilename, DEFAULT_PAGE_SETUP, twipsToPx } from '../../../services/officeDocx'
 import { officeOoxml, type OoxmlFormatOp } from '../../../services/officeOoxml'
@@ -36,7 +36,9 @@ import { BlockLineHeight } from '../editor/LineHeight'
 import { PageBreak } from '../editor/PageBreak'
 import { EditorShortcuts } from '../editor/EditorShortcuts'
 import { FindHighlight } from '../editor/FindHighlight'
+import { PagedLayout } from '../editor/PagedLayout'
 import WordRibbon from './WordRibbon.vue'
+import WordNotesPanel from './WordNotesPanel.vue'
 import WordFindPanel from './WordFindPanel.vue'
 import WordRuler from './WordRuler.vue'
 import WordPageSetup from './WordPageSetup.vue'
@@ -99,39 +101,13 @@ const footerParagraphs = ref(
 const sourceOps = ref<OoxmlFormatOp[]>(
   props.initialImport?.sourceOps ?? initialDraft?.sourceOps ?? [],
 )
-/** 页眉/页脚手动编辑（contenteditable：只在 blur/AI 更新时同步，避免打断输入） */
-const headerEl = ref<HTMLDivElement | null>(null)
-const footerEl = ref<HTMLDivElement | null>(null)
-const headerEditing = ref(false)
-const footerEditing = ref(false)
+/** 脚注/批注只读预览 */
+const notePreview = ref(props.initialImport?.notePreview ?? initialDraft?.notePreview ?? [])
+const commentPreview = ref(
+  props.initialImport?.commentPreview ?? initialDraft?.commentPreview ?? [],
+)
+const showNotes = ref(false)
 
-function chromeText(el: HTMLElement | null): string {
-  const text = (el?.innerText ?? '').replace(/\u00a0/g, ' ')
-  return text.replace(/[ \t]+\n/g, '\n').trim()
-}
-
-function syncChrome(el: HTMLDivElement | null, text: string): void {
-  if (!el) return
-  if (el === document.activeElement) return
-  if (el.innerText === text) return
-  el.innerText = text
-}
-
-function commitChrome(kind: 'header' | 'footer'): void {
-  const el = kind === 'header' ? headerEl.value : footerEl.value
-  const text = chromeText(el)
-  const current = kind === 'header' ? headerText.value : footerText.value
-  if (kind === 'header') headerEditing.value = false
-  else footerEditing.value = false
-  if (text === current.trim()) return
-  if (kind === 'header') headerText.value = text
-  else footerText.value = text
-  if (el) el.innerText = text
-  persistDraft()
-}
-
-watch(headerText, (text) => syncChrome(headerEl.value, text))
-watch(footerText, (text) => syncChrome(footerEl.value, text))
 const paperWidthPx = computed(() => twipsToPx(pageSetup.value.widthTwips))
 const paperHeightPx = computed(() => twipsToPx(pageSetup.value.heightTwips))
 const pagePadding = computed(() => {
@@ -207,6 +183,7 @@ const editor = useEditor({
     PageBreak,
     EditorShortcuts,
     FindHighlight,
+    PagedLayout,
   ],
   editorProps: {
     attributes: {
@@ -224,6 +201,7 @@ const editor = useEditor({
     )
     // 草稿带补丁栈时，优先按原文件重放（恢复成 docx 真相）
     void replayDraftStack(created)
+    created.commands.updatePageLayout({ pageHeight: contentHeightPx.value, gap: 28 })
   },
   onTransaction: () => {
     transactionTick.value += 1
@@ -274,6 +252,10 @@ watch([transactionTick, pageSetup], async () => {
   measurePages()
 })
 
+watch(contentHeightPx, (height) => {
+  editor.value?.commands.updatePageLayout({ pageHeight: height, gap: 28 })
+})
+
 function isJsonContent(value: unknown): value is JSONContent {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   // Tiptap 草稿根节点必须是 doc；其他结构交给编辑器自身安全回退
@@ -322,6 +304,8 @@ function persistDraft(): boolean {
     ...(headerParagraphs.value.length ? { headerParagraphs: headerParagraphs.value } : {}),
     ...(footerParagraphs.value.length ? { footerParagraphs: footerParagraphs.value } : {}),
     ...(sourceOps.value.length ? { sourceOps: sourceOps.value } : {}),
+    ...(notePreview.value.length ? { notePreview: notePreview.value } : {}),
+    ...(commentPreview.value.length ? { commentPreview: commentPreview.value } : {}),
     ...(diff.ops.length && !diff.error ? { ops: diff.ops } : {}),
   }
   try {
@@ -793,8 +777,6 @@ onMounted(async () => {
   window.addEventListener('beforeunload', flushDraft)
   window.addEventListener('keydown', onGlobalKeydown)
   await nextTick()
-  syncChrome(headerEl.value, headerText.value)
-  syncChrome(footerEl.value, footerText.value)
   const current = editor.value
   if (current) {
     await registerOfficeDocument(OFFICE_DOC_ID, title.value, current.getJSON(), { ...pageSetup.value }, headerText.value, footerText.value, sourceOps.value).catch(
@@ -870,6 +852,7 @@ onMounted(async () => {
               :style="{
                 minHeight: `${paperHeightPx}px`,
                 padding: pagePadding,
+                '--page-pad-x': `${twipsToPx(pageSetup.marginLeft)}px`,
               }"
             >
               <div class="pointer-events-none absolute" :style="{ inset: pagePadding }" aria-hidden="true">
@@ -878,35 +861,18 @@ onMounted(async () => {
                 <span class="page-mark -bottom-2 -left-2 border-b border-l" />
                 <span class="page-mark -right-2 -bottom-2 border-r border-b" />
               </div>
-              <div
-                ref="headerEl"
-                class="doc-chrome doc-header"
-                :class="{ 'is-editing': headerEditing }"
-                contenteditable="true"
-                spellcheck="false"
-                data-placeholder="点击添加页眉"
-                title="点击编辑页眉"
-                @focus="headerEditing = true"
-                @blur="commitChrome('header')"
-                @keydown.enter.prevent="($event.target as HTMLElement).blur()"
-              />
               <EditorContent :editor="editor" />
-              <div
-                ref="footerEl"
-                class="doc-chrome doc-footer"
-                :class="{ 'is-editing': footerEditing }"
-                contenteditable="true"
-                spellcheck="false"
-                data-placeholder="点击添加页脚"
-                title="点击编辑页脚"
-                @focus="footerEditing = true"
-                @blur="commitChrome('footer')"
-                @keydown.enter.prevent="($event.target as HTMLElement).blur()"
-              />
             </div>
           </div>
         </div>
       </div>
+      <WordNotesPanel
+        v-if="showNotes"
+        :notes="notePreview"
+        :comments="commentPreview"
+        :pending="sourceOps"
+        @close="showNotes = false"
+      />
     </div>
 
     <footer
@@ -918,6 +884,16 @@ onMounted(async () => {
         <span v-if="sourceOps.length" class="mr-3.5 text-amber-600" title="导出保真副本时写入源 docx">
           待写入源文件 {{ sourceOps.length }} 项
         </span>
+        <button
+          v-if="notePreview.length || commentPreview.length || sourceOps.length"
+          class="mr-3.5 flex h-5 cursor-pointer items-center gap-1 rounded px-1 hover:bg-surface-hover"
+          :class="showNotes ? 'text-blue-600' : ''"
+          :title="showNotes ? '关闭注释预览' : '查看脚注/批注（只读）'"
+          @click="showNotes = !showNotes"
+        >
+          <MessageSquareText class="h-3.5 w-3.5" />
+          注释 {{ notePreview.length + commentPreview.length }}
+        </button>
         <span class="truncate opacity-85">{{ saveLabel }}</span>
       </div>
       <div class="flex shrink-0 items-center gap-1">
@@ -974,49 +950,7 @@ onMounted(async () => {
   background: var(--color-surface-raised);
 }
 
-/* 页眉/页脚：可直接点击编辑（contenteditable），AI 修改时自动刷新 */
-.doc-chrome {
-  min-height: 1.6em;
-  border-radius: 3px;
-  font-size: 11px;
-  line-height: 1.6;
-  color: #808080;
-  white-space: pre-wrap;
-  word-break: break-word;
-  outline: none;
-  cursor: text;
-}
 
-.doc-chrome:hover {
-  background: rgba(0, 0, 0, 0.02);
-}
-
-.doc-chrome.is-editing {
-  background: rgba(24, 90, 189, 0.04);
-  box-shadow: 0 0 0 1px rgba(24, 90, 189, 0.18);
-}
-
-.doc-chrome:empty::before {
-  color: #c4c4c4;
-  content: attr(data-placeholder);
-}
-
-.doc-header {
-  margin-bottom: 10px;
-  border-bottom: 1px solid #ececec;
-  padding-bottom: 4px;
-}
-
-.doc-footer {
-  margin-top: 10px;
-  border-top: 1px solid #ececec;
-  padding-top: 4px;
-}
-
-.dark-paper .doc-chrome {
-  color: #9aa0a8;
-  border-color: #3a3a3a;
-}
 
 .page-sheet.dark-paper :deep(span[style*="color: rgb(0, 0, 0)"]:not([style*="background-color"])) {
   color: var(--color-neutral-800) !important;
@@ -1038,9 +972,20 @@ onMounted(async () => {
   background: #fff;
 }
 
+/* 分页间隔：由 PagedLayout 在块边界插入，铺满纸张宽度形成"一页一页"的视觉分隔 */
+:deep(.page-gap) {
+  margin-left: calc(-1 * var(--page-pad-x, 0px));
+  margin-right: calc(-1 * var(--page-pad-x, 0px));
+  background: light-dark(#e6e6e6, #242424);
+  box-shadow:
+    inset 0 10px 10px -10px rgb(0 0 0 / 8%),
+    inset 0 -10px 10px -10px rgb(0 0 0 / 8%);
+  pointer-events: none;
+  user-select: none;
+}
+
 .page-sheet {
-  position: relative;
-  /* 尺寸与内边距由页面设置内联 style 提供 */
+  position: relative;  /* 尺寸与内边距由页面设置内联 style 提供 */
   outline: 1px solid rgba(0, 0, 0, 0.08);
   border-radius: 2px;
   /* 与 GenOffice docs 的纸张阴影一致（--docs-page-shadow） */

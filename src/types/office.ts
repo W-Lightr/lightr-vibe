@@ -57,6 +57,9 @@ export interface OfficeDocDraft {
   /** 导入时页眉/页脚段落（保真补丁定位用） */
   headerParagraphs?: Array<{ part: string; index: number; text: string }>
   footerParagraphs?: Array<{ part: string; index: number; text: string }>
+  /** 导入时的脚注/尾注与批注（只读预览） */
+  notePreview?: Array<{ kind: string; id: string; index: number; text: string }>
+  commentPreview?: Array<{ id: string; author: string | null; index: number; text: string }>
 }
 
 /** 幻灯片文本元素（与 Rust SlideDeckState 的 camelCase 字段一致） */
