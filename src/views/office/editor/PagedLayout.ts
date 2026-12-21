@@ -1,6 +1,5 @@
-// 分页布局：只按"分页符"分页（显式分页符节点 + 段前分页），不做自动行级分页。
-// 在分页符之后插入一个页间隔 decoration，让后续内容从下一张纸的顶部开始。
-// 不改变文档模型（不插入真实节点），撤销/导出都不受影响。
+// 分页布局（近似 Word）：内容到页底自动分页（段落按行切分，表格/图片整块挪页），
+// 显式分页符强制换页。只加视图层 decoration，不改变文档模型，撤销/导出不受影响。
 import { Extension } from '@tiptap/core'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
@@ -32,31 +31,212 @@ function signatureOf(breaks: BreakPoint[]): string {
   return breaks.map((b) => `${b.pos}:${Math.round(b.height)}`).join(',')
 }
 
+interface TextRunInfo {
+  start: number
+  docPos: number
+  length: number
+}
+
+function collectTextRuns(view: EditorView, offset: number): TextRunInfo[] {
+  const node = view.state.doc.nodeAt(offset)
+  if (!node) return []
+  const runs: TextRunInfo[] = []
+  let charIndex = 0
+  node.descendants((child, pos) => {
+    if (child.isText) {
+      const text = child.text ?? ''
+      runs.push({ start: charIndex, docPos: offset + 1 + pos, length: text.length })
+      charIndex += text.length
+    }
+    return true
+  })
+  return runs
+}
+
+function collectDomTexts(element: HTMLElement): Text[] {
+  const texts: Text[] = []
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+  while (walker.nextNode()) {
+    const text = walker.currentNode as Text
+    if (text.parentElement?.closest('.page-gap')) continue
+    if (text.data.length > 0) texts.push(text)
+  }
+  return texts
+}
+
+function charRect(
+  domTexts: Text[],
+  starts: number[],
+  index: number,
+): DOMRect | null {
+  let low = 0
+  let high = domTexts.length - 1
+  while (low < high) {
+    const mid = (low + high + 1) >> 1
+    if (starts[mid] <= index) low = mid
+    else high = mid - 1
+  }
+  const text = domTexts[low]
+  const local = Math.min(Math.max(index - starts[low], 0), text.data.length - 1)
+  const range = document.createRange()
+  range.setStart(text, local)
+  range.setEnd(text, local + 1)
+  const rect = range.getBoundingClientRect()
+  return rect.height > 0 ? rect : null
+}
+
+/** [from, total) 中第一个行底边超过 limitY 的字符下标；没有返回 -1。 */
+function findOverflowChar(
+  domTexts: Text[],
+  starts: number[],
+  total: number,
+  from: number,
+  limitY: number,
+): number {
+  let low = from
+  let high = total - 1
+  let answer = -1
+  while (low <= high) {
+    const mid = (low + high) >> 1
+    const rect = charRect(domTexts, starts, mid)
+    if (!rect) {
+      low = mid + 1
+      continue
+    }
+    if (rect.bottom > limitY) {
+      answer = mid
+      high = mid - 1
+    } else {
+      low = mid + 1
+    }
+  }
+  return answer
+}
+
+function charDocPos(runs: TextRunInfo[], index: number): number | null {
+  for (const run of runs) {
+    if (index >= run.start && index < run.start + run.length) {
+      return run.docPos + (index - run.start)
+    }
+  }
+  return null
+}
+
 function computeBreaks(view: EditorView, pageHeight: number, gap: number): BreakPoint[] {
   if (pageHeight <= 0) return []
-  // 测量时页间隔被隐藏（调用方负责），拿到的是纯正文流位置。
   const origin = view.dom.getBoundingClientRect().top
   const breaks: BreakPoint[] = []
   let pageStart = 0
   let pendingBreak = false
+  let chain: { pos: number; top: number } | null = null
+
   view.state.doc.forEach((node, offset) => {
     if (node.type.name === 'pageBreak') {
       pendingBreak = true
+      chain = null
       return
     }
     const dom = view.nodeDOM(offset)
     const element = dom instanceof HTMLElement ? dom : null
     if (!element) return
-    // 只认显式的分页符节点（pageBreak）；段前分页属性不参与，避免整篇被拆成一页一段
-    if (!pendingBreak) return
     const rect = element.getBoundingClientRect()
+    const height = rect.height
+    if (!Number.isFinite(height) || height <= 0) return
     const top = rect.top - origin
-    // 补足当前页剩余空间 + 页间间隔，让该块从下一张纸的正文区顶部开始；
-    // 内容已超出当前页时只留页间间隔，避免出现负高度。
-    const remaining = pageStart + pageHeight - top
-    breaks.push({ pos: offset, height: Math.max(gap, remaining + gap) })
-    pageStart = top
-    pendingBreak = false
+    const attrs = (node.attrs ?? {}) as Record<string, unknown>
+    const keepNext = attrs.keepNext === true
+
+    if (pendingBreak) {
+      if (top > pageStart) {
+        breaks.push({ pos: offset, height: Math.max(gap, pageStart + pageHeight - top + gap) })
+        pageStart = top
+      }
+      pendingBreak = false
+      chain = null
+    }
+
+    const isTextBlock =
+      (node.type.name === 'paragraph' || node.type.name === 'heading' || node.type.name === 'blockquote') &&
+      node.textContent.length > 0
+
+    if (isTextBlock) {
+      const runs = collectTextRuns(view, offset)
+      const domTexts = collectDomTexts(element)
+      const total = domTexts.reduce((sum, text) => sum + text.data.length, 0)
+      const starts: number[] = []
+      let cursor = 0
+      for (const text of domTexts) {
+        starts.push(cursor)
+        cursor += text.data.length
+      }
+      let from = 0
+      while (from < total && runs.length > 0) {
+        const limitY = origin + pageStart + pageHeight
+        const overflowChar = findOverflowChar(domTexts, starts, total, from, limitY)
+        if (overflowChar < 0) break
+        const lineRect = charRect(domTexts, starts, overflowChar)
+        if (!lineRect) break
+        const lineTop = lineRect.top - origin
+        if (overflowChar === 0 && chain && chain.top > pageStart) {
+          const lineHeight = lineRect.height
+          if (lineHeight <= pageHeight - (lineTop - chain.top)) {
+            breaks.push({
+              pos: chain.pos,
+              height: Math.max(gap, pageStart + pageHeight - chain.top + gap),
+            })
+            pageStart = chain.top
+            chain = null
+            continue
+          }
+        }
+        if (lineTop <= pageStart) {
+          from = overflowChar + 1
+          continue
+        }
+        const docPos = charDocPos(runs, overflowChar)
+        if (docPos == null) break
+        breaks.push({
+          pos: docPos,
+          height: Math.max(gap, pageStart + pageHeight - lineTop + gap),
+        })
+        pageStart = lineTop
+        chain = null
+        from = overflowChar
+      }
+      if (keepNext) {
+        chain = { pos: offset, top }
+      } else if (top + height <= pageStart + pageHeight) {
+        chain = null
+      }
+      return
+    }
+
+    // 不可拆分块（表格/图片/列表）：放不下就整块挪到下一页
+    const overflow = top - pageStart + height > pageHeight && top > pageStart
+    if (overflow && height <= pageHeight) {
+      const chainFits =
+        chain != null && chain.top > pageStart && height <= pageHeight - (top - chain.top)
+      const useChain = chainFits
+      const breakPos = useChain ? chain!.pos : offset
+      const breakTop = useChain ? chain!.top : top
+      if (breakTop > pageStart) {
+        breaks.push({
+          pos: breakPos,
+          height: Math.max(gap, pageStart + pageHeight - breakTop + gap),
+        })
+        pageStart = breakTop
+      }
+      chain = null
+    }
+    if (keepNext) {
+      chain = { pos: offset, top }
+    } else if (!overflow) {
+      chain = null
+    }
+    if (height > pageHeight) {
+      pageStart = top + (height % pageHeight)
+      chain = null
+    }
   })
   return breaks
 }
@@ -124,7 +304,7 @@ export const PagedLayout = Extension.create({
                   element.style.height = `${Math.round(item.height)}px`
                   return element
                 },
-                { side: -1, key: `page-gap-${item.pos}-${Math.round(item.height)}` },
+                { side: 1, key: `page-gap-${item.pos}-${Math.round(item.height)}` },
               ),
             )
             return DecorationSet.create(state.doc, decorations)

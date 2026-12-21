@@ -1040,6 +1040,7 @@ onMounted(async () => {
 
 /* 分页间隔：由 PagedLayout 在块边界插入，占位 = 上下页边距 + 分割线 */
 :deep(.page-gap) {
+  display: block;
   margin-left: calc(-1 * var(--page-pad-x, 0px));
   margin-right: calc(-1 * var(--page-pad-x, 0px));
   background: transparent;
