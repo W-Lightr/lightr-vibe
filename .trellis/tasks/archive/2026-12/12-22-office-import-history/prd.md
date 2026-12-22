@@ -1,0 +1,1 @@
+﻿Hide the standalone style tool on Office home. Desktop recent files are shortcuts that store only the original path and display metadata. Reopen by reading the file from disk and keep local edits in memory until Save As. Delete the obsolete Office IndexedDB database without migrating it. Remove stale shortcuts for those deleted drafts while retaining unrelated workspace drafts.

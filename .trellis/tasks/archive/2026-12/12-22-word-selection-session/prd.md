@@ -1,0 +1,1 @@
+﻿Use the current Lightr Agent ACP session for Word selection edits. Show the request and streamed reply in the left panel. Only apply a completed response to the original unchanged selection. Keep undo and pending composer text. Verify session reuse, cancellation, and stale responses with the Office browser harness and selection tests.
