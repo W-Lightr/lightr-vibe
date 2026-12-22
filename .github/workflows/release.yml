@@ -6,6 +6,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 concurrency:
   group: release-v0.1.6
@@ -26,7 +27,7 @@ jobs:
           ref: 1bfc9174fec7db321049e113227ac9803e20b3f7
           fetch-depth: 0
       - run: node --test tests/updaterRelease.test.mjs
-      - name: Create a fresh draft for this version
+      - name: Resume the existing draft for this tag
         id: release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -37,11 +38,6 @@ jobs:
           node scripts/updater-release.mjs configure
           test "$HAS_KEY" = true || { echo "::error::Missing TAURI_SIGNING_PRIVATE_KEY"; exit 1; }
           test "$(git rev-list -1 "refs/tags/$RELEASE_TAG")" = "$RELEASE_SHA"
-          if gh release view "$RELEASE_TAG"; then
-            echo "::error::Release already exists"
-            exit 1
-          fi
-          gh release create "$RELEASE_TAG" --draft --target "$RELEASE_SHA" --generate-notes --title "lightr-vibe $RELEASE_TAG"
           id="$(gh release view "$RELEASE_TAG" --json databaseId,isDraft --jq 'select(.isDraft) | .databaseId')"
           [[ "$id" =~ ^[0-9]+$ ]]
           echo "release_id=$id" >> "$GITHUB_OUTPUT"
@@ -53,31 +49,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: Windows x64
-            asset_prefix: windows-x86_64
-            platform: windows-latest
-            rust_targets: ''
-            tauri_args: ''
-            target_triple: ''
           - name: macOS arm64
             asset_prefix: darwin-aarch64
-            platform: macos-latest
+            platform: macos-15-intel
             rust_targets: aarch64-apple-darwin
             tauri_args: --target aarch64-apple-darwin
             target_triple: aarch64-apple-darwin
           - name: macOS x64
             asset_prefix: darwin-x86_64
-            platform: macos-latest
+            platform: macos-15-intel
             rust_targets: x86_64-apple-darwin
             tauri_args: --target x86_64-apple-darwin
             target_triple: x86_64-apple-darwin
-          - name: Linux x64
-            asset_prefix: linux-x86_64
-            platform: ubuntu-22.04
-            rust_targets: ''
-            tauri_args: ''
-            target_triple: ''
-
     runs-on: ${{ matrix.platform }}
     timeout-minutes: 60
 
@@ -204,13 +187,20 @@ jobs:
 
   verify-release:
     needs: [prepare-release, build]
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
         with:
           ref: 1bfc9174fec7db321049e113227ac9803e20b3f7
       - uses: actions/download-artifact@v4
         with:
+          pattern: signed-*
+          merge-multiple: true
+          path: release-assets
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51013433142
           pattern: signed-*
           merge-multiple: true
           path: release-assets
