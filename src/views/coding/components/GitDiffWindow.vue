@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import '../monacoSetup'
+import { useRestartGuard } from '../../../composables/useRestartGuard'
 import MonacoEditor from 'monaco-editor-vue'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import {
@@ -38,6 +39,7 @@ const { split, collapse, wrap, whitespace, ignoreTrim, options, hunks, stats, in
 const baseline = ref<string>()
 const history = ref<string[]>([])
 const dirty = computed(() => contents.value?.[1] !== baseline.value)
+useRestartGuard(() => dirty.value || busy.value)
 const notice = ref('')
 
 function restoreBlock(hunk: editor.ILineChange) {

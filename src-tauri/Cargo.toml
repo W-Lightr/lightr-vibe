@@ -1,6 +1,6 @@
 [package]
 name = "lightr-vibe"
-version = "0.1.5"
+version = "0.1.6"
 description = "A Tauri App"
 authors = ["you"]
 edition = "2021"
@@ -78,6 +78,8 @@ portable-pty = "0.9"
 # Office 配图在所有平台解码、缩放并生成 data URL，Windows 截图也使用这两个依赖。
 base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["native-tls", "zip"] }
+semver = "1"
 
 # 内置浏览器（task 11-26-browser-surface）：直接通过 tauri-runtime-wry 重导出的
 # wry 建子 webview，避免 Tauri `add_child` 让主窗口失去 WebviewWindow 身份。

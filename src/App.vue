@@ -5,6 +5,10 @@ import { darkTheme, NConfigProvider, NDialogProvider, NMessageProvider } from 'n
 import type { GlobalThemeOverrides } from 'naive-ui'
 import { getAppWindow } from './utils/window'
 import { useWorkbenchWindowEvents } from './utils/workbenchWindow'
+import { listenForRestart } from './services/updateService'
+import { canRestart } from './composables/useRestartGuard'
+import { useWorkspaceStore } from './stores/workspace'
+import UpdatePanel from './components/UpdatePanel.vue'
 
 useWorkbenchWindowEvents()
 
@@ -218,6 +222,20 @@ const themeOverrides: GlobalThemeOverrides = {
 // 拖拽区域由 [data-drag-region] 标记；交互控件与 [data-no-drag] 区域排除在外
 // 浏览器 dev 环境 appWindow 为 null：拖拽逻辑自动停用（AC7）
 const appWindow = getAppWindow()
+let disposed = false
+let stopGuard: (() => void) | undefined
+onMounted(async () => {
+  if (!appWindow) return
+  const workspace = appWindow.label === 'main' ? useWorkspaceStore() : undefined
+  stopGuard = await listenForRestart(appWindow.label, () =>
+    !workspace?.dirtyFileTabs.length && canRestart(),
+  ).catch(() => undefined)
+  if (disposed) stopGuard?.()
+})
+onBeforeUnmount(() => {
+  disposed = true
+  stopGuard?.()
+})
 
 const INTERACTIVE = 'button, a, input, textarea, select, [data-no-drag]'
 
@@ -251,6 +269,7 @@ onBeforeUnmount(() => {
   <NConfigProvider class="h-full" :theme="isDark ? darkTheme : null" :theme-overrides="isDark ? darkOverrides : themeOverrides">
     <NMessageProvider>
       <NDialogProvider>
+        <UpdatePanel v-if="appWindow?.label === 'main'" startup />
         <div class="h-screen overflow-hidden bg-surface-app text-neutral-700">
           <RouterView v-slot="{ Component }">
             <KeepAlive include="CodingWorkspace,OfficeWorkspaceView">

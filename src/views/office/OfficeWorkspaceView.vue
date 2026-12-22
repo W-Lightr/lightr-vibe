@@ -8,6 +8,7 @@ import OfficeSidebar from './components/OfficeSidebar.vue'
 import OfficeHome from './components/OfficeHome.vue'
 import WordEditor from './components/WordEditor.vue'
 import { useOfficeNavigation } from '../../composables/useOfficeNavigation'
+import { useRestartGuard } from '../../composables/useRestartGuard'
 import { openOfficeFile, type ImportedOfficeFile } from '../../services/openOfficeFile'
 import { filePathKey, touchRecent, isListed, officeRecentEntries, OFFICE_KIND_TITLES } from '../../services/officeRecent'
 import { createId } from '../../utils/id'
@@ -119,6 +120,9 @@ function needsSave(tab: Tab) {
 
 let unlistenClose: (() => void) | undefined
 let prompting = false
+useRestartGuard(() => opening || prompting || tabs.value.some(tab =>
+  busy(tab) || !editors.has(tab.id) || needsSave(tab) || editors.get(tab.id)?.hasChanges?.(),
+))
 onMounted(async () => {
   const win = getAppWindow()
   if (win?.label !== 'office-window') return

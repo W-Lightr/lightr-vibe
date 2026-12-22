@@ -1,5 +1,28 @@
 # Tauri Bridge Guidelines
 
+## Scenario: Signed desktop updates
+
+### 1. Scope / Trigger
+Main initiates one background check. About in settings shares the same Rust transaction.
+
+### 2. Signatures
+Only main and settings-window invoke no-argument commands `update_status`, `update_check`, `update_download`, `update_defer`, `update_install`. Responses and targeted `update-status` events use `UpdateStatus` in src/services/updateService.ts.
+
+### 3. Contracts
+Listen before requesting a snapshot. Rust owns the installer and verified bytes. Match exact installer keys in scripts/updater-release.mjs. Release builds supply a public key at build time and require a signed version. Never expose private keys or caller-provided install paths.
+
+### 4. Validation & Error Matrix
+Offline or invalid manifest → error, silent on startup. Signature failure → clear bytes, retry check. DEB/RPM → manual only. Dirty or unresponsive window → abort before install.
+
+### 5. Good/Base/Bad Cases
+New stable version → prompt, download on consent, install after preflight. Equal/older version → latest. Concurrent check while ready → preserve verified bytes.
+
+### 6. Tests Required
+Run `cargo test --manifest-path src-tauri/Cargo.toml updater::`, `node --test tests/updaterRelease.test.mjs`, and the signed upgrade matrix in doc/github-updater.md before distribution.
+
+### 7. Wrong vs Correct
+Do not send the generic Linux download to a DEB installation. Use the manual release link. Do not start the Windows installer before checking all windows, since it can close the process.
+
 ## Workbench window ownership
 
 - Main owns coding sessions and navigation. Office, settings and knowledge windows must bypass coding bootstrap. Use `useWorkbenchNavigation().go()` for cross-window requests; a document target is its recent-entry id, not a path or editor kind.

@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/frontend/index.md", "reason": "Frontend conventions"}
+{"file": ".trellis/spec/frontend/tauri-bridge.md", "reason": "Window ownership and typed IPC"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "Update state and lifecycle"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "Verification and regression checks"}

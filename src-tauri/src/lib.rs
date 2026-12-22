@@ -2,6 +2,7 @@
 mod acp;
 mod acp_question;
 mod agent;
+mod updater;
 mod agent_type;
 mod automation;
 #[cfg(target_os = "windows")]
@@ -108,11 +109,18 @@ fn window_apply_rounded(app: tauri::AppHandle, label: String) {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updater::Updates::default())
         .plugin(tauri_plugin_shell::init())
         // 目录选择对话框（design D1：前端 @tauri-apps/plugin-dialog open() 调用，
         // capabilities 仅授权 dialog:allow-open）
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
+            updater::update_status,
+            updater::update_check,
+            updater::update_download,
+            updater::update_defer,
+            updater::update_install,
             greet,
             open_folder,
             fonts::system_list_fonts,
