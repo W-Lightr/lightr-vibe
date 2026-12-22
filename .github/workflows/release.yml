@@ -1,27 +1,19 @@
 name: Release
 
 on:
-  workflow_dispatch:
-    inputs:
-      release_tag:
-        description: '正式版本标签（如 v0.1.6），留空仅构建'
-        required: false
-        default: ''
-      draft:
-        description: '验证通过后仍保留草稿'
-        required: false
-        type: boolean
-        default: false
+  push:
+    branches: ['release/v0.1.6']
 
 permissions:
   contents: write
 
 concurrency:
-  group: release-${{ inputs.release_tag || github.ref }}
+  group: release-v0.1.6
   cancel-in-progress: false
 
 env:
-  RELEASE_TAG: ${{ inputs.release_tag }}
+  RELEASE_TAG: v0.1.6
+  RELEASE_SHA: 1bfc9174fec7db321049e113227ac9803e20b3f7
 
 jobs:
   prepare-release:
@@ -31,11 +23,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: 1bfc9174fec7db321049e113227ac9803e20b3f7
           fetch-depth: 0
       - run: node --test tests/updaterRelease.test.mjs
       - name: Create a fresh draft for this version
         id: release
-        if: inputs.release_tag != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_UPDATER_PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
@@ -44,11 +36,12 @@ jobs:
           set -euo pipefail
           node scripts/updater-release.mjs configure
           test "$HAS_KEY" = true || { echo "::error::Missing TAURI_SIGNING_PRIVATE_KEY"; exit 1; }
-          if git rev-parse -q --verify "refs/tags/$RELEASE_TAG" || gh release view "$RELEASE_TAG"; then
-            echo "::error::Tag or release already exists"
+          test "$(git rev-list -1 "refs/tags/$RELEASE_TAG")" = "$RELEASE_SHA"
+          if gh release view "$RELEASE_TAG"; then
+            echo "::error::Release already exists"
             exit 1
           fi
-          gh release create "$RELEASE_TAG" --draft --target "$GITHUB_SHA" --generate-notes --title "lightr-vibe $RELEASE_TAG"
+          gh release create "$RELEASE_TAG" --draft --target "$RELEASE_SHA" --generate-notes --title "lightr-vibe $RELEASE_TAG"
           id="$(gh release view "$RELEASE_TAG" --json databaseId,isDraft --jq 'select(.isDraft) | .databaseId')"
           [[ "$id" =~ ^[0-9]+$ ]]
           echo "release_id=$id" >> "$GITHUB_OUTPUT"
@@ -91,6 +84,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: 1bfc9174fec7db321049e113227ac9803e20b3f7
 
       - name: Install pnpm
         uses: pnpm/action-setup@v4
@@ -174,26 +169,12 @@ jobs:
             echo "未配置 Apple 证书，使用 ad-hoc 签名。"
           fi
 
-      - name: Build workflow artifacts without production signing keys
-        if: inputs.release_tag == ''
-        uses: tauri-apps/tauri-action@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          LIGHTR_TARGET_TRIPLE: ${{ matrix.target_triple }}
-        with:
-          args: ${{ matrix.tauri_args }}
-          uploadWorkflowArtifacts: true
-          uploadUpdaterJson: false
-          uploadUpdaterSignatures: false
-
       - name: Configure signed build
-        if: inputs.release_tag != ''
         env:
           TAURI_UPDATER_PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
         run: node scripts/updater-release.mjs configure
 
       - name: Build signed release
-        if: inputs.release_tag != ''
         env:
           LIGHTR_TARGET_TRIPLE: ${{ matrix.target_triple }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -201,7 +182,6 @@ jobs:
         run: pnpm tauri build ${{ matrix.tauri_args }} --config updater.conf.json
 
       - name: Stage platform installers and signatures
-        if: inputs.release_tag != ''
         shell: bash
         env:
           PREFIX: ${{ matrix.asset_prefix }}
@@ -215,7 +195,6 @@ jobs:
           done
 
       - uses: actions/upload-artifact@v4
-        if: inputs.release_tag != ''
         with:
           name: signed-${{ matrix.asset_prefix }}
           path: release-assets/
@@ -225,10 +204,11 @@ jobs:
 
   verify-release:
     needs: [prepare-release, build]
-    if: inputs.release_tag != ''
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: 1bfc9174fec7db321049e113227ac9803e20b3f7
       - uses: actions/download-artifact@v4
         with:
           pattern: signed-*
@@ -243,21 +223,16 @@ jobs:
           set -euo pipefail
           brew install minisign
           gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" > draft.json
-          node scripts/updater-release.mjs manifest
+          GITHUB_SHA="$RELEASE_SHA" node scripts/updater-release.mjs manifest
           gh release upload "$RELEASE_TAG" release-assets/*
           gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" > draft.json
-          node scripts/updater-release.mjs verify
+          GITHUB_SHA="$RELEASE_SHA" node scripts/updater-release.mjs verify
       - name: Publish verified draft
-        if: '!inputs.draft'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_ID: ${{ needs.prepare-release.outputs.release_id }}
         run: |
           set -euo pipefail
-          if git ls-remote --exit-code --tags origin "refs/tags/$RELEASE_TAG"; then
-            echo "::error::Tag already exists"
-            exit 1
-          else
-            test "$?" = 2
-          fi
+          git fetch --no-tags origin "refs/tags/$RELEASE_TAG"
+          test "$(git rev-parse 'FETCH_HEAD^{commit}')" = "$RELEASE_SHA"
           gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" -F draft=false -f make_latest=true
