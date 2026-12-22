@@ -12,7 +12,9 @@ import { TableKit } from '@tiptap/extension-table'
 import { TextStyleKit } from '@tiptap/extension-text-style'
 import Superscript from '@tiptap/extension-superscript'
 import Subscript from '@tiptap/extension-subscript'
-import Image from '@tiptap/extension-image'
+import { NodeSelection } from '@tiptap/pm/state'
+import { closeHistory } from '@tiptap/pm/history'
+import { BlockImage, InlineImage, imageBaseline, imagePatches, normalizeImages } from '../editor/WordImages'
 import { useAppearance } from '../../../composables/useAppearance'
 import { Moon, Sun, ZoomIn, ZoomOut, MessageSquareText } from 'lucide-vue-next'
 import type { JSONContent, Editor } from '@tiptap/core'
@@ -29,7 +31,7 @@ import {
 } from '../../../services/officeService'
 import type { OfficeDocDraft, PageSetup } from '../../../types/office'
 import { isListed, touchRecent } from '../../../services/officeRecent'
-import { officeDraftKey } from '../../../services/officeDrafts'
+import { writeWordDraft } from '../../../services/officeDrafts'
 import { Indent } from '../editor/Indent'
 import { AcademicFormat } from '../editor/AcademicFormat'
 import { BlockLineHeight } from '../editor/LineHeight'
@@ -55,15 +57,13 @@ const { isDark } = useAppearance()
 const whitePaper = ref(false)
 const paperLabel = computed(() => whitePaper.value ? '切换到深色纸张' : '切换到白色纸张')
 
-const props = defineProps<{ docId: string; active: boolean; initialImport?: ImportedDocx | null }>()
+const props = defineProps<{ docId: string; active: boolean; draft?: OfficeDocDraft; initialImport?: ImportedDocx | null }>()
 
-/** 每个文档一份草稿；id 由首页/最近列表分配 */
-const DRAFT_KEY = officeDraftKey('doc', props.docId)
 /** Agent 用文档 id 定位当前文档，多文档下必须逐文档区分 */
 const OFFICE_DOC_ID = `office-doc-${props.docId}`
 
 const message = useMessage()
-const initialDraft = loadDraft()
+const initialDraft = props.draft
 if (initialDraft) title.value = initialDraft.title
 else if (!title.value) title.value = '未命名文档'
 if (props.initialImport) title.value = props.initialImport.title
@@ -145,11 +145,13 @@ const findOpen = ref(false)
 /** Tiptap 事务计数：功能区激活态与字数需要在每次选区/文档变化后重新渲染 */
 const transactionTick = ref(0)
 const zoom = ref(100)
+const sheetRef = ref<HTMLElement | null>(null)
 const totalPages = ref(1)
 const currentPage = ref(1)
 const canvasRef = ref<HTMLDivElement | null>(null)
 let saveTimer: ReturnType<typeof setTimeout> | null = null
 let dirty = false
+const fileChanged = ref(false)
 let disposed = false
 let unlistenDocument: (() => void) | null = null
 
@@ -168,8 +170,11 @@ onBeforeUnmount(() => {
   flushDraft()
 })
 
+const initialContent = props.initialImport?.content ?? initialDraft?.content
+const originalImages = props.initialImport ? imageBaseline(props.initialImport.content)
+  : initialDraft?.imageBaseline ?? (initialContent ? imageBaseline(initialContent) : [])
 const editor = useEditor({
-  content: props.initialImport?.content ?? initialDraft?.content ?? '',
+  content: initialContent ? normalizeImages(initialContent) : '',
   extensions: [
     StarterKit.configure({
       heading: { levels: [1, 2, 3] },
@@ -186,7 +191,8 @@ const editor = useEditor({
     }),
     Superscript,
     Subscript,
-    Image.configure({ inline: false, allowBase64: true }),
+    BlockImage,
+    InlineImage,
     Indent,
     AcademicFormat,
     BlockLineHeight,
@@ -229,6 +235,7 @@ const wordCount = computed(() => {
 })
 
 const saveLabel = computed(() => {
+  if (props.initialImport) return fileChanged.value ? '未保存' : '本地文件'
   if (saveState.value === 'saving') return '保存中…'
   if (saveState.value === 'saved') return isListed(props.docId) ? '已保存' : '已暂存草稿'
   return dirty ? '未保存' : '本地草稿'
@@ -239,7 +246,7 @@ function measurePages(): void {
   const dom = editor.value?.view.dom
   if (!dom) return
   // 页数 = 页间隔（PagedLayout 插入的 widget）数量 + 1
-  const pages = Math.max(1, dom.querySelectorAll('.page-gap').length + 1)
+  const pages = Math.max(1, dom.querySelectorAll('.page-gap:not(.parallel-gap)').length + 1)
   totalPages.value = pages
   if (currentPage.value > totalPages.value) currentPage.value = totalPages.value
 }
@@ -247,9 +254,27 @@ function measurePages(): void {
 function handleCanvasScroll(): void {
   const el = canvasRef.value
   if (!el) return
-  const pageHeight = (paperHeightPx.value + PAGE_DIVIDER_PX) * (zoom.value / 100)
+  const pageHeight = (contentHeightPx.value + pageGapPx.value) * (zoom.value / 100)
   const page = 1 + Math.floor(el.scrollTop / pageHeight)
   currentPage.value = Math.min(Math.max(1, page), totalPages.value)
+}
+
+async function handleCanvasWheel(event: WheelEvent): Promise<void> {
+  const canvas = canvasRef.value
+  const sheet = sheetRef.value
+  if (!canvas || !sheet || !event.deltaY) return
+  const next = Math.min(200, Math.max(50, zoom.value + (event.deltaY < 0 ? 10 : -10)))
+  if (next === zoom.value) return
+
+  // 以纸张为参照，缩放后补偿居中边距变化，让鼠标指向的内容保持原位。
+  const before = sheet.getBoundingClientRect()
+  const ratio = next / zoom.value
+  zoom.value = next
+  await nextTick()
+  const after = sheet.getBoundingClientRect()
+  canvas.scrollLeft += after.left + (event.clientX - before.left) * ratio - event.clientX
+  canvas.scrollTop += after.top + (event.clientY - before.top) * ratio - event.clientY
+  handleCanvasScroll()
 }
 
 watch(zoom, async () => {
@@ -262,41 +287,18 @@ watch([transactionTick, pageSetup], async () => {
   measurePages()
 })
 
-watch(contentHeightPx, (height) => {
-  editor.value?.commands.updatePageLayout({ pageHeight: height, gap: pageGapPx.value })
+watch([contentHeightPx, pageGapPx], ([height, gap]) => {
+  editor.value?.commands.updatePageLayout({ pageHeight: height, gap })
 })
 
-function isJsonContent(value: unknown): value is JSONContent {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
-  // Tiptap 草稿根节点必须是 doc；其他结构交给编辑器自身安全回退
-  return (value as JSONContent).type === 'doc'
-}
-
-function isOfficeDocDraft(value: unknown): value is OfficeDocDraft {
-  if (!value || typeof value !== 'object') return false
-  const draft = value as Partial<OfficeDocDraft>
-  return (
-    (draft.version === 1 || draft.version === 2 || draft.version === 3) &&
-    typeof draft.title === 'string' &&
-    typeof draft.updatedAt === 'number' &&
-    isJsonContent(draft.content)
-  )
-}
-
-function loadDraft(): OfficeDocDraft | null {
-  try {
-    const raw = localStorage.getItem(DRAFT_KEY)
-    if (!raw) return null
-    const parsed: unknown = JSON.parse(raw)
-    return isOfficeDocDraft(parsed) ? parsed : null
-  } catch {
-    return null
-  }
-}
-
-function persistDraft(): boolean {
+let revision = 0
+async function persistDraft(): Promise<boolean> {
   const current = editor.value
   if (!current) return false
+  if (props.initialImport) {
+    void updateOfficeDocument(OFFICE_DOC_ID, title.value, current.getJSON(), { ...pageSetup.value }, headerText.value, footerText.value, sourceOps.value).catch(() => undefined)
+    return true
+  }
   // v3：把“相对原文件的补丁栈”一起存下来，重开时优先按原文件重放
   const diff = collectOoxmlOps()
   const draft: OfficeDocDraft = {
@@ -309,6 +311,7 @@ function persistDraft(): boolean {
     ...(ooxmlBlockTexts.value ? { blockTexts: ooxmlBlockTexts.value } : {}),
     ...(ooxmlBlockFormats.value ? { blockFormats: ooxmlBlockFormats.value } : {}),
     ...(ooxmlBlockTables.value ? { blockTables: ooxmlBlockTables.value } : {}),
+    ...(originalImages.length ? { imageBaseline: originalImages } : {}),
     ...(headerText.value ? { headerText: headerText.value } : {}),
     ...(footerText.value ? { footerText: footerText.value } : {}),
     ...(headerParagraphs.value.length ? { headerParagraphs: headerParagraphs.value } : {}),
@@ -319,26 +322,37 @@ function persistDraft(): boolean {
     ...(expectedPages.value ? { expectedPages: expectedPages.value } : {}),
     ...(diff.ops.length && !diff.error ? { ops: diff.ops } : {}),
   }
-  try {
-    localStorage.setItem(DRAFT_KEY, JSON.stringify(draft))
-    saveState.value = 'saved'
-    dirty = false
-    // 首页「最近使用」读这份元数据，标题随输入实时更新
-    touchRecent('doc', draft.title, props.docId)
-  } catch {
-    // 写入失败（隐私模式 / 配额）时保留 dirty，卸载时还能再试一次
-    saveState.value = 'idle'
-  }
+  const writing = ++revision
+  dirty = true
+  saveState.value = 'saving'
   // 同步给主进程：Lightr Agent 的 office_get_document / office_apply_ops 读这份快照。
   void updateOfficeDocument(OFFICE_DOC_ID, draft.title, draft.content, { ...pageSetup.value }, headerText.value, footerText.value, sourceOps.value).catch(() => undefined)
   if (saveTimer) {
     clearTimeout(saveTimer)
     saveTimer = null
   }
-  return saveState.value === 'saved'
+  try {
+    writeWordDraft(props.docId, JSON.stringify(draft))
+    if (writing === revision) {
+      saveState.value = 'saved'
+      dirty = false
+      touchRecent('doc', draft.title, props.docId)
+    }
+    return true
+  } catch {
+    if (writing === revision) saveState.value = 'idle'
+    return false
+  }
 }
 
 function scheduleSave(): void {
+  revision++
+  if (props.initialImport) {
+    fileChanged.value = true
+    if (saveTimer) clearTimeout(saveTimer)
+    saveTimer = setTimeout(persistDraft, 400)
+    return
+  }
   dirty = true
   if (!autosave.value) {
     saveState.value = 'idle'
@@ -355,30 +369,31 @@ function scheduleSave(): void {
 
 function onSetupChange(next: PageSetup): void {
   pageSetup.value = next
-  if (autosave.value) scheduleSave()
+  if (props.initialImport || autosave.value) scheduleSave()
 }
 
-function saveNow(exported = false): boolean {
-  const saved = persistDraft() && touchRecent('doc', title.value, props.docId, true)
+async function saveNow(exported = false): Promise<boolean> {
+  if (props.initialImport) return exportWord()
+  const saved = await persistDraft() && touchRecent('doc', title.value, props.docId, true)
   if (saved) message.success(exported ? '已导出 Word 文档' : '文档已保存')
   else message.error('保存失败，请检查本地空间或导出文件')
   return saved
 }
-defineExpose({ saveNow, hasChanges: () => dirty })
+defineExpose({ saveNow, flushDraft, hasChanges: () => props.initialImport ? fileChanged.value : dirty || (!isListed(props.docId) && saveState.value === 'saved') })
 
 watch(autosave, (enabled) => {
   // 重新打开自动保存时，把关闭期间积压的改动补存一次
   if (enabled && dirty) scheduleSave()
 })
 
-function flushDraft(): void {
-  if (!dirty) return
-  persistDraft()
+async function flushDraft(): Promise<boolean> {
+  return !dirty || persistDraft()
 }
 
-async function exportWord(): Promise<void> {
+async function exportWord(): Promise<boolean> {
   const current = editor.value
-  if (!current || exporting.value) return
+  if (!current || exporting.value) return false
+  const exportingRevision = revision
   exporting.value = true
   try {
     const blob = await buildDocxBlob(
@@ -391,9 +406,14 @@ async function exportWord(): Promise<void> {
       pageSetup.value,
     )
     const saved = await saveBlob(blob, docxFilename(title.value))
-    if (saved) saveNow(true)
+    if (!saved) return false
+    if (!props.initialImport) return saveNow(true)
+    message.success('已导出 Word 文档')
+    if (revision === exportingRevision) fileChanged.value = false
+    return !fileChanged.value
   } catch (e) {
     message.error(`导出失败：${e instanceof Error ? e.message : String(e)}`)
+    return false
   } finally {
     exporting.value = false
   }
@@ -490,6 +510,8 @@ async function replayDraftStack(current: Editor): Promise<void> {
   const draft = initialDraft
   const sourcePath = ooxmlSourcePath.value
   if (!draft || draft.version !== 3 || !draft.ops?.length || !sourcePath) return
+  // Keep the edited image nodes and their original media bindings across reopening.
+  if (draft.ops.some(op => ['replace_image', 'delete_image', 'set_image_size'].includes(op.op))) return
   try {
     const bytes = await officeOoxml.patchBytes(sourcePath, draft.ops)
     const [{ importDocx }, { annotateContentWithOoxml }] = await Promise.all([
@@ -532,13 +554,14 @@ function collectOoxmlOps(): { ops: OoxmlFormatOp[]; error: string | null } {
     }
   }
 
-  const ops: OoxmlFormatOp[] = []
+  const ops = imagePatches(json, originalImages)
+  if (!ops) return { ops: [], error: '图片有新增、共享或格式变化，请使用「导出 Word」保存全部修改' }
   for (let i = 0; i < blocks.length; i += 1) {
     const node = blocks[i]
     const attrs = (node.attrs ?? {}) as Record<string, unknown>
     const index = attrs.ooxmlBlockIndex
     if (typeof index !== 'number') {
-      return { ops: [], error: '文档缺少 OOXML 块信息，无法补丁保存；请重新打开该 docx' }
+      return { ops: [], error: '段落与原件无法一一对应，无法补丁保存，请改用「导出 Word」' }
     }
     const text = textOfNode(node).trim()
     if (text !== baselineTexts[i]) {
@@ -664,12 +687,12 @@ function applyRemoteSnapshot(snapshot: OfficeDocumentSnapshot): void {
     }
   }
   if (JSON.stringify(current.getJSON()) === JSON.stringify(snapshot.content)) {
-    if (pageChanged || chromeChanged) persistDraft()
+    if (pageChanged || chromeChanged) scheduleSave()
     return
   }
-  current.commands.setContent(snapshot.content, { emitUpdate: false })
-  // Agent 修改后立即落本地草稿，避免关闭窗口后用旧草稿覆盖 Agent 结果。
-  persistDraft()
+  current.commands.setContent(normalizeImages(snapshot.content), { emitUpdate: false })
+  if (props.initialImport) scheduleSave()
+  else persistDraft()
 }
 /** 格式刷：两步式（复制 → 应用），存 marks + 段落 attrs */
 interface FormatBrush {
@@ -680,7 +703,7 @@ const formatBrush = ref<FormatBrush | null>(null)
 
 /** OfficeAiPanel 暴露的选区 AI 修改入口 */
 interface AiPanelExpose {
-  sendSelectionEdit: (request: SelectionEditRequest, apply: (text: string) => (() => boolean) | null) => Promise<void>
+  sendSelectionEdit: (request: SelectionEditRequest, apply: (parts: string[]) => (() => boolean) | null) => Promise<void>
 }
 const aiPanelRef = ref<AiPanelExpose | null>(null)
 
@@ -688,9 +711,9 @@ function handleSelectionEdit(request: SelectionEditRequest): void {
   const panel = aiPanelRef.value
   const current = editor.value
   if (!panel || !current) return
-  void panel.sendSelectionEdit(request, text => {
+  void panel.sendSelectionEdit(request, parts => {
     if (current !== editor.value) throw new Error('文档已切换，请重新选择文字')
-    return applySelectionResult(current, request, text)
+    return applySelectionResult(current, request, parts)
   })
 }
 
@@ -739,30 +762,69 @@ function toggleFormatBrush(): void {
   else copyFormat()
 }
 
-async function insertImage(): Promise<void> {
+const selectedImage = computed(() => {
+  void transactionTick.value
+  const selection = editor.value?.state.selection
+  if (!(selection instanceof NodeSelection) || !['image', 'inlineImage'].includes(selection.node.type.name)) return null
+  return selection.node
+})
+
+function deleteImage(): void {
+  const current = editor.value
+  if (!current || !selectedImage.value) return
+  current.view.dispatch(closeHistory(current.state.tr).deleteSelection())
+  current.commands.focus()
+}
+
+async function insertImage(replace = false): Promise<void> {
   const current = editor.value
   if (!current) return
+  const target = replace ? selectedImage.value : null
+  const selection = current.state.selection
   try {
     const image = await openImage()
     if (!image) return
     // 读取图片真实尺寸，导出 docx 才能按正确比例放置
-    const size = await new Promise<{ width: number; height: number }>((resolve) => {
+    const size = await new Promise<{ width: number; height: number }>((resolve, reject) => {
       const img = new window.Image()
-      img.onload = () =>
-        resolve({
-          width: Math.min(640, Math.max(32, img.naturalWidth)),
-          height: Math.min(640, Math.max(32, img.naturalHeight)),
-        })
-      img.onerror = () => resolve({ width: 320, height: 200 })
+      img.onload = () => {
+        // The DOCX writer supports PNG but not WebP.
+        if (image.dataUrl.startsWith('data:image/webp;')) {
+          const canvas = document.createElement('canvas')
+          canvas.width = img.naturalWidth
+          canvas.height = img.naturalHeight
+          const context = canvas.getContext('2d')
+          if (!context) return reject(new Error('无法转换 WebP 图片'))
+          context.drawImage(img, 0, 0)
+          image.dataUrl = canvas.toDataURL('image/png')
+        }
+        const limit = twipsToPx(pageSetup.value.widthTwips - pageSetup.value.marginLeft - pageSetup.value.marginRight)
+        const ratio = Math.min((Number(target?.attrs.width) || Math.min(limit, img.naturalWidth)) / img.naturalWidth,
+          limit / img.naturalWidth, contentHeightPx.value / img.naturalHeight)
+        resolve({ width: Math.max(1, Math.round(img.naturalWidth * ratio)), height: Math.max(1, Math.round(img.naturalHeight * ratio)) })
+      }
+      img.onerror = () => reject(new Error('无法读取图片，请检查文件格式'))
       img.src = image.dataUrl
     })
+    if (current.isDestroyed || !props.active) return
+    if (replace) {
+      if (!target || target !== selectedImage.value || !selection.eq(current.state.selection)) {
+        message.warning('选中的图片已变化，请重新选择')
+        return
+      }
+      current.view.dispatch(closeHistory(current.state.tr))
+      current.chain().focus().updateAttributes(target.type.name, {
+        src: image.dataUrl, alt: image.name, replaced: true, ...size,
+      }).run()
+      return
+    }
     current
       .chain()
       .focus()
       .setImage({ src: image.dataUrl, alt: image.name, ...size })
       .run()
   } catch (error) {
-    message.error(`插入图片失败：${error instanceof Error ? error.message : String(error)}`)
+    message.error(`${replace ? '替换' : '插入'}图片失败：${error instanceof Error ? error.message : String(error)}`)
   }
 }
 
@@ -794,13 +856,11 @@ onMounted(async () => {
       () => undefined,
     )
   }
-  touchRecent('doc', title.value, props.docId)
   if (props.initialImport) {
-    persistDraft()
-    if (props.initialImport.skipped.length > 0) {
-      message.warning(`已导入，${props.initialImport.skipped.join('、')}暂不支持，已跳过`)
-    }
-  }
+    const { skipped, inspectionError } = props.initialImport
+    if (inspectionError) message.warning(inspectionError)
+    if (skipped.length) message.warning(`文档已打开，以下内容可能未完整显示：${skipped.join('、')}`)
+  } else touchRecent('doc', title.value, props.docId)
   measurePages()
   unlistenDocument = await onOfficeDocumentUpdated(applyRemoteSnapshot)
   if (disposed) unlistenDocument?.()
@@ -815,7 +875,7 @@ onMounted(async () => {
       :tick="transactionTick"
       :zoom="zoom"
       :exporting="exporting"
-      :autosave="autosave"
+      :autosave="initialImport ? null : autosave"
       :show-marks="showMarks"
       :show-ruler="showRuler"
       :setup="pageSetup"
@@ -833,17 +893,26 @@ onMounted(async () => {
       @import="emit('import')"
       @format-brush="toggleFormatBrush"
       @page-break="editor?.chain().focus().setPageBreak().run()"
-      @image="insertImage"
+      @image="insertImage()"
       @find="findOpen = true"
     />
 
     <div class="relative flex min-h-0 flex-1">
       <WordFindPanel v-if="findOpen" :editor="editor ?? null" @close="findOpen = false" />
       <!-- 左侧 AI 起草面板：仿 GenOffice 文档窗口的排版 -->
-      <OfficeAiPanel ref="aiPanelRef" :resource-id="OFFICE_DOC_ID" mode="doc" side="left" />
+      <OfficeAiPanel ref="aiPanelRef" :resource-id="OFFICE_DOC_ID" :active="active" mode="doc" side="left" />
 
       <!-- 画布区：标尺 + 纸张滚动区 -->
       <div class="flex min-w-0 flex-1 flex-col">
+        <div v-if="selectedImage" role="toolbar" aria-label="图片编辑"
+          class="flex shrink-0 items-center gap-3 border-b border-line bg-surface-raised px-4 py-1.5 text-caption text-neutral-700"
+          @mousedown.prevent>
+          <strong>图片</strong>
+          <span v-if="selectedImage.attrs.width" class="tnum">{{ Math.round(selectedImage.attrs.width) }} × {{ Math.round(selectedImage.attrs.height) }} px</span>
+          <span class="text-neutral-500">拖动四角等比缩放</span>
+          <button class="cursor-pointer hover:underline" @click="insertImage(true)">替换图片</button>
+          <button class="cursor-pointer text-red-600 hover:underline" @click="deleteImage">删除图片</button>
+        </div>
         <WordRuler
           v-if="showRuler"
           :setup="pageSetup"
@@ -855,9 +924,11 @@ onMounted(async () => {
           ref="canvasRef"
           class="relative min-h-0 flex-1 overflow-auto bg-[light-dark(#e6e6e6,var(--color-surface-panel))] px-6 pt-[26px] pb-[140px]"
           @scroll="handleCanvasScroll"
+          @wheel.ctrl.exact.prevent="handleCanvasWheel"
         >
           <div class="mx-auto" :style="{ width: `${paperWidthPx}px`, zoom: zoom / 100 }">
             <div
+              ref="sheetRef"
               class="page-sheet"
               :class="{ 'show-marks': showMarks, 'dark-paper': isDark && !whitePaper }"
               :style="{
@@ -964,6 +1035,7 @@ onMounted(async () => {
           step="10"
           class="h-[3px] w-[110px] cursor-pointer accent-[#8a8886]"
           aria-label="缩放比例"
+          title="按住 Ctrl 滚动鼠标滚轮可缩放文档"
         />
         <button
           class="flex h-5 w-5 cursor-pointer items-center justify-center rounded text-neutral-600 hover:bg-surface-hover"
@@ -1053,6 +1125,42 @@ onMounted(async () => {
   display: none !important;
 }
 
+:deep(.doc-editor tr.page-gap) {
+  display: table-row;
+}
+
+:deep(.doc-editor .dot-tab-line) {
+  display: flex;
+  align-items: baseline;
+  text-indent: 0 !important;
+  padding-left: 2em;
+}
+
+:deep(.doc-editor [data-number-label]) {
+  text-indent: 0 !important;
+  font-weight: 600;
+}
+
+:deep(.doc-editor [data-number-label]::before) {
+  content: attr(data-number-label);
+  display: inline-block;
+  min-width: 1.5em;
+  font-weight: 400;
+}
+
+:deep(.doc-editor .dot-tab-line :is(a, span, strong, em):not(.dot-tab)) {
+  display: contents;
+}
+
+:deep(.doc-editor .dot-tab) {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-inline: 0.25em;
+  color: transparent;
+  background: radial-gradient(circle, var(--color-neutral-700) 0.7px, transparent 1px)
+    left calc(50% + 0.32em) / 0.5em 2px repeat-x;
+}
+
 /* 文档流改成纵向 flex：块间 margin 不折叠，插入/移除页间隔时位移严格等于间隔高度 */
 :deep(.doc-editor) {
   display: flex;
@@ -1108,12 +1216,24 @@ onMounted(async () => {
 }
 
 :deep(.doc-editor .page-break-node) {
-  margin: 1.2em 0;
-  border-top: 1px dashed var(--color-line-strong);
+  position: relative;
+  height: 0;
+  margin: 0;
+  border: none;
+}
+
+.page-sheet.show-marks :deep(.doc-editor .page-break-node) {
   text-align: center;
 }
 
-:deep(.doc-editor .page-break-node::after) {
+.page-sheet.show-marks :deep(.doc-editor .page-break-node::before) {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-top: 1px dashed var(--color-line-strong);
+}
+
+.page-sheet.show-marks :deep(.doc-editor .page-break-node::after) {
   content: '分页符';
   position: relative;
   top: -0.8em;
@@ -1213,6 +1333,65 @@ onMounted(async () => {
 
 :deep(.doc-editor .tableWrapper) {
   overflow-x: auto;
+}
+
+:deep(.doc-editor .tableWrapper:has([data-cell-vertical]) table) {
+  margin-block: 0;
+}
+
+:deep(.doc-editor .tableWrapper:has([data-cell-vertical])) {
+  margin-inline: -0.5em;
+}
+
+:deep(.doc-editor td[data-cell-vertical]) {
+  padding: 0 0.4em;
+  border-color: currentColor;
+}
+
+:deep(.doc-editor td[data-cell-vertical="center"]) {
+  vertical-align: middle;
+}
+
+:deep(.doc-editor td[data-cell-vertical="bottom"]) {
+  vertical-align: bottom;
+}
+
+/* ProseMirror inserts caret helpers around images. Keep them off separate lines. */
+:deep(.doc-editor .image-paragraph) {
+  line-height: 0 !important;
+  text-indent: 0 !important;
+}
+
+:deep(.doc-editor [data-resize-container]) {
+  vertical-align: middle;
+  max-width: 100%;
+}
+:deep(.doc-editor [data-resize-wrapper]) {
+  max-width: 100%;
+  cursor: pointer;
+}
+:deep(.doc-editor .ProseMirror-selectednode [data-resize-wrapper]) {
+  outline: 2px solid #3182ed;
+}
+:deep(.doc-editor [data-resize-handle]) {
+  display: none;
+  width: 10px;
+  height: 10px;
+  border: 1px solid #3182ed;
+  background: white;
+  border-radius: 50%;
+}
+:deep(.doc-editor .ProseMirror-selectednode [data-resize-handle]) { display: block; }
+:deep(.doc-editor [data-resize-handle^="top"]) { top: -5px; }
+:deep(.doc-editor [data-resize-handle^="bottom"]) { bottom: -5px; }
+:deep(.doc-editor [data-resize-handle$="left"]) { left: -5px; cursor: nesw-resize; }
+:deep(.doc-editor [data-resize-handle$="right"]) { right: -5px; cursor: nwse-resize; }
+:deep(.doc-editor [data-resize-handle="top-left"]) { cursor: nwse-resize; }
+:deep(.doc-editor [data-resize-handle="top-right"]) { cursor: nesw-resize; }
+
+:deep(.doc-editor p > img.ProseMirror-separator) {
+  display: inline;
+  height: 0;
 }
 
 :deep(.doc-editor .column-resize-handle) {

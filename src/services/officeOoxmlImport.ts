@@ -14,8 +14,6 @@ export function fontStackForDocx(font: string): string {
 
 export interface OoxmlAnnotation {
   matched: number
-  /** 视图层可显示的提示：页眉页脚/批注等未纳入编辑但已保留 */
-  note: string | null
   /** 导入时的块文本（按顶层段落/标题顺序），用于判断“只有格式改动” */
   texts: string[]
   /** 导入时的生效字体/字号，用于判断格式是否被改过 */
@@ -34,12 +32,18 @@ export function annotateContentWithOoxml(
   content: JSONContent,
   inspect: OoxmlInspect,
 ): OoxmlAnnotation {
-  const source = inspect.blocks.filter(
+  const paragraphs = inspect.blocks.filter(
     (block) => block.kind === 'paragraph' || block.kind === 'heading',
   )
   const targets = (content.content ?? []).filter(
     (node) => node.type === 'paragraph' || node.type === 'heading',
   )
+  // A manual break inside a paragraph creates two view blocks but only one XML anchor.
+  let paragraphIndex = -1
+  const source = targets.map((node) => {
+    if (!node.attrs?.pageContinuation) paragraphIndex++
+    return paragraphs[paragraphIndex]
+  })
   const texts = targets.map((node) => textOf(node).trim())
   const formats = targets.map((_, index) => {
     const meta = source[index]
@@ -50,7 +54,10 @@ export function annotateContentWithOoxml(
     const meta = source[index]
     if (!meta) return
     const attrs = (node.attrs ??= {}) as Record<string, unknown>
-    attrs.ooxmlBlockIndex = meta.index
+    // Do not patch a partial paragraph back over the entire original.
+    if (!attrs.pageContinuation && !targets[index + 1]?.attrs?.pageContinuation) {
+      attrs.ooxmlBlockIndex = meta.index
+    }
     if (meta.styleId) attrs.styleId = meta.styleId
     const stack = meta.font ? fontStackForDocx(meta.font) : ''
     // 只补块级默认值：run 级 mark（导入时已带）优先。
@@ -109,39 +116,8 @@ export function annotateContentWithOoxml(
     if (meta.cellFills) attrs.ooxmlCellFills = meta.cellFills
   }
 
-  const preserved: string[] = []
-  const editable: string[] = []
-  if (inspect.hasHeader) {
-    preserved.push('页眉')
-    if (inspect.headerParagraphs.length) editable.push('页眉')
-  }
-  if (inspect.hasFooter) {
-    preserved.push('页脚')
-    if (inspect.footerParagraphs.length) editable.push('页脚')
-  }
-  if (inspect.comments > 0) {
-    const label = `${inspect.comments} 条批注`
-    if (inspect.commentParagraphs?.length) editable.push(label)
-    else preserved.push(label)
-  }
-  if (inspect.revisions > 0) preserved.push(`${inspect.revisions} 处修订`)
-  if (inspect.notes?.length) {
-    preserved.push('脚注/尾注')
-    editable.push('脚注/尾注')
-  }
-  const readOnly = preserved.filter((item) => !editable.includes(item))
-  const editableNote = editable.length
-    ? `${editable.join('、')}可在「Word 文档工具」里改文字`
-    : ''
-  const note = [
-    readOnly.length ? `${readOnly.join('、')}已原样保留（当前只读）` : '',
-    editableNote,
-  ]
-    .filter(Boolean)
-    .join('；')
   return {
     matched,
-    note: note || null,
     texts,
     formats,
     tables,

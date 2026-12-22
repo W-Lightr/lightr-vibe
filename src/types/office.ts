@@ -11,6 +11,7 @@ export type OfficeView = 'home' | OfficeMode
 
 /** 最近文件和已打开标签均按 id 定位，kind 仅决定编辑器类型。 */
 export interface OfficeRecentEntry {
+  path?: string
   /** 文档 id：草稿按 id 存，最近列表与编辑器用它定位同一份文件 */
   id: string
   kind: OfficeMode
@@ -47,6 +48,7 @@ export interface OfficeDocDraft {
   blockFormats?: Array<{ font: string | null; sizePt: number | null }>
   /** v2：导入时文档里的表格块下标（检测表格被删除等结构改动） */
   blockTables?: number[]
+  imageBaseline?: Array<{ part: string; width: number; height: number }>
   /** v3：相对 sourcePath 的补丁栈（重开时优先重放，恢复成 docx 真相） */
   ops?: OoxmlFormatOp[]
   /** 待应用的 docx 级补丁（页眉页脚/脚注/批注/修订），导出保真副本时统一应用 */

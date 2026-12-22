@@ -92,6 +92,7 @@ function loadDeckDraft(): SlideDeckDraft | null {
 }
 
 function persistDeckDraft(nextSlides: SlidePage[], nextActiveId: string): boolean {
+  if (props.initialImport) return false
   try {
     localStorage.setItem(
       DECK_DRAFT_KEY,
@@ -235,9 +236,6 @@ if (restoredDeck) {
 if (props.initialImport?.slides.length) {
   slides.value = props.initialImport.slides
   activeSlideId.value = slides.value[0].id
-  if (!persistDeckDraft(slides.value, activeSlideId.value)) {
-    toast.warning('导入的演示文稿过大，未能保存本地草稿，请在关闭前导出。')
-  }
 }
 if (restoredDeck || props.initialImport) selectedId.value = null
 ensureSlideImages(slides.value)
@@ -690,19 +688,25 @@ let syncTimer: ReturnType<typeof setTimeout> | null = null
 let unlistenSlides: (() => void) | null = null
 let disposed = false
 
-function saveNow(exported = false): boolean {
+function fileSnapshot(): string {
+  return JSON.stringify(slides.value)
+}
+let fileBaseline = props.initialImport ? fileSnapshot() : ''
+
+function saveNow(exported = false): boolean | Promise<boolean> {
+  if (props.initialImport) return exportPptx()
   const saved = persistDeckDraft(slides.value, activeSlideId.value)
     && touchRecent('slide', DECK_TITLE, props.docId, true)
   if (saved) toast.success(exported ? '已导出 PPT' : '演示文稿已保存')
   else toast.error('保存失败，请检查本地空间或导出文件')
   return saved
 }
-defineExpose({ saveNow, hasChanges: () => !!syncTimer })
+defineExpose({ saveNow, hasChanges: () => props.initialImport ? !!fileBaseline && fileBaseline !== fileSnapshot() : !!syncTimer })
 
 function syncDeck(): void {
   void updateSlideDeck(DECK_ID, slides.value, activeSlideId.value).catch(() => undefined)
   persistDeckDraft(slides.value, activeSlideId.value)
-  touchRecent('slide', DECK_TITLE, props.docId)
+  if (!props.initialImport) touchRecent('slide', DECK_TITLE, props.docId)
 }
 
 function scheduleSync(): void {
@@ -727,7 +731,7 @@ function applyRemoteDeck(snapshot: SlideDeckSnapshot): void {
   applyThemeToRemote(slides.value)
   ensureSlideImages(snapshot.slides)
   persistDeckDraft(snapshot.slides, snapshot.activeSlideId)
-  touchRecent('slide', DECK_TITLE, props.docId)
+  if (!props.initialImport) touchRecent('slide', DECK_TITLE, props.docId)
 }
 
 watch([slides, activeSlideId], scheduleSync, { deep: true })
@@ -740,7 +744,7 @@ watch([activeSlideId, () => slides.value.length], async () => {
 onMounted(async () => {
   await registerSlideDeck(DECK_ID, slides.value, activeSlideId.value).catch(() => undefined)
   if (disposed) return
-  touchRecent('slide', DECK_TITLE, props.docId)
+  if (!props.initialImport) touchRecent('slide', DECK_TITLE, props.docId)
   unlistenSlides = await onSlideDeckUpdated(applyRemoteDeck)
   if (disposed) return unlistenSlides?.()
   window.addEventListener('beforeunload', flushDeck)
@@ -1461,7 +1465,7 @@ async function generateDeckFromWizard(
   if (first) {
     await updateSlideDeck(DECK_ID, pages, first.id).catch(() => undefined)
     persistDeckDraft(pages, first.id)
-    touchRecent('slide', DECK_TITLE, props.docId)
+    if (!props.initialImport) touchRecent('slide', DECK_TITLE, props.docId)
   }
   if (qc.fixes > 0) toast.info(`已自动修正 ${qc.fixes} 处排版`)
 }
@@ -1486,8 +1490,9 @@ function locate(slideId: string, elementId: string): void {
   selectedId.value = elementId
 }
 
-async function exportPptx(): Promise<void> {
-  if (exporting.value) return
+async function exportPptx(): Promise<boolean> {
+  if (exporting.value) return false
+  const snapshot = props.initialImport ? fileSnapshot() : ''
   exporting.value = true
   try {
     const pptx = new pptxgen()
@@ -1685,9 +1690,14 @@ async function exportPptx(): Promise<void> {
             type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
           })
     const saved = await saveBlob(blob, `${DECK_TITLE}.pptx`)
-    if (saved) saveNow(true)
+    if (!saved) return false
+    if (!props.initialImport) return saveNow(true)
+    fileBaseline = snapshot
+    toast.success('已导出 PPT')
+    return fileBaseline === fileSnapshot()
   } catch (error) {
     toast.error(`导出失败：${error instanceof Error ? error.message : String(error)}`)
+    return false
   } finally {
     exporting.value = false
   }

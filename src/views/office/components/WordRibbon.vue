@@ -71,7 +71,7 @@ const props = defineProps<{
   tick: number
   zoom: number
   exporting: boolean
-  autosave: boolean
+  autosave: boolean | null
   showMarks: boolean
   showRuler: boolean
   brushActive: boolean
@@ -513,7 +513,7 @@ onBeforeUnmount(() => {
         @export-ooxml="emit('exportOoxml')" />
 
       <div class="qa-group">
-        <button class="qa-btn" title="保存草稿 (Ctrl+S)" @mousedown.prevent @click="emit('save')">
+        <button class="qa-btn" :title="autosave === null ? '另存为 (Ctrl+S)' : '保存草稿 (Ctrl+S)'" @mousedown.prevent @click="emit('save')">
           <Save class="h-4 w-4" />
         </button>
         <button class="qa-btn" title="撤销 (Ctrl+Z)" @mousedown.prevent @click="run((chain) => chain.undo())">
@@ -524,7 +524,7 @@ onBeforeUnmount(() => {
         </button>
       </div>
 
-      <label class="autosave" :class="{ on: autosave }" title="自动保存草稿">
+      <label v-if="autosave !== null" class="autosave" :class="{ on: autosave }" title="自动保存草稿">
         <span class="knob" />
         <span>自动保存</span>
         <input

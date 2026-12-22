@@ -5,14 +5,16 @@
 import JSZip from 'jszip'
 import type { JSONContent } from '@tiptap/core'
 import type { PageSetup } from '../types/office'
-import { DEFAULT_PAGE_SETUP } from './officeDocx'
+import { DEFAULT_PAGE_SETUP, twipsToPx } from './officeDocx'
 
 const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+const WP = 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing'
 const A = 'http://schemas.openxmlformats.org/drawingml/2006/main'
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 
 /** rId → dataURL；本次导入期间有效 */
-let mediaResolver: (rid: string) => string | null = () => null
+interface EmbeddedImage { src: string; sourcePart: string }
+let mediaResolver: (rid: string) => EmbeddedImage | null = () => null
 
 interface ImportResult {
   content: JSONContent
@@ -91,6 +93,7 @@ function paragraphAttrs(pPr: Element | null): Record<string, unknown> {
   const attrs: Record<string, unknown> = {}
 
   const style = val(child(pPr, 'pStyle'))
+  if (style) attrs.styleId = style
   const headingMatch = /^Heading([1-3])$/i.exec(style) ?? /^标题\s*([1-3])$/.exec(style)
   if (headingMatch) attrs.level = Number(headingMatch[1])
 
@@ -108,8 +111,8 @@ function paragraphAttrs(pPr: Element | null): Record<string, unknown> {
     if (Number.isFinite(left) && left > 0) attrs.indent = Math.min(8, Math.round(left / 480))
     const firstLineChars = Number.parseInt(ind.getAttributeNS(W, 'firstLineChars') ?? '', 10)
     const firstLine = Number.parseInt(ind.getAttributeNS(W, 'firstLine') ?? '', 10)
-    if (Number.isFinite(firstLineChars) && firstLineChars > 0) attrs.firstLineChars = firstLineChars
-    else if (Number.isFinite(firstLine) && firstLine > 0) attrs.firstLineTwips = firstLine
+    if (Number.isFinite(firstLineChars) && firstLineChars >= 0) attrs.firstLineChars = firstLineChars
+    else if (Number.isFinite(firstLine) && firstLine >= 0) attrs.firstLineTwips = firstLine
   }
 
   const spacing = child(pPr, 'spacing')
@@ -129,9 +132,13 @@ function paragraphAttrs(pPr: Element | null): Record<string, unknown> {
   }
   // 分页控制：标题与下段同页 / 段前分页 / 孤行控制
   const keepNext = child(pPr, 'keepNext')
-  if (keepNext && isOn(keepNext)) attrs.keepNext = true
+  if (keepNext) attrs.keepNext = isOn(keepNext)
   const pageBreakBefore = child(pPr, 'pageBreakBefore')
-  if (pageBreakBefore && isOn(pageBreakBefore)) attrs.pageBreakBefore = true
+  if (pageBreakBefore) attrs.pageBreakBefore = isOn(pageBreakBefore)
+  const tabs = children(child(pPr, 'tabs'), 'tab')
+  if (tabs.some(tab => val(tab) === 'right' && tab.getAttributeNS(W, 'leader') === 'dot')) {
+    attrs.dotLeader = true
+  }
   const widowControl = child(pPr, 'widowControl')
   if (widowControl) attrs.widowControl = isOn(widowControl)
 
@@ -180,15 +187,15 @@ function inlineNodes(p: Element, skipped: Set<string>): JSONContent[] {
           // w:drawing → a:blip[@r:embed] → rels → word/media/*
           const blip = Array.from(node.getElementsByTagNameNS(A, 'blip'))[0]
           const rid = blip?.getAttributeNS(R, 'embed') ?? ''
-          const src = rid ? mediaResolver(rid) : null
-          if (src) {
-            const extent = Array.from(node.getElementsByTagNameNS(W, 'extent'))[0]
+          const image = rid ? mediaResolver(rid) : null
+          if (image) {
+            const extent = node.getElementsByTagNameNS(WP, 'extent')[0]
             const width = extent ? Math.round(Number(extent.getAttribute('cx') ?? 0) / 9525) : 0
             const height = extent ? Math.round(Number(extent.getAttribute('cy') ?? 0) / 9525) : 0
             out.push({
-              type: 'image',
+              type: 'inlineImage',
               attrs: {
-                src,
+                ...image,
                 ...(width > 0 ? { width } : {}),
                 ...(height > 0 ? { height } : {}),
               },
@@ -222,6 +229,9 @@ function inlineNodes(p: Element, skipped: Set<string>): JSONContent[] {
 
 function parseBody(body: Element, skipped: Set<string>): JSONContent[] {
   const out: JSONContent[] = []
+  const grid = child(child(body, 'sectPr'), 'docGrid')
+  const pitch = Number(grid?.getAttributeNS(W, 'linePitch'))
+  const useGrid = grid && grid.getAttributeNS(W, 'type') !== 'default' && pitch > 0 && Number.isFinite(pitch)
   let pendingList: { type: 'bulletList' | 'orderedList'; items: JSONContent[] } | null = null
 
   const flushList = (): void => {
@@ -238,13 +248,36 @@ function parseBody(body: Element, skipped: Set<string>): JSONContent[] {
         const numPr = child(pPr ?? null, 'numPr')
         const ordered = !!numPr && val(child(numPr, 'numFmt')) !== 'bullet'
         const attrs = paragraphAttrs(pPr)
+        const snap = child(pPr, 'snapToGrid')
+        if (useGrid && (!snap || isOn(snap))) attrs.gridPitch = pitch
         const content = inlineNodes(node, skipped)
-        // docx 的分页符是自成一个段落的 <w:p><w:r><w:br w:type="page"/></w:r></w:p>，
-        // 而 pageBreak 在编辑器里是块节点，必须先提升为块，再生成空段落占位。
-        if (content.length === 1 && content[0].type === 'pageBreak') {
+        // 分页符是块节点。段首和段尾的分页符移到段外，仍保留一个原件段落锚点。
+        if (content.some(item => item.type === 'pageBreak')) {
           flushList()
-          out.push({ type: 'pageBreak' })
-          out.push({ type: 'paragraph' })
+          let part: JSONContent[] = []
+          let emitted = false
+          const emitPart = (): void => {
+            out.push({
+              type: isHeading(attrs) ? 'heading' : 'paragraph',
+              attrs: emitted
+                ? { ...attrs, pageBreakBefore: false, pageContinuation: true }
+                : { ...attrs },
+              content: part,
+            })
+            emitted = true
+            part = []
+          }
+          for (const item of content) {
+            if (item.type !== 'pageBreak') {
+              part.push(item)
+              continue
+            }
+            if (part.length) emitPart()
+            out.push(item)
+          }
+          if (part.length) emitPart()
+          // 纯分页段落保留在上一页，避免新页首行多出空段和重复段前分页。
+          if (!emitted) out.splice(out.length - content.length, 0, { type: 'paragraph' })
           break
         }
         const paragraph: JSONContent = {
@@ -272,15 +305,31 @@ function parseBody(body: Element, skipped: Set<string>): JSONContent[] {
       }
       case 'tbl': {
         flushList()
+        const grid = children(child(node, 'tblGrid'), 'gridCol').map((col) =>
+          twipsToPx(Number(col.getAttributeNS(W, 'w'))),
+        )
         const rows: JSONContent[] = []
         for (const tr of children(node, 'tr')) {
           const cells: JSONContent[] = []
+          let column = 0
           for (const tc of children(tr, 'tc')) {
+            const span = Number(val(child(child(tc, 'tcPr'), 'gridSpan')))
+            const colspan = Number.isInteger(span) && span > 1 && span <= 1000 ? span : 1
+            const widths = grid.slice(column, column + colspan)
+            column += colspan
             const paragraphs = parseBody(tc, skipped)
+            const vertical = val(child(child(tc, 'tcPr'), 'vAlign'))
             const shading = cellShading(tc)
             cells.push({
               type: 'tableCell',
-              ...(shading ? { attrs: { background: shading } } : {}),
+              attrs: {
+                ...(vertical === 'center' || vertical === 'bottom' ? { cellVertical: vertical } : {}),
+                ...(shading ? { background: shading } : {}),
+                ...(colspan > 1 ? { colspan } : {}),
+                ...(widths.length === colspan && widths.every((width) => width > 0 && Number.isFinite(width))
+                  ? { colwidth: widths }
+                  : {}),
+              },
               content: paragraphs.length > 0 ? paragraphs : [{ type: 'paragraph' }],
             })
           }
@@ -323,9 +372,9 @@ function parsePageSetup(body: Element): PageSetup {
 }
 
 /** 预加载所有图片为 dataURL，供同步 resolver 使用 */
-async function preloadMedia(zip: JSZip): Promise<Map<string, string>> {
+async function preloadMedia(zip: JSZip): Promise<Map<string, EmbeddedImage>> {
   const relsFile = zip.file('word/_rels/document.xml.rels')
-  const result = new Map<string, string>()
+  const result = new Map<string, EmbeddedImage>()
   if (!relsFile) return result
   const relsDoc = new DOMParser().parseFromString(await relsFile.async('string'), 'application/xml')
   const targets: { id: string; path: string }[] = []
@@ -343,9 +392,50 @@ async function preloadMedia(zip: JSZip): Promise<Map<string, string>> {
     for (const byte of bytes) binary += String.fromCharCode(byte)
     const ext = path.split('.').pop()?.toLowerCase()
     const mime = ext === 'jpg' ? 'image/jpeg' : `image/${ext ?? 'png'}`
-    result.set(id, `data:${mime};base64,${btoa(binary)}`)
+    result.set(id, { src: `data:${mime};base64,${btoa(binary)}`, sourcePart: path })
   }
   return result
+}
+
+// Resolve decimal numbering linked through paragraph styles. Keep the label out
+// of the editable text so a format-only save won't duplicate Word's numbers.
+async function applyParagraphStyles(zip: JSZip, blocks: JSONContent[]): Promise<void> {
+  const styles = await zip.file('word/styles.xml')?.async('string')
+  if (!styles) return
+  const parser = new DOMParser()
+  const styleMap = new Map(children(parser.parseFromString(styles, 'application/xml').documentElement, 'style')
+    .map(style => [style.getAttributeNS(W, 'styleId'), child(style, 'pPr')]))
+  const numbering = await zip.file('word/numbering.xml')?.async('string')
+  const root = numbering ? parser.parseFromString(numbering, 'application/xml').documentElement : null
+  const definitions = new Map(children(root, 'abstractNum').map(def => [def.getAttributeNS(W, 'abstractNumId'), def]))
+  const lists = new Map(children(root, 'num').map(num => [
+    num.getAttributeNS(W, 'numId'),
+    { definition: definitions.get(val(child(num, 'abstractNumId'))), counters: [] as number[] },
+  ]))
+  for (const block of blocks) {
+    const attrs = block.attrs
+    if (!attrs?.styleId) continue
+    const props = styleMap.get(attrs.styleId)
+    if (!props) continue
+    if (attrs.dotLeader) {
+      const left = Number(child(props, 'ind')?.getAttributeNS(W, 'left'))
+      if (left > 0 && Number.isFinite(left)) attrs.tabIndent = left
+    }
+    const num = child(props, 'numPr')
+    const list = lists.get(val(child(num, 'numId')))
+    if (!list?.definition || attrs.pageContinuation) continue
+    const levels = children(list.definition, 'lvl')
+    const level = levels.find(l => val(child(l, 'pStyle')) === attrs.styleId)
+    if (!level || val(child(level, 'numFmt')) !== 'decimal') continue
+    const depth = Number(level.getAttributeNS(W, 'ilvl'))
+    if (!Number.isInteger(depth) || depth < 0 || depth > 8) continue
+    const start = Number(val(child(level, 'start')) || 1)
+    const counters = list.counters
+    counters.length = depth + 1
+    counters[depth] = (counters[depth] ?? start - 1) + 1
+    attrs.numberLabel = val(child(level, 'lvlText')).replace(/%([1-9])/g,
+      (_, n) => String(counters[Number(n) - 1] ?? 1))
+  }
 }
 
 /** 导入 .docx：返回 Tiptap JSON + 页面设置 + 跳过项提示 */
@@ -366,6 +456,8 @@ export async function importDocx(file: File | Blob): Promise<ImportResult> {
 
   const skipped = new Set<string>()
   const content = parseBody(body, skipped)
+  mediaResolver = () => null
+  await applyParagraphStyles(zip, content)
   if (content.length === 0) content.push({ type: 'paragraph' })
   return {
     content: { type: 'doc', content },

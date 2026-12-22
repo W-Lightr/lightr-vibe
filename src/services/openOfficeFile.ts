@@ -12,6 +12,7 @@ export type ImportedDocx = Awaited<ReturnType<typeof importDocx>> & {
   title: string
   /** 原始文件绝对路径（桌面端）；后续 OOXML 补丁保存用 */
   sourcePath?: string
+  inspectionError?: string
   /** 导入时的块文本（按顶层段落/标题顺序），用于判断是否只有格式改动 */
   blockTexts?: string[]
   /** 导入时每块的生效字体/字号，用于判断格式是否被改过 */
@@ -92,11 +93,17 @@ function pickInBrowser(): Promise<File | null> {
   })
 }
 
-export async function openOfficeFile(): Promise<ImportedOfficeFile | null> {
-  const selected = isTauri()
+export async function openOfficeFile(path?: string): Promise<(ImportedOfficeFile & { path?: string }) | null> {
+  if (path && !isTauri()) throw new Error('请在桌面端打开本地路径')
+  const selected = path ?? (isTauri()
     ? await open({ multiple: false, filters: [{ name: '所有支持的文件', extensions }, ...filters] })
-    : await pickInBrowser()
+    : await pickInBrowser())
   if (!selected) return null
+  const loaded = await parseOfficeFile(selected)
+  return typeof selected === 'string' ? { ...loaded, path: selected } : loaded
+}
+
+async function parseOfficeFile(selected: string | File): Promise<ImportedOfficeFile> {
   const name = typeof selected === 'string' ? selected.split(/[\\/]/).pop() ?? '' : selected.name
   const dot = name.lastIndexOf('.')
   const ext = name.slice(dot + 1).toLowerCase()
@@ -133,12 +140,12 @@ export async function openOfficeFile(): Promise<ImportedOfficeFile | null> {
   const parsed = await importDocx(file)
   if (ext.endsWith('m')) parsed.skipped.push('宏')
   // 桌面端：用 OOXML 检查结果标注块（原件字体/样式/块下标），并保留原路径。
+  let inspectionError: string | undefined
   if (isTauri() && typeof selected === 'string') {
     try {
       const { annotateContentWithOoxml } = await import('./officeOoxmlImport')
       const inspect = await invoke<OoxmlInspect>('ooxml_inspect', { path: selected })
       const annotation = annotateContentWithOoxml(parsed.content, inspect)
-      if (annotation.note) parsed.skipped.push(annotation.note)
       const headerParagraphs = inspect.headerParagraphs ?? []
       const footerParagraphs = inspect.footerParagraphs ?? []
       return {
@@ -172,12 +179,12 @@ export async function openOfficeFile(): Promise<ImportedOfficeFile | null> {
       }
     } catch (error) {
       // OOXML 检查是增强路径：失败时退回旧导入，不阻断打开。
-      parsed.skipped.push(`OOXML 信息读取失败：${error instanceof Error ? error.message : String(error)}`)
+      inspectionError = `OOXML 信息读取失败：${error instanceof Error ? error.message : String(error)}`
     }
   }
   return {
     kind: 'doc',
     title,
-    data: { title, ...parsed, sourcePath: typeof selected === 'string' ? selected : undefined },
+    data: { title, ...parsed, inspectionError, sourcePath: typeof selected === 'string' ? selected : undefined },
   }
 }

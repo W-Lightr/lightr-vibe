@@ -3,14 +3,11 @@
 // why: 进入独立窗口先看到「最近 / 收藏」而不是直接落到空白编辑器，
 // 三类文档与最近记录都在这一页完成选择。
 import { computed, ref } from 'vue'
-import { Clock3, FileText, FolderOpen, Presentation, Search, Star, Table2, Wand2, X } from 'lucide-vue-next'
+import { Clock3, FileText, FolderOpen, Presentation, Search, Star, Table2, X } from 'lucide-vue-next'
 import { useDialog } from 'naive-ui'
 import type { Component } from 'vue'
 import { officeRecentEntries, removeRecent, toggleRecentStar } from '../../../services/officeRecent'
 import type { OfficeMode } from '../../../types/office'
-import OoxmlToolDialog from './OoxmlToolDialog.vue'
-
-const ooxmlOpen = ref(false)
 
 const filter = defineModel<'recent' | 'starred'>('filter', { required: true })
 const dialog = useDialog()
@@ -86,6 +83,7 @@ const visibleEntries = computed(() => {
       const meta = kindMeta[entry.kind]
       return (
         entry.title.toLowerCase().includes(keyword) ||
+        entry.path?.toLowerCase().includes(keyword) ||
         meta.label.includes(keyword) ||
         meta.ext.includes(keyword)
       )
@@ -172,19 +170,6 @@ function formatUpdatedAt(timestamp: number): string {
           <span class="mt-1 text-caption text-neutral-400">文档、表格、演示等</span>
         </button>
 
-        <!-- OOXML 样式工具：直接改 docx 样式定义（批量字体等）。 -->
-        <button
-          class="group flex cursor-pointer flex-col items-start rounded-xl border border-line-subtle bg-surface-raised p-4 text-left transition-all hover:-translate-y-0.5 hover:border-line hover:shadow-elev-2"
-          @click="ooxmlOpen = true"
-        >
-          <span
-            class="flex h-9 w-9 items-center justify-center rounded-lg border border-line bg-surface-panel text-neutral-600"
-          >
-            <Wand2 class="h-4.5 w-4.5" />
-          </span>
-          <span class="mt-3 text-body font-semibold text-neutral-900">Word 样式工具</span>
-          <span class="mt-1 text-caption text-neutral-400">批量改字体（OOXML）</span>
-        </button>
       </div>
 
       <!-- 过滤 / 搜索 -->
@@ -227,7 +212,7 @@ function formatUpdatedAt(timestamp: number): string {
           :key="entry.id"
           class="group flex items-center gap-3 rounded-xl border border-line-subtle bg-surface-raised px-4 py-3 transition-colors hover:border-line hover:bg-surface-hover"
         >
-          <button class="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left" @click="emit('open', entry.kind, entry.id)">
+          <button :title="entry.path || entry.title" class="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left" @click="emit('open', entry.kind, entry.id)">
             <span
               class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-white"
               :class="kindMeta[entry.kind].color"
@@ -242,7 +227,8 @@ function formatUpdatedAt(timestamp: number): string {
                 <span>{{ kindMeta[entry.kind].label }}</span>
                 <span class="text-neutral-300">·</span>
                 <Clock3 class="h-3 w-3" />
-                <span>{{ formatUpdatedAt(entry.updatedAt) }}</span>
+                <span class="shrink-0">{{ formatUpdatedAt(entry.updatedAt) }}</span>
+                <span v-if="entry.path" class="truncate">{{ entry.path }}</span>
               </span>
             </span>
           </button>
@@ -269,5 +255,4 @@ function formatUpdatedAt(timestamp: number): string {
     </div>
   </section>
 
-  <OoxmlToolDialog :open="ooxmlOpen" @close="ooxmlOpen = false" />
 </template>

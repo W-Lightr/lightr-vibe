@@ -267,6 +267,7 @@ struct Style {
 #[derive(Debug, Clone, Default)]
 struct Styles {
     map: HashMap<String, Style>,
+    default_paragraph: Option<String>,
     default_font: Option<String>,
     default_size_pt: Option<f32>,
     default_spacing: ParaSpacing,
@@ -310,6 +311,10 @@ fn parse_styles(xml: &str) -> Styles {
     let mut in_default_ppr = false;
     loop {
         match reader.read_event() {
+            // A self-closing defaults container has no matching End event. Do not
+            // let properties from subsequent named styles leak into docDefaults.
+            Ok(Event::Empty(event))
+                if matches!(event.local_name().as_ref(), b"rPrDefault" | b"pPrDefault") => {}
             Ok(Event::Start(event)) | Ok(Event::Empty(event)) => {
                 let local = event.local_name();
                 let name = local.as_ref();
@@ -348,6 +353,11 @@ fn parse_styles(xml: &str) -> Styles {
                     }
                     b"style" => {
                         if let Some(id) = attr_value(&event, "w:styleId") {
+                            if attr_value(&event, "w:type").as_deref() == Some("paragraph")
+                                && matches!(attr_value(&event, "w:default").as_deref(), Some("1" | "true" | "on"))
+                            {
+                                styles.default_paragraph = Some(id.clone());
+                            }
                             current = Some(Style {
                                 id,
                                 ..Style::default()
@@ -779,14 +789,13 @@ pub(crate) fn inspect_bytes(bytes: &[u8]) -> Result<InspectResult, String> {
             continue;
         }
         let info = parse_paragraph(fragment);
-        let (style_font, style_size, outline) = info
-            .style_id
-            .as_deref()
+        let effective_style = info.style_id.as_deref().or(styles.default_paragraph.as_deref());
+        let (style_font, style_size, outline) = effective_style
             .map(|id| resolve_style(&styles, id))
             .unwrap_or((styles.default_font.clone(), styles.default_size_pt, None));
         // 直接格式优先，缺的从样式链 / docDefaults 继承
         let mut spacing = info.spacing.clone();
-        match info.style_id.as_deref() {
+        match effective_style {
             Some(style_id) => spacing.fill_from(&resolve_style_spacing(&styles, style_id)),
             None => spacing.fill_from(&styles.default_spacing),
         }
@@ -4152,6 +4161,29 @@ mod tests {
         ] {
             assert!(patch_bytes(&build_docx(TABLE_DOC, STYLES, &[]), &bad).is_err(), "应当拒绝: {bad}");
         }
+    }
+
+    #[test]
+    fn empty_defaults_do_not_inherit_unrelated_style_breaks() {
+        let styles = r#"<w:styles><w:docDefaults><w:rPrDefault/><w:pPrDefault/></w:docDefaults>
+          <w:style w:type="paragraph" w:default="1" w:styleId="1">
+            <w:pPr><w:spacing w:line="360"/></w:pPr><w:rPr><w:sz w:val="28"/></w:rPr>
+          </w:style>
+          <w:style w:styleId="chapter"><w:basedOn w:val="1"/>
+            <w:pPr><w:pageBreakBefore/><w:keepNext/></w:pPr><w:rPr><w:sz w:val="44"/></w:rPr>
+          </w:style></w:styles>"#;
+        let doc = r#"<w:document><w:body>
+          <w:p><w:r><w:t>Body</w:t></w:r></w:p>
+          <w:p><w:pPr><w:pStyle w:val="chapter"/></w:pPr></w:p>
+          <w:p><w:pPr><w:pStyle w:val="chapter"/><w:pageBreakBefore w:val="0"/></w:pPr></w:p>
+          </w:body></w:document>"#;
+        let blocks = inspect_bytes(&build_docx(doc, styles, &[])).unwrap().blocks;
+        assert_eq!(blocks[0].page_break_before, None);
+        assert_eq!(blocks[0].keep_next, None);
+        assert_eq!(blocks[0].word_line, Some(360));
+        assert_eq!(blocks[0].size_pt, Some(14.0));
+        assert_eq!(blocks[1].page_break_before, Some(true));
+        assert_eq!(blocks[2].page_break_before, Some(false));
     }
 
     #[test]

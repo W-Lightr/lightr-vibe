@@ -191,6 +191,14 @@ function textRunFor(node: JSONContent, role?: unknown): InlineChild {
   return new ExternalHyperlink({ link: href, children: [run] })
 }
 
+function imageRun(node: JSONContent): ImageRun | null {
+  const image = dataUrlToImage(node.attrs?.src ?? '')
+  if (!image) return null
+  const width = Math.min(225400, Math.max(1, Number(node.attrs?.width) || 320))
+  const height = Math.min(225400, Math.max(1, Number(node.attrs?.height) || 200))
+  return new ImageRun({ ...image, transformation: { width, height } })
+}
+
 function inlineChildren(content: JSONContent[] | undefined, role?: unknown): InlineChild[] {
   const out: InlineChild[] = []
   for (const node of content ?? []) {
@@ -200,6 +208,11 @@ function inlineChildren(content: JSONContent[] | undefined, role?: unknown): Inl
     }
     if (node.type === 'hardBreak') {
       out.push(new TextRun({ break: 1 }))
+      continue
+    }
+    if (node.type === 'inlineImage' || node.type === 'image') {
+      const run = imageRun(node)
+      if (run) out.push(run)
       continue
     }
     if (node.content) out.push(...inlineChildren(node.content, role))
@@ -421,11 +434,8 @@ function blockNodes(
         out.push(new Paragraph({ children: [new PageBreak()] }))
         break
       case 'image': {
-        const src = typeof node.attrs?.src === 'string' ? node.attrs.src : ''
-        const image = dataUrlToImage(src)
+        const image = imageRun(node)
         if (image) {
-          const width = Math.min(225400, Math.max(1, Number(node.attrs?.width) || 320))
-          const height = Math.min(225400, Math.max(1, Number(node.attrs?.height) || 200))
           const align = node.attrs?.align
           const alignment =
             align === 'center'
@@ -438,9 +448,7 @@ function blockNodes(
           out.push(
             new Paragraph({
               alignment,
-              children: [
-                new ImageRun({ type: image.type, data: image.data, transformation: { width, height } }),
-              ],
+              children: [image],
             }),
           )
         }

@@ -1,10 +1,7 @@
-// 最近文件索引：只保存元数据（id / 类型 / 标题 / 时间 / 收藏），文档本体按 id
-// 存在各编辑器的草稿键里。首页卡片=新建（新 id），最近列表=打开对应 id。
-// 旧版（每种类型只有一份固定草稿）在加载时迁移成 legacy-<kind> 文档。
-
+// 本地文件只记录路径及列表元数据，无路径的工作台草稿按 id 打开。
 import { ref } from 'vue'
 import type { OfficeMode, OfficeRecentEntry } from '../types/office'
-import { legacyDraftKey, migrateLegacyDraft } from './officeDrafts'
+import { clearObsoleteOfficeDatabase, legacyDraftKey, migrateLegacyDraft, officeDraftKey } from './officeDrafts'
 
 const RECENT_KEY = 'lightr.office.recent.v1'
 const MAX_ENTRIES = 20
@@ -27,6 +24,7 @@ function isEntry(value: unknown): value is OfficeRecentEntry {
   const entry = value as Partial<OfficeRecentEntry>
   return (
     isOfficeMode(entry.kind) &&
+    (entry.path === undefined || (typeof entry.path === 'string' && !!entry.path.trim())) &&
     typeof entry.title === 'string' &&
     typeof entry.updatedAt === 'number' &&
     typeof entry.starred === 'boolean' &&
@@ -46,7 +44,11 @@ function migrateEntries(raw: OfficeRecentEntry[]): OfficeRecentEntry[] {
     const id = entryId(entry.kind, entry.id)
     if (seen.has(id)) continue
     seen.add(id)
-    migrateLegacyDraft(entry.kind, id)
+    if (!entry.path) {
+      migrateLegacyDraft(entry.kind, id)
+      // 旧数据库独有的 Word 草稿已移除，不能再显示失效的入口。
+      if (entry.kind === 'doc' && !(officeDraftKey('doc', id) in localStorage)) continue
+    }
     entries.push({ ...entry, id })
   }
 
@@ -89,6 +91,8 @@ function load(): OfficeRecentEntry[] {
   }
 }
 
+clearObsoleteOfficeDatabase()
+
 /** 模块级共享状态：同一窗口内首页与编辑器读同一份列表 */
 export const officeRecentEntries = ref<OfficeRecentEntry[]>(load())
 persist()
@@ -116,13 +120,19 @@ export function isListed(id: string): boolean {
   return officeRecentEntries.value.some(entry => entry.id === id)
 }
 
-/** 自动草稿只更新已收录的文件；首次收录需要显式保存成功。 */
-export function touchRecent(kind: OfficeMode, title: string, id: string, explicit = false): boolean {
+export function filePathKey(path: string): string {
+  return /^(?:[a-z]:[\\/]|\\\\)/i.test(path) ? path.replace(/\//g, '\\').toLowerCase() : path
+}
+
+/** 本地快捷方式只在打开文件时更新，编辑器的草稿同步不应改写它。 */
+export function touchRecent(kind: OfficeMode, title: string, id: string, explicit = false, path?: string): boolean {
   if (!id || (!explicit && !isListed(id))) return false
   const before = officeRecentEntries.value
   const trimmedTitle = title.trim() || OFFICE_KIND_TITLES[kind]
   const previous = officeRecentEntries.value.find((entry) => entry.id === id)
+  if (previous?.path && !path) return true
   const next: OfficeRecentEntry = {
+    path,
     id,
     kind,
     title: trimmedTitle,

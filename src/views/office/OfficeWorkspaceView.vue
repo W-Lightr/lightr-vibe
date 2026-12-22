@@ -9,18 +9,18 @@ import OfficeHome from './components/OfficeHome.vue'
 import WordEditor from './components/WordEditor.vue'
 import { useOfficeNavigation } from '../../composables/useOfficeNavigation'
 import { openOfficeFile, type ImportedOfficeFile } from '../../services/openOfficeFile'
-import { isListed, officeRecentEntries, OFFICE_KIND_TITLES } from '../../services/officeRecent'
+import { filePathKey, touchRecent, isListed, officeRecentEntries, OFFICE_KIND_TITLES } from '../../services/officeRecent'
 import { createId } from '../../utils/id'
 import { getAppWindow } from '../../utils/window'
-import { officeDraftKey, readOfficeDraft } from '../../services/officeDrafts'
+import { discardOfficeDraft, readOfficeDraft, readWordDraft } from '../../services/officeDrafts'
 import { isOfficeAgentBusy } from '../../composables/useOfficeAgent'
-import type { OfficeMode } from '../../types/office'
+import type { OfficeDocDraft, OfficeMode } from '../../types/office'
 
 const SheetEditor = defineAsyncComponent(() => import('./components/SheetEditor.vue'))
 const SlideEditor = defineAsyncComponent(() => import('./components/SlideEditor.vue'))
 const message = useMessage()
 const dialog = useDialog()
-interface EditorActions { saveNow: () => boolean; hasChanges?: () => boolean }
+interface EditorActions { saveNow: () => boolean | Promise<boolean>; hasChanges?: () => boolean; flushDraft?: () => Promise<boolean> }
 const editors = new Map<string, EditorActions>()
 function register(id: string, editor: unknown) {
   if (editor && typeof editor === 'object' && 'saveNow' in editor && typeof editor.saveNow === 'function') {
@@ -33,7 +33,7 @@ function save(id: string) {
   return editor?.saveNow() ?? false
 }
 const filter = ref<'recent' | 'starred'>('recent')
-interface Tab { id: string; kind: OfficeMode; title: string; imported?: ImportedOfficeFile }
+interface Tab { id: string; kind: OfficeMode; title: string; path?: string; imported?: ImportedOfficeFile; draft?: OfficeDocDraft }
 const created = new Set<string>()
 const tabs = ref<Tab[]>([])
 const active = ref('')
@@ -49,11 +49,21 @@ function select(id: string) {
   void nextTick(() => strip.value?.querySelector('.selected')?.scrollIntoView({ inline: 'nearest', block: 'nearest' }))
 }
 
-function openDocument(kind: OfficeMode, id: string, imported?: ImportedOfficeFile, title?: string) {
+async function openDocument(kind: OfficeMode, id: string, imported?: ImportedOfficeFile, title?: string) {
   if (!tabs.value.some(tab => tab.id === id)) {
     const entry = officeRecentEntries.value.find(item => item.id === id)
-    if (!entry) created.add(id)
-    tabs.value.push({ kind, id, imported, title: entry?.title || imported?.title || title || OFFICE_KIND_TITLES[kind] })
+    if (entry?.path && !imported) return importFile(entry.path)
+    let draft: OfficeDocDraft | undefined
+    if (entry && !imported && kind === 'doc') {
+      try {
+        draft = readWordDraft(id)
+      } catch {
+        message.error('无法读取文档草稿，请重新打开原文件')
+        return
+      }
+    }
+    if (!entry && !imported) created.add(id)
+    tabs.value.push({ kind, id, imported, draft, path: entry?.path, title: entry?.title || imported?.title || title || OFFICE_KIND_TITLES[kind] })
   }
   select(id)
 }
@@ -73,18 +83,26 @@ function createDocument(kind: OfficeMode) {
 }
 
 let opening = false
-async function importFile() {
+async function importFile(path?: string) {
   if (opening) return
   opening = true
   try {
-    const loaded = await openOfficeFile()
+    const loaded = await openOfficeFile(path)
     if (!loaded) return
-    openDocument(loaded.kind, createId(loaded.kind), loaded)
+    filter.value = 'recent'
+    const key = loaded.path && filePathKey(loaded.path)
+    const existing = key && (tabs.value.find(tab => tab.path && filePathKey(tab.path) === key)
+      ?? officeRecentEntries.value.find(entry => entry.path && filePathKey(entry.path) === key))
+    const id = existing ? existing.id : createId(loaded.kind)
+    if (loaded.path && !touchRecent(loaded.kind, loaded.title, id, true, loaded.path)) {
+      message.warning('文件已打开，但无法记录文件路径')
+    }
+    await openDocument(loaded.kind, id, loaded)
     if (loaded.kind !== 'doc' && loaded.data.skipped?.length) {
       message.warning('已导入，以下内容可能简化或跳过：' + loaded.data.skipped.join('、'))
     }
   } catch (error) {
-    message.error('打开失败：' + (error instanceof Error ? error.message : String(error)))
+    message.error((path ? '无法打开原文件，请检查路径或权限：' : '打开失败：') + (error instanceof Error ? error.message : String(error)))
   } finally {
     opening = false
   }
@@ -95,7 +113,8 @@ function busy(tab: Tab) {
 }
 
 function needsSave(tab: Tab) {
-  return created.has(tab.id) && !isListed(tab.id) && !!(tab.imported || editors.get(tab.id)?.hasChanges?.() || readOfficeDraft(tab.kind, tab.id))
+  if (tab.imported) return !!editors.get(tab.id)?.hasChanges?.()
+  return created.has(tab.id) && !isListed(tab.id) && !!(editors.get(tab.id)?.hasChanges?.() || readOfficeDraft(tab.kind, tab.id))
 }
 
 let unlistenClose: (() => void) | undefined
@@ -103,17 +122,30 @@ let prompting = false
 onMounted(async () => {
   const win = getAppWindow()
   if (win?.label !== 'office-window') return
-  unlistenClose = await win.onCloseRequested(event => {
+  unlistenClose = await win.onCloseRequested(async event => {
     const drafts = tabs.value.filter(needsSave)
-    if (!drafts.length) return
+    const pending = tabs.value.filter(tab => !tab.imported && isListed(tab.id) && editors.get(tab.id)?.hasChanges?.() && editors.get(tab.id)?.flushDraft)
+    if (!drafts.length && !pending.length) return
     event.preventDefault()
     if (prompting) return
     prompting = true
+    for (const tab of pending) {
+      if (!await editors.get(tab.id)?.flushDraft?.()) {
+        prompting = false
+        message.error('文档保存失败，请先导出文件')
+        return
+      }
+    }
+    if (!drafts.length) {
+      prompting = false
+      await win.close()
+      return
+    }
     dialog.warning({
-      title: `有 ${drafts.length} 个文件尚未保存`, content: '关闭窗口前要保存到最近使用吗？',
+      title: `有 ${drafts.length} 个文件尚未保存`, content: '要保存修改吗？本地文件将弹出另存为窗口。',
       positiveText: '全部保存并关闭', negativeText: '不保存',
       onPositiveClick: async () => {
-        if (!drafts.every(tab => save(tab.id))) return false
+        for (const tab of drafts) if (!await save(tab.id)) return false
         await win.close()
       },
       onNegativeClick: async () => {
@@ -122,7 +154,7 @@ onMounted(async () => {
           if (index !== -1) tabs.value.splice(index, 1)
         }
         await nextTick()
-        for (const tab of drafts) localStorage.removeItem(officeDraftKey(tab.kind, tab.id))
+        for (const tab of drafts) if (!tab.imported) discardOfficeDraft(tab.kind, tab.id)
         await win.close()
       },
       onAfterLeave: () => { prompting = false },
@@ -131,22 +163,31 @@ onMounted(async () => {
 })
 onUnmounted(() => unlistenClose?.())
 
-function closeTab(tab: Tab, index: number) {
+async function closeTab(tab: Tab) {
   if (busy(tab)) return message.info('请先停止此标签的 AI 任务，或等待任务完成')
   function close(discard = false) {
+    const index = tabs.value.indexOf(tab)
+    if (index < 0) return
     created.delete(tab.id)
     tabs.value.splice(index, 1)
     if (active.value === tab.id) select((tabs.value[index] ?? tabs.value[index - 1])?.id ?? '')
-    if (discard) void nextTick(() => localStorage.removeItem(officeDraftKey(tab.kind, tab.id)))
+    if (discard && !tab.imported) void nextTick(() => discardOfficeDraft(tab.kind, tab.id))
   }
   if (needsSave(tab)) {
     dialog.warning({
-      title: `保存「${tab.title}」？`, content: '保存后可从最近使用中重新打开。',
+      title: `保存「${tab.title}」？`, content: tab.imported ? '另存为可保留修改，最近使用仍指向原文件。' : '保存后可从最近使用中重新打开。',
       positiveText: '保存并关闭', negativeText: '不保存',
-      onPositiveClick: () => { if (!save(tab.id)) return false; close() },
+      onPositiveClick: async () => { if (!await save(tab.id)) return false; close() },
       onNegativeClick: () => close(true),
     })
-  } else close()
+  } else {
+    const editor = editors.get(tab.id)
+    if (editor?.flushDraft && editor.hasChanges?.() && !await editor.flushDraft()) {
+      message.error('文档保存失败，请先导出文件')
+      return
+    }
+    close()
+  }
 }
 
 function shortcut(event: KeyboardEvent) {
@@ -155,7 +196,7 @@ function shortcut(event: KeyboardEvent) {
   if (event.key.toLowerCase() === 'n') createDocument('doc')
   else if (event.key.toLowerCase() === 'o') void importFile()
   else if (event.key.toLowerCase() === 's' && index >= 0) save(active.value)
-  else if (event.key.toLowerCase() === 'w' && index >= 0) closeTab(tabs.value[index]!, index)
+  else if (event.key.toLowerCase() === 'w' && index >= 0) closeTab(tabs.value[index]!)
   else if (event.key === 'Tab' && tabs.value.length) {
     const offset = event.shiftKey ? -1 : 1
     select(tabs.value[(Math.max(index, 0) + offset + tabs.value.length) % tabs.value.length]!.id)
@@ -182,23 +223,23 @@ onUnmounted(() => window.removeEventListener('keydown', shortcut))
         <House class="size-4" />文档首页
       </button>
       <div ref="strip" data-no-drag class="flex min-w-0 gap-1 overflow-x-auto [scrollbar-width:thin]">
-        <div v-for="(tab, i) in tabs" :key="tab.id" class="tab" :class="{ selected: active === tab.id }"
-          @auxclick.middle.prevent="closeTab(tab, i)">
+        <div v-for="tab in tabs" :key="tab.id" class="tab" :class="{ selected: active === tab.id }"
+          @auxclick.middle.prevent="closeTab(tab)">
           <button class="flex min-w-0 flex-1 cursor-pointer items-center gap-2" :aria-pressed="active === tab.id"
             :title="tab.title" @click="select(tab.id)">
             <component :is="icons[tab.kind]" class="size-4 shrink-0" />
             <span class="truncate">{{ tab.title || OFFICE_KIND_TITLES[tab.kind] }}</span>
-            <span v-if="!isListed(tab.id)" class="size-1.5 shrink-0 rounded-full bg-neutral-400" title="尚未保存到最近使用" />
+            <span v-if="!tab.imported && !isListed(tab.id)" class="size-1.5 shrink-0 rounded-full bg-neutral-400" title="尚未保存到最近使用" />
             <span v-if="busy(tab)" class="size-2 shrink-0 rounded-full bg-emerald-600" title="AI 工作中" />
           </button>
-          <button class="cursor-pointer rounded p-1 hover:bg-neutral-200" :aria-label="`关闭 ${tab.title}`" @click="closeTab(tab, i)"><X class="size-3.5" /></button>
+          <button class="cursor-pointer rounded p-1 hover:bg-neutral-200" :aria-label="`关闭 ${tab.title}`" @click="closeTab(tab)"><X class="size-3.5" /></button>
         </div>
       </div>
       <NDropdown trigger="click" :options="options" @select="key => key === 'import' ? importFile() : createDocument(key)">
         <button data-no-drag title="新建标签" class="shrink-0 cursor-pointer rounded-lg p-2 hover:bg-surface-hover"><Plus class="size-4" /></button>
       </NDropdown>
       <span class="min-w-10 flex-1" />
-      <button v-if="active" data-no-drag class="flex shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2 py-1.5 text-body-sm hover:bg-surface-hover" title="保存到最近使用 (Ctrl+S)" @click="save(active)"><Save class="size-4" />保存</button>
+      <button v-if="active" data-no-drag class="flex shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2 py-1.5 text-body-sm hover:bg-surface-hover" title="保存 (Ctrl+S)" @click="save(active)"><Save class="size-4" />保存</button>
       <WindowControls />
     </header>
     <div v-if="!active" class="flex min-h-0 flex-1">
@@ -210,7 +251,7 @@ onUnmounted(() => window.removeEventListener('keydown', shortcut))
     <!-- Preserve undo history, selection and the per-tab Agent while another tab is in front. -->
     <main v-for="tab in tabs" v-show="tab.id === active" :key="tab.id" :inert="tab.id !== active" class="flex min-h-0 flex-1 flex-col">
       <WordEditor v-if="tab.kind === 'doc'" :ref="el => register(tab.id, el)" v-model:title="tab.title" :active="visible && tab.id === active" :doc-id="tab.id"
-        :initial-import="tab.imported?.kind === 'doc' ? tab.imported.data : undefined" @home="select('')" @import="importFile" />
+        :draft="tab.draft" :initial-import="tab.imported?.kind === 'doc' ? tab.imported.data : undefined" @home="select('')" @import="importFile" />
       <SheetEditor v-else-if="tab.kind === 'sheet'" :ref="el => register(tab.id, el)" :doc-id="tab.id" :title="tab.title"
         :initial-import="tab.imported?.kind === 'sheet' ? tab.imported.data : undefined" @home="select('')" @import="importFile" />
       <SlideEditor v-else :ref="el => register(tab.id, el)" :active="visible && tab.id === active" :doc-id="tab.id" :title="tab.title"

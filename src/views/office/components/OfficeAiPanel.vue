@@ -9,6 +9,7 @@ import { useOfficeAgent, type OfficeAgentMessage } from '../../../composables/us
 import type { OfficeReference } from '../../../services/officeReferences'
 import KnowledgeReferences from '../../../components/KnowledgeReferences.vue'
 import MarkdownContent from '../../coding/components/MarkdownContent.vue'
+import VoiceButton from '../../coding/components/VoiceButton.vue'
 import PermissionCard from '../../coding/components/PermissionCard.vue'
 import AskQuestionCard from '../../coding/components/AskQuestionCard.vue'
 import ToolCallPart from '../../coding/components/ToolCallPart.vue'
@@ -23,11 +24,10 @@ import {
 } from '../../../services/officeService'
 import { isTauri } from '../../../utils/isTauri'
 import { formatDuration } from '../../../utils/time'
-import { selectionPrompt, type SelectionEditRequest } from './selectionEdit'
+import { selectionOutput, selectionPrompt, type SelectionEditRequest } from './selectionEdit'
 import ImitationWizard from './ImitationWizard.vue'
 import AppSelect from '../../../components/AppSelect.vue'
 import type { AppSelectOption } from '../../../components/appSelect'
-import { lightrAgentService } from '../../../services/lightrAgentService'
 import SlideWizard, { type SlideWizardResult } from './SlideWizard.vue'
 import { planDeckForBrief } from './deckPlan'
 import { attachDeckImages } from './deckImages'
@@ -40,6 +40,7 @@ import {
 
 const props = defineProps<{
   resourceId: string
+  active?: boolean
   prepareSheet?: () => Promise<void>
   mode?: 'doc' | 'slide' | 'sheet'
   side?: 'left' | 'right'
@@ -55,6 +56,11 @@ onMounted(() => {
 })
 const prompt = ref('')
 const promptRef = ref<HTMLTextAreaElement | null>(null)
+const voiceActive = ref(false)
+function insertVoice(text: string) {
+  prompt.value += text
+  void nextTick(() => promptRef.value?.focus())
+}
 const wizardOpen = ref(false)
 const wizardTopic = ref('')
 const planningLabel = ref<string | null>(null)
@@ -179,6 +185,9 @@ function workedLabel(message: OfficeAgentMessage): string {
 /** 面板折叠：偏好写进 localStorage，重开窗口后保持 */
 const COLLAPSE_KEY = 'lightr.office.aiPanelCollapsed'
 const collapsed = ref(readCollapsed())
+watch(() => collapsed.value || props.active === false, hidden => {
+  if (hidden) voiceActive.value = false
+})
 
 function readCollapsed(): boolean {
   try {
@@ -231,7 +240,6 @@ const panelTitle =
   mode === 'slide' ? '演示创作助手' : mode === 'sheet' ? '表格创作助手' : 'Office 创作助手'
 
 const selectionPending = ref(false)
-let selectionToken = 0
 const selectionUndos: (() => boolean)[] = []
 const statusLabel = computed(() => {
   if (selectionPending.value) return '正在修改选区'
@@ -251,7 +259,7 @@ const statusLabel = computed(() => {
 
 const canSend = computed(
   () =>
-    isDesktop.value &&
+    isDesktop.value && !voiceActive.value &&
     available.value && !busy.value &&
     prompt.value.trim().length > 0,
 )
@@ -302,7 +310,7 @@ function submit() {
 }
 
 async function submitPrompt(resume: boolean): Promise<void> {
-  if (busy.value) return
+  if (busy.value || voiceActive.value) return
   const text = resume ? '继续执行' : prompt.value.trim()
   if (!text) return
 
@@ -353,14 +361,7 @@ async function submitPrompt(resume: boolean): Promise<void> {
   }
 }
 
-function stopGeneration() {
-  if (!selectionPending.value) return stop()
-  selectionToken++
-  selectionPending.value = false
-  preparing.value = false
-}
-
-async function sendSelectionEdit(request: SelectionEditRequest, apply: (text: string) => (() => boolean) | null): Promise<void> {
+async function sendSelectionEdit(request: SelectionEditRequest, apply: (parts: string[]) => (() => boolean) | null): Promise<void> {
   if (!isDesktop.value) {
     toast.info('AI 修改需要在桌面端使用')
     return
@@ -378,27 +379,22 @@ async function sendSelectionEdit(request: SelectionEditRequest, apply: (text: st
     return
   }
   if (collapsed.value) collapsed.value = false
-  const token = ++selectionToken
-  preparing.value = true
+  const { system, prompt: original, display, multi } = selectionPrompt(request)
+  if (!original.trim()) return
   selectionPending.value = true
   try {
-    const result = await lightrAgentService.complete(selectionPrompt(request))
-    if (disposed || token !== selectionToken || !canEdit.value) return
-    const undo = apply(result.text)
-    if (!undo) {
-      toast.info('选中内容无需修改')
-      return
-    }
-    selectionUndos.push(undo)
-    if (selectionUndos.length > 20) selectionUndos.shift()
-    toast.success('已修改选区，可按 Ctrl+Z 撤销')
-  } catch (error) {
-    if (!disposed && token === selectionToken) toast.error(error instanceof Error ? error.message : String(error))
+    await send(`${system}\n\n选区原文：\n${original}`, display, [], reply => {
+      if (disposed || !canEdit.value) throw new Error('Agent 已切换，未修改选区')
+      const parts = selectionOutput(reply, multi)
+      const undo = apply(parts)
+      if (!undo) return '选中内容无需修改'
+      selectionUndos.push(undo)
+      if (selectionUndos.length > 20) selectionUndos.shift()
+      toast.success('已修改选区，可按 Ctrl+Z 撤销')
+      return parts.join('\n\n')
+    })
   } finally {
-    if (token === selectionToken) {
-      selectionPending.value = false
-      preparing.value = false
-    }
+    selectionPending.value = false
   }
 }
 
@@ -884,7 +880,19 @@ watch(
       <p v-if="engine && !canEdit" class="mb-1 px-1 text-caption text-neutral-500">仅文字建议，不能直接读写文件。编辑请选 Lightr Agent。</p>
       <PermissionCard v-if="permission" :key="permission.requestId" :event="permission" />
       <AskQuestionCard v-if="question" :key="question.requestId" :event="question" />
-      <KnowledgeReferences v-model="sources" :agent-name="agentName" :disabled="busy" />
+      <button
+        v-if="mode === 'doc'"
+        type="button"
+        class="mb-1.5 flex cursor-pointer items-center gap-1.5 rounded-full border border-line bg-surface-hover px-2.5 py-1 text-caption text-neutral-700 transition-colors hover:border-line-strong hover:text-neutral-900 disabled:cursor-not-allowed disabled:opacity-50"
+        :disabled="busy"
+        aria-haspopup="dialog"
+        title="选一份旧文档，仿照它的结构与风格写新内容"
+        @click="openImitation"
+      >
+        <FileText class="size-3.5" />
+        仿写
+      </button>
+      <KnowledgeReferences v-else v-model="sources" :agent-name="agentName" :disabled="busy" />
       <div class="rounded-2xl border border-line bg-white shadow-[0_6px_30px_rgb(0_0_0/8%)]">
         <textarea
           ref="promptRef"
@@ -901,17 +909,10 @@ watch(
           @keydown.enter.exact.prevent="submit"
         />
         <div class="flex items-center gap-2 px-2.5 pt-1 pb-2">
-          <button
-            v-if="mode === 'doc'"
-            class="flex shrink-0 cursor-pointer items-center gap-1 rounded-md bg-surface-hover px-1.5 py-1 text-caption text-neutral-600 transition-colors hover:text-neutral-900 disabled:cursor-not-allowed disabled:opacity-50"
-            :disabled="busy"
-            title="选一份旧文档，仿照它的结构与风格写新内容"
-            @click="openImitation"
+          <span
+            class="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-1 text-caption text-neutral-600"
+            :class="{ 'flex-1': mode === 'doc' }"
           >
-            <FileText class="h-3 w-3" />
-            仿写
-          </button>
-          <span class="flex min-w-0 items-center gap-1 text-caption text-neutral-600">
             <Sparkles class="h-3 w-3 shrink-0" />
             <AppSelect
               size="sm"
@@ -923,12 +924,19 @@ watch(
               @update:model-value="onEnginePick"
             />
           </span>
-          <span class="truncate text-micro text-neutral-400">Enter 发送</span>
+          <span v-if="mode !== 'doc'" class="truncate text-micro text-neutral-400">Enter 发送</span>
+          <VoiceButton
+            v-if="mode === 'doc' && props.active !== false"
+            :context="resourceId"
+            :disabled="busy && !voiceActive"
+            @active="voiceActive = $event"
+            @insert="insertVoice"
+          />
           <button
             v-if="selectionPending || status === 'generating'"
             class="stop-button ml-auto flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-[35%] text-white"
             title="暂停生成"
-            @click="stopGeneration"
+            @click="stop"
           >
             <span class="block h-3 w-3 rounded-[2px] bg-white" />
           </button>

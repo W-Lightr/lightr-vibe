@@ -227,7 +227,8 @@ export function useOfficeAgent(resourceId: string, mode: OfficeAgentMode) {
       const now = Date.now()
       if (now - lastCompactionAt > 1500) {
         lastCompactionAt = now
-        messages.value.push({
+        // Keep the streaming assistant last so compaction cannot split a selection reply.
+        messages.value.splice(messages.value.length - 1, 0, {
           id: createId('office-msg'),
           role: 'system',
           content: compaction.detail
@@ -343,7 +344,12 @@ export function useOfficeAgent(resourceId: string, mode: OfficeAgentMode) {
     return { sessionId: acpSessionId, fresh: true }
   }
 
-  async function send(text: string, display?: string | null, sources: OfficeReference[] = []): Promise<boolean> {
+  async function send(
+    text: string,
+    display?: string | null,
+    sources: OfficeReference[] = [],
+    applySelection?: (reply: string) => string,
+  ): Promise<boolean> {
     const content = text.trim()
     if (disposed || !content || status.value === 'generating') return false
     const wire = engine.value
@@ -380,14 +386,29 @@ export function useOfficeAgent(resourceId: string, mode: OfficeAgentMode) {
       checkActive()
       const { sessionId, fresh } = await ensureSession(wire)
       checkActive()
-      const instruction = wire === 'lightr_agent' ? SYSTEM_PROMPTS[mode]
+      const instruction = applySelection ? '' : wire === 'lightr_agent' ? SYSTEM_PROMPTS[mode]
         : '你只能提供文字建议，无法直接读写当前 Office 文件。不要使用文件系统或其他工具。用户要求：'
-      const context = recovery.context(content, fresh, wire === 'lightr_agent')
+      const context = applySelection ? '' : recovery.context(content, fresh, wire === 'lightr_agent')
       acceptingUpdates = true
-      await acpService.prompt(connId, sessionId, `${instruction}${context}${content}${references}`)
+      const result = await acpService.prompt(connId, sessionId, `${instruction}${context}${content}${references}`)
       checkActive()
+      acceptingUpdates = false
       const last = messages.value[messages.value.length - 1]
       if (last?.role === 'assistant') {
+        if (applySelection) {
+          try {
+            if (result?.stopReason !== 'end_turn' || !last.content.trim() || last.tools.length) {
+              throw new Error('未收到完整的纯文本回复，未自动替换选区')
+            }
+            last.content = applySelection(last.content)
+          } catch (error) {
+            last.status = 'error'
+            last.error = error instanceof Error ? error.message : String(error)
+            last.durationMs = Date.now() - (last.startedAt ?? Date.now())
+            status.value = 'ready'
+            return false
+          }
+        }
         if (!isolated) recovery.record(content, last.content, last.tools, false)
         last.status = 'done'
         last.durationMs = Date.now() - (last.startedAt ?? Date.now())
@@ -398,7 +419,7 @@ export function useOfficeAgent(resourceId: string, mode: OfficeAgentMode) {
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error)
       const recoverable = !cancelled && !disposed && !isolated && !!wire && engine.value === wire
-      if (!recoverable) disconnect()
+      if (!recoverable) disconnect(!!applySelection && cancelled && !disposed && engine.value === wire)
       else if (!acpSessionId || /^(?:acp-dead:|timeout:)/i.test(detail)) disconnect(true)
       else if (/session (?:not found|does not exist|expired)|unknown session|invalid session|会话不存在/i.test(detail)) {
         disconnect(true)
@@ -406,7 +427,7 @@ export function useOfficeAgent(resourceId: string, mode: OfficeAgentMode) {
       }
       const last = messages.value[messages.value.length - 1]
       if (last?.role === 'assistant') {
-        if (recoverable) {
+        if (recoverable && !applySelection) {
           recovery.record(content, last.content, last.tools, true)
           canContinue.value = true
         }

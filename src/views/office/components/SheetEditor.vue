@@ -61,6 +61,7 @@ function loadSheetDraft(): LegacySheetDraft | WorkbookDraft | null {
 }
 
 function persistSheetDraft(): boolean {
+  if (props.initialImport) return false
   try {
     const workbook = univerAPI?.getActiveWorkbook()?.save()
     if (!workbook) return false
@@ -104,14 +105,20 @@ function currentSheet() {
   return univerAPI?.getActiveWorkbook()?.getActiveSheet() ?? null
 }
 
-function saveNow(exported = false): boolean {
+function fileSnapshot(): string {
+  return JSON.stringify(univerAPI?.getActiveWorkbook()?.save())
+}
+let fileBaseline = ''
+
+function saveNow(exported = false): boolean | Promise<boolean> {
+  if (props.initialImport) return exportXlsx()
   const saved = persistSheetDraft()
     && touchRecent('sheet', SHEET_TITLE, props.docId, true)
   if (saved) toast.success(exported ? '已导出 Excel 工作簿' : '工作簿已保存')
   else toast.error('保存失败，请检查本地空间或导出文件')
   return saved
 }
-defineExpose({ saveNow, hasChanges: () => !!syncTimer })
+defineExpose({ saveNow, hasChanges: () => props.initialImport ? !!fileBaseline && fileBaseline !== fileSnapshot() : !!syncTimer })
 
 function syncSheet(): void {
   if (applyingRemote) return
@@ -209,7 +216,7 @@ onMounted(async () => {
       sheet.getDataRange().getValues() as unknown[][],
     ).catch(() => undefined)
     if (disposed) return
-    if (props.initialImport && !persistSheetDraft()) toast.warning('工作簿较大，无法暂存草稿，请及时导出')
+    if (props.initialImport) fileBaseline = fileSnapshot()
     else touchRecent('sheet', SHEET_TITLE, props.docId)
   }
 
@@ -252,13 +259,14 @@ onBeforeUnmount(() => {
   univerAPI = null
 })
 
-async function exportXlsx(): Promise<void> {
-  if (exporting.value) return
+async function exportXlsx(): Promise<boolean> {
+  if (exporting.value) return false
   const workbook = univerAPI?.getActiveWorkbook()
   if (!workbook) {
     toast.warning('没有可导出的工作表')
-    return
+    return false
   }
+  const snapshot = props.initialImport ? fileSnapshot() : ''
   exporting.value = true
   try {
     const data = exportSheetData(workbook.save())
@@ -266,9 +274,14 @@ async function exportXlsx(): Promise<void> {
       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     })
     const saved = await saveBlob(blob, `${SHEET_TITLE}.xlsx`)
-    if (saved) saveNow(true)
+    if (!saved) return false
+    if (!props.initialImport) return saveNow(true)
+    fileBaseline = snapshot
+    toast.success('已导出 Excel 工作簿')
+    return fileBaseline === fileSnapshot()
   } catch (error) {
     toast.error(`导出失败：${error instanceof Error ? error.message : String(error)}`)
+    return false
   } finally {
     exporting.value = false
   }

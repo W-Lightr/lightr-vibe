@@ -53,7 +53,11 @@ function wordLayoutStyles(attrs: Record<string, unknown>): string[] {
       styles.push(`line-height: ${Math.max(minPx, naturalLineHeightPx(familyRaw, sizePt)).toFixed(2)}px`)
     } else {
       const multiple = line / 240
-      styles.push(`line-height: ${(naturalLineHeightPx(familyRaw, sizePt) * multiple).toFixed(2)}px`)
+      const pitch = Number(attrs.gridPitch) / 15
+      const height = naturalLineHeightPx(familyRaw, sizePt) * multiple
+      // Word's line grid rounds automatic spacing up to a whole number of grid lines.
+      const snapped = pitch > 0 ? Math.ceil(height / pitch) * pitch : height
+      styles.push(`line-height: ${snapped.toFixed(2)}px`)
     }
   }
   const before = Number(attrs.spaceBefore)
@@ -191,7 +195,23 @@ export const AcademicFormat = Extension.create({
           },
           pageBreakBefore: {
             default: null,
+            keepOnSplit: false,
             renderHTML: () => ({}),
+          },
+          dotLeader: {
+            default: false,
+            renderHTML: () => ({}),
+          },
+          gridPitch: { default: null, renderHTML: () => ({}) },
+          tabIndent: {
+            default: null,
+            renderHTML: (attrs: Record<string, unknown>) => typeof attrs.tabIndent === 'number'
+              ? { style: `padding-left: calc(2em + ${twipsToPxString(attrs.tabIndent)})` } : {},
+          },
+          numberLabel: {
+            default: null,
+            keepOnSplit: false,
+            renderHTML: (attrs: Record<string, unknown>) => attrs.numberLabel ? { 'data-number-label': attrs.numberLabel } : {},
           },
           widowControl: {
             default: null,
@@ -235,6 +255,10 @@ export const AcademicFormat = Extension.create({
         // 表格单元格底纹（斑马纹/强调色）：Tiptap 原生只有 colspan/rowspan/colwidth/align。
         types: ['tableCell', 'tableHeader'],
         attributes: {
+          cellVertical: {
+            default: null,
+            renderHTML: attrs => attrs.cellVertical ? { 'data-cell-vertical': attrs.cellVertical } : {},
+          },
           background: {
             default: null,
             parseHTML: (element: HTMLElement) => {
