@@ -505,3 +505,25 @@
 ### Status
 
 [OK] **Completed**
+
+
+## Session 21: Office 文件路径快捷方式、Word 分页与 Agent 编辑
+<!-- trellis-session: v=2 fp=8dffafff7c7c7c51 -->
+
+**Date**: 2026-12-22
+**Task**: Office 文件路径快捷方式、Word 分页与 Agent 编辑
+**Branch**: `feature/lightr-agent-confirm-mode`
+
+### Summary
+
+修复 DOCX 分页、缩放与回车滚动，增加图片编辑和语音输入，选区指令复用 Agent 会话。最近使用按路径重开，清理旧 Office 数据库。通过类型检查、浏览器回归和单元测试，桌面文件接口及语音识别使用模拟验证。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `23168e9` | feat(office): improve Word pagination, Agent editing and local file shortcuts |
+
+### Status
+
+[OK] **Completed**

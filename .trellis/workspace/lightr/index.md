@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 20
-- **Last Active**: 2026-12-19
+- **Total Sessions**: 21
+- **Last Active**: 2026-12-22
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~507 | Active |
+| `journal-1.md` | ~529 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 21 | 2026-12-22 | Office 文件路径快捷方式、Word 分页与 Agent 编辑 | `23168e9` | `feature/lightr-agent-confirm-mode` |
 | 20 | 2026-12-19 | 在线语音输入与 v0.1.5 | `2ac3cb5`, `c47164f` | `feature/lightr-agent-confirm-mode` |
 | 19 | 2026-12-18 | AI 生图工作台、渠道与 Agent 工具 | `683bc9a`, `d3928d1`, `83712e2`, `30a9ece` | `feature/lightr-agent-confirm-mode` |
 | 18 | 2026-12-17 | Office 文档编辑与内置引擎 Provider 修复 | `22490ca`, `083636b` | `feature/lightr-agent-confirm-mode` |
