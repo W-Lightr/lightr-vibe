@@ -10,7 +10,7 @@ permissions:
 
 concurrency:
   group: release-v0.1.6
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 env:
   RELEASE_TAG: v0.1.6
@@ -42,158 +42,18 @@ jobs:
           [[ "$id" =~ ^[0-9]+$ ]]
           echo "release_id=$id" >> "$GITHUB_OUTPUT"
 
-  build:
-    name: ${{ matrix.name }}
-    needs: prepare-release
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: macOS arm64
-            asset_prefix: darwin-aarch64
-            platform: macos-15-intel
-            rust_targets: aarch64-apple-darwin
-            tauri_args: --target aarch64-apple-darwin
-            target_triple: aarch64-apple-darwin
-          - name: macOS x64
-            asset_prefix: darwin-x86_64
-            platform: macos-15-intel
-            rust_targets: x86_64-apple-darwin
-            tauri_args: --target x86_64-apple-darwin
-            target_triple: x86_64-apple-darwin
-    runs-on: ${{ matrix.platform }}
-    timeout-minutes: 60
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          ref: 1bfc9174fec7db321049e113227ac9803e20b3f7
-
-      - name: Install pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          # 与 pnpm-lock.yaml (lockfileVersion 9) 兼容
-          version: 11.4.0
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.rust_targets }}
-
-      - name: Cache Rust
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri -> target
-
-      - name: Install Linux dependencies
-        if: matrix.platform == 'ubuntu-22.04'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev \
-            libappindicator3-dev \
-            librsvg2-dev \
-            libssl-dev \
-            pkg-config \
-            patchelf \
-            xdg-utils
-
-      - name: Cache pnpm store
-        uses: actions/cache@v4
-        with:
-          path: .pnpm-store
-          key: ${{ runner.os }}-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            ${{ runner.os }}-pnpm-
-
-      - name: Install frontend dependencies
-        run: pnpm install --frozen-lockfile --store-dir .pnpm-store
-
-      - name: Configure Apple code signing
-        if: runner.os == 'macOS'
-        shell: bash
-        env:
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
-          APPLE_CERTIFICATE="$(printf '%s' "${APPLE_CERTIFICATE:-}" | tr -d '[:space:]')"
-          set_env() {
-            local name="$1"; local value="$2"
-            if [ -n "$value" ]; then printf '%s=%s\n' "$name" "$value" >> "$GITHUB_ENV"; fi
-          }
-          if [ -n "$APPLE_CERTIFICATE" ] && [ -n "$APPLE_CERTIFICATE_PASSWORD" ]; then
-            if [ -z "$APPLE_SIGNING_IDENTITY" ]; then
-              echo "::error::已配置 APPLE_CERTIFICATE 但缺少 APPLE_SIGNING_IDENTITY"
-              exit 1
-            fi
-            set_env APPLE_CERTIFICATE "$APPLE_CERTIFICATE"
-            set_env APPLE_CERTIFICATE_PASSWORD "$APPLE_CERTIFICATE_PASSWORD"
-            set_env APPLE_SIGNING_IDENTITY "$APPLE_SIGNING_IDENTITY"
-            if [ -n "$APPLE_ID" ] && [ -n "$APPLE_PASSWORD" ] && [ -n "$APPLE_TEAM_ID" ]; then
-              set_env APPLE_ID "$APPLE_ID"
-              set_env APPLE_PASSWORD "$APPLE_PASSWORD"
-              set_env APPLE_TEAM_ID "$APPLE_TEAM_ID"
-              echo "已检测到 Apple 证书，将签名/公证。"
-            else
-              echo "已检测到 Apple 证书，将签名；未完整配置公证凭据，跳过公证。"
-            fi
-          else
-            set_env APPLE_SIGNING_IDENTITY "-"
-            echo "未配置 Apple 证书，使用 ad-hoc 签名。"
-          fi
-
-      - name: Configure signed build
-        env:
-          TAURI_UPDATER_PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
-        run: node scripts/updater-release.mjs configure
-
-      - name: Build signed release
-        env:
-          LIGHTR_TARGET_TRIPLE: ${{ matrix.target_triple }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: pnpm tauri build ${{ matrix.tauri_args }} --config updater.conf.json
-
-      - name: Stage platform installers and signatures
-        shell: bash
-        env:
-          PREFIX: ${{ matrix.asset_prefix }}
-          TRIPLE: ${{ matrix.target_triple }}
-        run: |
-          set -euo pipefail
-          mkdir release-assets
-          shopt -s nullglob
-          for file in src-tauri/target/${TRIPLE:+$TRIPLE/}release/bundle/*/*.{msi,exe,dmg,app.tar.gz,AppImage,deb,rpm,sig}; do
-            cp "$file" "release-assets/$PREFIX-${file##*/}"
-          done
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: signed-${{ matrix.asset_prefix }}
-          path: release-assets/
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 2
-
   verify-release:
-    needs: [prepare-release, build]
-    runs-on: macos-15-intel
+    needs: prepare-release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           ref: 1bfc9174fec7db321049e113227ac9803e20b3f7
       - uses: actions/download-artifact@v4
         with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51016703122
           pattern: signed-*
           merge-multiple: true
           path: release-assets
@@ -204,16 +64,47 @@ jobs:
           pattern: signed-*
           merge-multiple: true
           path: release-assets
-      - name: Verify all signed installers and assemble latest.json
+      - name: Install signature verifier
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          if ! sudo apt-get install -y minisign; then
+            mkdir -p "$RUNNER_TEMP/verify/src"
+            cd "$RUNNER_TEMP/verify"
+            printf '%s\n' '[package]' 'name="minisign"' 'version="0.1.0"' 'edition="2021"' '[dependencies]' 'minisign-verify="=0.3.2"' > Cargo.toml
+            cat > src/main.rs <<'EOF'
+          use minisign_verify::{PublicKey, Signature};
+          use std::fs::{read,read_to_string};
+          fn main(){
+              let args: Vec<_> = std::env::args().collect();
+              let key = PublicKey::decode(&read_to_string(&args[4]).unwrap()).unwrap();
+              let sig = Signature::decode(&read_to_string(&args[6]).unwrap()).unwrap();
+              key.verify(&read(&args[2]).unwrap(), &sig, true).unwrap();
+          }
+          EOF
+            cargo build --release
+            echo "$PWD/target/release" >> "$GITHUB_PATH"
+          fi
+      - name: Validate draft and pinned target
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_ID: ${{ needs.prepare-release.outputs.release_id }}
           TAURI_UPDATER_PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
         run: |
           set -euo pipefail
-          brew install minisign
           gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" > draft.json
-          GITHUB_SHA="$RELEASE_SHA" node scripts/updater-release.mjs manifest
+          jq -e '.draft and (.assets | length == 0)' draft.json
+      - name: Verify signatures and versions
+        env:
+          TAURI_UPDATER_PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
+        run: GITHUB_SHA="$RELEASE_SHA" node scripts/updater-release.mjs manifest
+      - name: Upload and verify release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ needs.prepare-release.outputs.release_id }}
+          TAURI_UPDATER_PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
           gh release upload "$RELEASE_TAG" release-assets/*
           gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" > draft.json
           GITHUB_SHA="$RELEASE_SHA" node scripts/updater-release.mjs verify
