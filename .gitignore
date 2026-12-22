@@ -32,3 +32,7 @@ src-tauri/binaries/
 *.njsproj
 *.sln
 *.sw?
+
+# Tauri signing keys, including literal tilde paths created by Windows shells
+**/.tauri/*.key
+**/.tauri/*.key.pub

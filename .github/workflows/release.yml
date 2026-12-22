@@ -1,25 +1,14 @@
 name: Release
 
-# 触发：Actions → Release → Run workflow（手动）。
-#
-# 发布规则：
-# - release_tag 留空：只构建，安装包作为 workflow artifact。
-# - release_tag=v0.1.2：prepare-release 确保 tag + Release 存在，
-#   tauri-action 只负责上传资产；最后由 verify-release 校验资产非空。
-# - draft：新建 Release 时是否设为草稿。
-#
-# 注意：判断 Release/tag 是否存在必须看命令退出码，
-# 不能看 `gh api` 的输出是否为空——404/422 时它会把错误 JSON 打到 stdout。
-
 on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Release tag（如 v0.1.2）；留空只构建，不发布'
+        description: '正式版本标签（如 v0.1.6），留空仅构建'
         required: false
-        default: 'latest'
+        default: ''
       draft:
-        description: '新建 Release 时设为草稿'
+        description: '验证通过后仍保留草稿'
         required: false
         type: boolean
         default: false
@@ -31,72 +20,38 @@ concurrency:
   group: release-${{ inputs.release_tag || github.ref }}
   cancel-in-progress: false
 
+env:
+  RELEASE_TAG: ${{ inputs.release_tag }}
+
 jobs:
   prepare-release:
-    name: Prepare Release
     runs-on: ubuntu-latest
     outputs:
       release_id: ${{ steps.release.outputs.release_id }}
     steps:
-      - name: Ensure tag and release exist
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: node --test tests/updaterRelease.test.mjs
+      - name: Create a fresh draft for this version
         id: release
-        shell: bash
+        if: inputs.release_tag != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
-          INPUT_DRAFT: ${{ inputs.draft }}
-          TARGET_SHA: ${{ github.sha }}
+          TAURI_UPDATER_PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
+          HAS_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
         run: |
           set -euo pipefail
-          tag="${INPUT_RELEASE_TAG}"
-          if [ -z "$tag" ]; then
-            echo "未指定 release_tag：只构建，不发布。"
-            echo "release_id=" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          echo "目标 tag: $tag, commit: $TARGET_SHA"
-
-          # 1) 查 Release（存在则复用）。用退出码判断，忽略失败时的错误 JSON。
-          release_id=""
-          if resp="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" 2>/dev/null)"; then
-            release_id="$(printf '%s' "$resp" | jq -r '.id // empty')"
-          fi
-
-          # 2) 不存在则创建；tag 已存在时不要重复指定 --target。
-          if [ -z "$release_id" ]; then
-            draft_flag=''
-            if [ "$INPUT_DRAFT" = 'true' ]; then
-              draft_flag='--draft'
-            fi
-            echo "Release $tag 不存在，创建中（draft=$INPUT_DRAFT）..."
-            if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then
-              echo "tag $tag 已存在，基于该 tag 创建 Release。"
-              gh release create "$tag" \
-                --repo "$GITHUB_REPOSITORY" \
-                --title "lightr-vibe $tag" \
-                --notes "lightr-vibe $tag 安装包见 Assets。" \
-                $draft_flag
-            else
-              echo "tag $tag 不存在，基于 $TARGET_SHA 创建。"
-              gh release create "$tag" \
-                --repo "$GITHUB_REPOSITORY" \
-                --title "lightr-vibe $tag" \
-                --notes "lightr-vibe $tag 安装包见 Assets。" \
-                --target "$TARGET_SHA" \
-                $draft_flag
-            fi
-            if resp="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" 2>/dev/null)"; then
-              release_id="$(printf '%s' "$resp" | jq -r '.id // empty')"
-            fi
-          fi
-
-          if [ -z "$release_id" ]; then
-            echo "::error::无法解析 Release $tag 的 ID，终止发布。"
+          node scripts/updater-release.mjs configure
+          test "$HAS_KEY" = true || { echo "::error::Missing TAURI_SIGNING_PRIVATE_KEY"; exit 1; }
+          if git rev-parse -q --verify "refs/tags/$RELEASE_TAG" || gh release view "$RELEASE_TAG"; then
+            echo "::error::Tag or release already exists"
             exit 1
           fi
-          echo "Release ID: $release_id"
-          echo "release_id=$release_id" >> "$GITHUB_OUTPUT"
+          gh release create "$RELEASE_TAG" --draft --target "$GITHUB_SHA" --generate-notes --title "lightr-vibe $RELEASE_TAG"
+          id="$(gh release view "$RELEASE_TAG" --json databaseId,isDraft --jq 'select(.isDraft) | .databaseId')"
+          [[ "$id" =~ ^[0-9]+$ ]]
+          echo "release_id=$id" >> "$GITHUB_OUTPUT"
 
   build:
     name: ${{ matrix.name }}
@@ -106,21 +61,25 @@ jobs:
       matrix:
         include:
           - name: Windows x64
+            asset_prefix: windows-x86_64
             platform: windows-latest
             rust_targets: ''
             tauri_args: ''
             target_triple: ''
           - name: macOS arm64
+            asset_prefix: darwin-aarch64
             platform: macos-latest
             rust_targets: aarch64-apple-darwin
             tauri_args: --target aarch64-apple-darwin
             target_triple: aarch64-apple-darwin
           - name: macOS x64
+            asset_prefix: darwin-x86_64
             platform: macos-latest
             rust_targets: x86_64-apple-darwin
             tauri_args: --target x86_64-apple-darwin
             target_triple: x86_64-apple-darwin
           - name: Linux x64
+            asset_prefix: linux-x86_64
             platform: ubuntu-22.04
             rust_targets: ''
             tauri_args: ''
@@ -178,19 +137,6 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile --store-dir .pnpm-store
 
-      - name: Verify release tag matches app version
-        if: inputs.release_tag != '' && startsWith(inputs.release_tag, 'v')
-        shell: bash
-        env:
-          RELEASE_TAG: ${{ inputs.release_tag }}
-        run: |
-          tag_version="${RELEASE_TAG#v}"
-          app_version="$(node -e "console.log(JSON.parse(require('fs').readFileSync('src-tauri/tauri.conf.json','utf8')).version)")"
-          if [ "$tag_version" != "$app_version" ]; then
-            echo "::error::Release tag ${RELEASE_TAG} 与 src-tauri/tauri.conf.json 的版本 ${app_version} 不一致"
-            exit 1
-          fi
-
       - name: Configure Apple code signing
         if: runner.os == 'macOS'
         shell: bash
@@ -228,34 +174,90 @@ jobs:
             echo "未配置 Apple 证书，使用 ad-hoc 签名。"
           fi
 
-      - name: Build and upload
+      - name: Build workflow artifacts without production signing keys
+        if: inputs.release_tag == ''
         uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           LIGHTR_TARGET_TRIPLE: ${{ matrix.target_triple }}
         with:
           args: ${{ matrix.tauri_args }}
-          releaseId: ${{ needs.prepare-release.outputs.release_id }}
-          uploadWorkflowArtifacts: ${{ needs.prepare-release.outputs.release_id == '' }}
+          uploadWorkflowArtifacts: true
           uploadUpdaterJson: false
           uploadUpdaterSignatures: false
 
-  verify-release:
-    name: Verify release assets
-    needs: [prepare-release, build]
-    if: needs.prepare-release.outputs.release_id != ''
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check release has assets
+      - name: Configure signed build
+        if: inputs.release_tag != ''
+        env:
+          TAURI_UPDATER_PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
+        run: node scripts/updater-release.mjs configure
+
+      - name: Build signed release
+        if: inputs.release_tag != ''
+        env:
+          LIGHTR_TARGET_TRIPLE: ${{ matrix.target_triple }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: pnpm tauri build ${{ matrix.tauri_args }} --config updater.conf.json
+
+      - name: Stage platform installers and signatures
+        if: inputs.release_tag != ''
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ inputs.release_tag }}
+          PREFIX: ${{ matrix.asset_prefix }}
+          TRIPLE: ${{ matrix.target_triple }}
         run: |
           set -euo pipefail
-          count="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets | length')"
-          echo "Release $RELEASE_TAG assets: $count"
-          if [ "$count" -eq 0 ]; then
-            echo "::error::Release $RELEASE_TAG 没有任何资产，发布失败。"
+          mkdir release-assets
+          shopt -s nullglob
+          for file in src-tauri/target/${TRIPLE:+$TRIPLE/}release/bundle/*/*.{msi,exe,dmg,app.tar.gz,AppImage,deb,rpm,sig}; do
+            cp "$file" "release-assets/$PREFIX-${file##*/}"
+          done
+
+      - uses: actions/upload-artifact@v4
+        if: inputs.release_tag != ''
+        with:
+          name: signed-${{ matrix.asset_prefix }}
+          path: release-assets/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+
+  verify-release:
+    needs: [prepare-release, build]
+    if: inputs.release_tag != ''
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: signed-*
+          merge-multiple: true
+          path: release-assets
+      - name: Verify all signed installers and assemble latest.json
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ needs.prepare-release.outputs.release_id }}
+          TAURI_UPDATER_PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          brew install minisign
+          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" > draft.json
+          node scripts/updater-release.mjs manifest
+          gh release upload "$RELEASE_TAG" release-assets/*
+          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" > draft.json
+          node scripts/updater-release.mjs verify
+      - name: Publish verified draft
+        if: '!inputs.draft'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ needs.prepare-release.outputs.release_id }}
+        run: |
+          set -euo pipefail
+          if git ls-remote --exit-code --tags origin "refs/tags/$RELEASE_TAG"; then
+            echo "::error::Tag already exists"
             exit 1
+          else
+            test "$?" = 2
           fi
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" -F draft=false -f make_latest=true
