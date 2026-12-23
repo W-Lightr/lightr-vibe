@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import {
+  ArrowUpCircle,
+  LoaderCircle,
   Minus,
   Square,
   X,
@@ -9,6 +11,8 @@ import {
   Search,
   ListTodo,
 } from 'lucide-vue-next'
+import { inject } from 'vue'
+import { updatePanelKey } from '../../../components/updatePanelKey'
 import { useRouter } from 'vue-router'
 import SessionTabs from './SessionTabs.vue'
 import WorkbenchMenu from '../../../components/WorkbenchMenu.vue'
@@ -16,6 +20,7 @@ import { useWorkspaceStore } from '../../../stores/workspace'
 import { getAppWindow } from '../../../utils/window'
 
 const router = useRouter()
+const updatePanel = inject(updatePanelKey, null)
 const workspace = useWorkspaceStore()
 // 浏览器 dev 环境为 null：窗口三键隐藏（tauri-bridge gotcha：getCurrentWindow 会抛错）
 const appWindow = getAppWindow()
@@ -69,6 +74,17 @@ const appWindow = getAppWindow()
 
     <!-- 右侧功能区 + 窗口控制 -->
     <div class="flex shrink-0 items-center gap-0.5 self-center pr-1" data-no-drag>
+      <button
+        v-if="updatePanel?.upgradeLabel"
+        type="button"
+        class="tb mr-2"
+        :title="updatePanel.upgradeLabel"
+        :aria-label="updatePanel.upgradeLabel"
+        @click="updatePanel.upgrade()"
+      >
+        <LoaderCircle v-if="updatePanel.phase === 'downloading'" class="size-4 animate-spin text-blue-600" />
+        <ArrowUpCircle v-else class="size-4.5 text-blue-600" />
+      </button>
       <button
         class="tb"
         :class="workspace.inspectorVisible && 'bg-surface-active text-neutral-800'"

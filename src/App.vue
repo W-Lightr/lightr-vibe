@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted } from 'vue'
+import { onBeforeUnmount, onMounted, provide, shallowRef } from 'vue'
 import { useAppearance } from './composables/useAppearance'
 import { darkTheme, NConfigProvider, NDialogProvider, NMessageProvider } from 'naive-ui'
 import type { GlobalThemeOverrides } from 'naive-ui'
@@ -9,6 +9,10 @@ import { listenForRestart } from './services/updateService'
 import { canRestart } from './composables/useRestartGuard'
 import { useWorkspaceStore } from './stores/workspace'
 import UpdatePanel from './components/UpdatePanel.vue'
+import { updatePanelKey } from './components/updatePanelKey'
+
+const updatePanel = shallowRef<InstanceType<typeof UpdatePanel> | null>(null)
+provide(updatePanelKey, updatePanel)
 
 useWorkbenchWindowEvents()
 
@@ -269,7 +273,7 @@ onBeforeUnmount(() => {
   <NConfigProvider class="h-full" :theme="isDark ? darkTheme : null" :theme-overrides="isDark ? darkOverrides : themeOverrides">
     <NMessageProvider>
       <NDialogProvider>
-        <UpdatePanel v-if="appWindow?.label === 'main'" startup />
+        <UpdatePanel v-if="appWindow?.label === 'main'" ref="updatePanel" startup />
         <div class="h-screen overflow-hidden bg-surface-app text-neutral-700">
           <RouterView v-slot="{ Component }">
             <KeepAlive include="CodingWorkspace,OfficeWorkspaceView">

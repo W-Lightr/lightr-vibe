@@ -34,7 +34,6 @@ async function request(action: UpdateAction) {
   try {
     const result = await (action === 'install' ? installAfterPreflight() : updateRequest(action))
     if (action !== 'status' || before === revision) receive(result)
-    if (props.startup && action === 'check' && phase.value === 'available') show.value = true
   } catch (error) {
     failure.value = String(error instanceof Error ? error.message : error)
   } finally {
@@ -76,10 +75,17 @@ const title = computed(() => {
     default: return '检查更新'
   }
 })
-function later() {
-  if (phase.value === 'available') void request('defer')
-  else show.value = false
+const upgradeLabel = computed(() => {
+  if (phase.value === 'available') return title.value + (status.value.manual ? '，查看升级方式' : '，点击下载升级')
+  if (phase.value === 'downloading' || phase.value === 'ready') return title.value
+  return ''
+})
+
+function upgrade() {
+  show.value = true
+  if (phase.value === 'available' && !status.value.manual) void request('download')
 }
+defineExpose({ upgradeLabel, phase, upgrade })
 </script>
 
 <template>
@@ -110,9 +116,10 @@ function later() {
       <p v-if="phase === 'ready'" class="mt-3 text-body-sm">签名验证通过。安装会关闭所有窗口并重启应用，请先保存工作。</p>
       <p v-if="failure || status.error" class="mt-2 break-words text-body-sm text-red-600" role="alert">{{ failure || status.error }}</p>
       <div v-if="phase === 'available' || phase === 'ready' || (startup && phase !== 'installing')" class="mt-4 flex justify-end gap-2">
-        <NButton v-if="startup || phase === 'available'" size="small" @click="later">
+        <NButton v-if="startup" size="small" @click="show = false">
           {{ phase === 'downloading' ? '后台下载' : '稍后' }}
         </NButton>
+        <NButton v-else-if="phase === 'available'" size="small" :disabled="pending" @click="request('check')">重新检查</NButton>
         <NButton v-if="phase === 'available' && !status.manual" size="small" type="primary" :disabled="pending" @click="request('download')">下载更新</NButton>
         <NButton v-if="phase === 'ready'" size="small" type="primary" :disabled="pending" @click="request('install')">安装并重启</NButton>
       </div>
