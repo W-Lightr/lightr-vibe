@@ -527,3 +527,27 @@
 ### Status
 
 [OK] **Completed**
+
+
+## Session 22: GitHub 在线更新及版本说明
+<!-- trellis-session: v=2 fp=8367170510e1f035 -->
+
+**Date**: 2026-12-23
+**Task**: GitHub 在线更新及版本说明
+**Branch**: `feature/lightr-agent-confirm-mode`
+
+### Summary
+
+完成桌面端在线更新与签名发布，已发布 v0.1.6。后续增加手填说明、版本 Markdown 和自动生成回退，11 项测试通过。四平台实际跨版本升级待验证。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `f7fbfc2` | feat(updater): 支持桌面端在线检查、下载安装及重启保护 |
+| `1bfc917` | ci(release): 支持 GitHub Releases 签名更新包及清单发布 |
+| `1dcdc48` | feat(release): 支持手填和 Markdown 版本说明并校验更新清单 |
+
+### Status
+
+[OK] **Completed**
