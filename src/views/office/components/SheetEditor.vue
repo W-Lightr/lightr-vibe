@@ -24,7 +24,7 @@ import SheetFormulaBar from './SheetFormulaBar.vue'
 import SheetRibbon from './SheetRibbon.vue'
 import { isOfficeAgentBusy } from '../../../composables/useOfficeAgent'
 
-const props = defineProps<{ docId: string; title: string; initialImport?: ImportedSheet }>()
+const props = defineProps<{ docId: string; active: boolean; title: string; initialImport?: ImportedSheet }>()
 const emit = defineEmits<{ home: []; import: [] }>()
 const CONTAINER_ID = `univer-sheet-${props.docId}`
 const SHEET_ID = `office-sheet-${props.docId}`
@@ -303,7 +303,7 @@ async function exportXlsx(): Promise<boolean> {
     />
 
     <div class="flex min-h-0 flex-1">
-      <OfficeAiPanel ref="aiPanelRef" :resource-id="SHEET_ID" :prepare-sheet="prepareSheet" mode="sheet" side="left" />
+      <OfficeAiPanel ref="aiPanelRef" :active="active" :resource-id="SHEET_ID" :prepare-sheet="prepareSheet" mode="sheet" side="left" />
       <div class="flex min-h-0 min-w-0 flex-1 flex-col bg-white">
         <SheetFormulaBar :api="univerAPI" :tick="sheetTick" />
         <div :id="CONTAINER_ID" class="min-h-0 flex-1 overflow-hidden" />

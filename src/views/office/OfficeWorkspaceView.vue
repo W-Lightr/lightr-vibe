@@ -256,7 +256,7 @@ onUnmounted(() => window.removeEventListener('keydown', shortcut))
     <main v-for="tab in tabs" v-show="tab.id === active" :key="tab.id" :inert="tab.id !== active" class="flex min-h-0 flex-1 flex-col">
       <WordEditor v-if="tab.kind === 'doc'" :ref="el => register(tab.id, el)" v-model:title="tab.title" :active="visible && tab.id === active" :doc-id="tab.id"
         :draft="tab.draft" :initial-import="tab.imported?.kind === 'doc' ? tab.imported.data : undefined" @home="select('')" @import="importFile" />
-      <SheetEditor v-else-if="tab.kind === 'sheet'" :ref="el => register(tab.id, el)" :doc-id="tab.id" :title="tab.title"
+      <SheetEditor :active="visible && tab.id === active" v-else-if="tab.kind === 'sheet'" :ref="el => register(tab.id, el)" :doc-id="tab.id" :title="tab.title"
         :initial-import="tab.imported?.kind === 'sheet' ? tab.imported.data : undefined" @home="select('')" @import="importFile" />
       <SlideEditor v-else :ref="el => register(tab.id, el)" :active="visible && tab.id === active" :doc-id="tab.id" :title="tab.title"
         :initial-import="tab.imported?.kind === 'slide' ? tab.imported.data : undefined" @home="select('')" @import="importFile" />

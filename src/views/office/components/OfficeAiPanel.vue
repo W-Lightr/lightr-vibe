@@ -40,7 +40,7 @@ import {
 
 const props = defineProps<{
   resourceId: string
-  active?: boolean
+  active: boolean
   prepareSheet?: () => Promise<void>
   mode?: 'doc' | 'slide' | 'sheet'
   side?: 'left' | 'right'
@@ -185,7 +185,7 @@ function workedLabel(message: OfficeAgentMessage): string {
 /** 面板折叠：偏好写进 localStorage，重开窗口后保持 */
 const COLLAPSE_KEY = 'lightr.office.aiPanelCollapsed'
 const collapsed = ref(readCollapsed())
-watch(() => collapsed.value || props.active === false, hidden => {
+watch(() => collapsed.value || !props.active, hidden => {
   if (hidden) voiceActive.value = false
 })
 
@@ -910,8 +910,7 @@ watch(
         />
         <div class="flex items-center gap-2 px-2.5 pt-1 pb-2">
           <span
-            class="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-1 text-caption text-neutral-600"
-            :class="{ 'flex-1': mode === 'doc' }"
+            class="grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)] items-center gap-1 text-caption text-neutral-600"
           >
             <Sparkles class="h-3 w-3 shrink-0" />
             <AppSelect
@@ -924,9 +923,8 @@ watch(
               @update:model-value="onEnginePick"
             />
           </span>
-          <span v-if="mode !== 'doc'" class="truncate text-micro text-neutral-400">Enter 发送</span>
           <VoiceButton
-            v-if="mode === 'doc' && props.active !== false"
+            v-if="props.active"
             :context="resourceId"
             :disabled="busy && !voiceActive"
             @active="voiceActive = $event"

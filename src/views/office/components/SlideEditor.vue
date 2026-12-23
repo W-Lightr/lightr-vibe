@@ -1738,7 +1738,7 @@ async function exportPptx(): Promise<boolean> {
     />
 
     <div class="flex min-h-0 flex-1">
-      <OfficeAiPanel ref="aiPanelRef" :resource-id="DECK_ID" mode="slide" side="left" :slide-deck-handler="generateDeckFromWizard" />
+      <OfficeAiPanel ref="aiPanelRef" :active="active" :resource-id="DECK_ID" mode="slide" side="left" :slide-deck-handler="generateDeckFromWizard" />
 
       <div class="flex min-h-0 min-w-0 flex-1 flex-col">
         <div class="flex min-h-0 flex-1">
