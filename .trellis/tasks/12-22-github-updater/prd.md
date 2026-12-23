@@ -10,6 +10,7 @@
 4. 下载失败可重试。错误签名或损坏包不得触发安装，旧版仍能使用。
 5. Windows x64、macOS Intel 与 Apple Silicon、Linux x64 AppImage 均从带更新功能的旧版升级，重启后显示目标版本，保留用户数据。Linux x64 DEB/RPM 仅提示并提供 GitHub 手动安装入口。
 6. 所有支持目标的更新包和签名齐全后才允许发布为最新版本。
+7. 发布说明依次取非空的 `release_notes`、同版本 `releases/<tag>.md`、GitHub 自动生成的内容。客户端清单的 `notes` 与生成清单时的 Release 正文一致，保留多行文本。
 
 ## 范围外
 静默安装、预发布渠道、第三方镜像、DEB/RPM 自动安装和对现有 0.1.5 远程补装更新器。

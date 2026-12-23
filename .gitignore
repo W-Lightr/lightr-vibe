@@ -36,3 +36,4 @@ src-tauri/binaries/
 # Tauri signing keys, including literal tilde paths created by Windows shells
 **/.tauri/*.key
 **/.tauri/*.key.pub
+/~/.tauri.zip

@@ -67,11 +67,29 @@ function readJson(path) {
   return JSON.parse(readFileSync(path, 'utf8'))
 }
 
+// Empty stdout selects GitHub's generated notes. Keep Markdown indentation intact.
+function releaseNotes(tag, input = '') {
+  let notes = input
+  if (!notes.trim()) {
+    try {
+      notes = readFileSync(join('releases', tag + '.md'), 'utf8')
+    } catch (error) {
+      if (error.code === 'ENOENT') return ''
+      throw error
+    }
+  }
+  return notes.trim() ? notes.replace(/^\uFEFF/, '') : ''
+}
+
 function main(command) {
   const { RELEASE_TAG: tag, GITHUB_REPOSITORY, GITHUB_SHA, TAURI_UPDATER_PUBLIC_KEY } = process.env
   const { version } = readJson('src-tauri/tauri.conf.json')
   if (!checkTag(tag, version)) return
   if (GITHUB_REPOSITORY !== repository) throw new Error('Unexpected release repository')
+  if (command === 'notes') {
+    process.stdout.write(releaseNotes(tag, process.env.RELEASE_NOTES))
+    return
+  }
   const pubkey = TAURI_UPDATER_PUBLIC_KEY?.trim()
   if (!pubkey) throw new Error('Missing TAURI_UPDATER_PUBLIC_KEY')
   if (command === 'configure') {
@@ -86,6 +104,9 @@ function main(command) {
   checkDraft(draft, tag, GITHUB_SHA)
   const names = readdirSync(assets)
   if (command === 'verify') {
+    if (readJson(join(assets, 'latest.json')).notes !== (draft.body ?? '')) {
+      throw new Error('Release notes changed after latest.json was generated')
+    }
     checkUploads(draft.assets, names.map(name => [name, statSync(join(assets, name)).size]))
     return
   }

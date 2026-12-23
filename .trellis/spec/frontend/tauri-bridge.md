@@ -11,6 +11,8 @@ Only main and settings-window invoke no-argument commands `update_status`, `upda
 ### 3. Contracts
 Listen before requesting a snapshot. Rust owns the installer and verified bytes. Match exact installer keys in scripts/updater-release.mjs. Release builds supply a public key at build time and require a signed version. Never expose private keys or caller-provided install paths.
 
+For release notes, prefer nonblank `release_notes`, then `releases/<validated-tag>.md`, then GitHub generation. Pass user text through the environment and a notes file. Treat the resulting draft body as the source for `latest.json` and reject a changed body during upload verification. The desktop panel renders notes as plain text.
+
 ### 4. Validation & Error Matrix
 Offline or invalid manifest → error, silent on startup. Signature failure → clear bytes, retry check. DEB/RPM → manual only. Dirty or unresponsive window → abort before install.
 

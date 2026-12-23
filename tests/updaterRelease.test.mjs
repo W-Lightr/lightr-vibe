@@ -1,4 +1,9 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import { checkDraft, checkTag, checkSignedVersion, checkUploads, createManifest } from '../scripts/updater-release.mjs'
 
@@ -10,6 +15,55 @@ const files = [
   'linux-x86_64-lightr-vibe_0.1.6_amd64.AppImage',
 ]
 const names = files.flatMap(file => [file, file + '.sig'])
+
+function releaseFixture(t) {
+  const cwd = mkdtempSync(join(tmpdir(), 'lightr-release-'))
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  mkdirSync(join(cwd, 'src-tauri'))
+  writeFileSync(join(cwd, 'src-tauri/tauri.conf.json'), '{"version":"0.1.6"}')
+  const script = fileURLToPath(new URL('../scripts/updater-release.mjs', import.meta.url))
+  function run(command, env = {}) {
+    return execFileSync(process.execPath, [script, command], {
+      cwd, encoding: 'utf8', stdio: 'pipe',
+      env: {
+        ...process.env, GITHUB_REPOSITORY: 'W-Lightr/lightr-vibe', GITHUB_SHA: 'abc',
+        RELEASE_TAG: 'v0.1.6', RELEASE_NOTES: '', TAURI_UPDATER_PUBLIC_KEY: 'fixture', ...env,
+      },
+    })
+  }
+  return { cwd, run }
+}
+
+test('notes prefer literal manual input, then matching Markdown, then GitHub generation', t => {
+  const { cwd, run } = releaseFixture(t)
+  assert.equal(run('notes'), '')
+  mkdirSync(join(cwd, 'releases'))
+  const file = join(cwd, 'releases/v0.1.6.md')
+  writeFileSync(file, '\uFEFF \r\n')
+  assert.equal(run('notes'), '')
+  const markdown = '## 新功能\r\n\r\n- 下载\r\n  - 进度\r\n'
+  writeFileSync(file, '\uFEFF' + markdown)
+  assert.equal(run('notes', { RELEASE_NOTES: '  ' }), markdown)
+  const manual = '  --draft "$(echo test)"\n第二行'
+  assert.equal(run('notes', { RELEASE_NOTES: manual }), manual)
+  assert.throws(() => run('notes', { RELEASE_TAG: '../other' }), /Expected stable tag/)
+})
+
+test('verify rejects changes to draft notes after manifest creation', t => {
+  const { cwd, run } = releaseFixture(t)
+  mkdirSync(join(cwd, 'release-assets'))
+  const body = '## 更新\n- 进度'
+  const manifest = JSON.stringify(createManifest('0.1.6', body, names, () => 'sig'))
+  writeFileSync(join(cwd, 'release-assets/latest.json'), manifest)
+  const draft = {
+    draft: true, tag_name: 'v0.1.6', target_commitish: 'abc', body,
+    assets: [{ name: 'latest.json', state: 'uploaded', size: Buffer.byteLength(manifest) }],
+  }
+  writeFileSync(join(cwd, 'draft.json'), JSON.stringify(draft))
+  run('verify')
+  writeFileSync(join(cwd, 'draft.json'), JSON.stringify({ ...draft, body: 'changed' }))
+  assert.throws(() => run('verify'), /Release notes changed/)
+})
 
 test('require a matching version in the verified trusted comment', () => {
   const prefix = 'untrusted comment: version:0.1.6\r\nsignature\r\ntrusted comment: timestamp:123\t'
