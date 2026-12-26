@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 22
-- **Last Active**: 2026-12-23
+- **Total Sessions**: 23
+- **Last Active**: 2026-12-27
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~553 | Active |
+| `journal-1.md` | ~575 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 23 | 2026-12-27 | PPT Agent 对话式规划与逐页创作 | `6253567` | `feature/ppt-agent-authoring` |
 | 22 | 2026-12-23 | GitHub 在线更新及版本说明 | `f7fbfc2`, `1bfc917`, `1dcdc48` | `feature/lightr-agent-confirm-mode` |
 | 21 | 2026-12-22 | Office 文件路径快捷方式、Word 分页与 Agent 编辑 | `23168e9` | `feature/lightr-agent-confirm-mode` |
 | 20 | 2026-12-19 | 在线语音输入与 v0.1.5 | `2ac3cb5`, `c47164f` | `feature/lightr-agent-confirm-mode` |

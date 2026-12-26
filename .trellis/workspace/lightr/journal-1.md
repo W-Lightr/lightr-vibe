@@ -551,3 +551,25 @@
 ### Status
 
 [OK] **Completed**
+
+
+## Session 23: PPT Agent 对话式规划与逐页创作
+<!-- trellis-session: v=2 fp=c5e42d3db9d542ae -->
+
+**Date**: 2026-12-27
+**Task**: PPT Agent 对话式规划与逐页创作
+**Branch**: `feature/ppt-agent-authoring`
+
+### Summary
+
+在 Agent 面板中逐步确认大纲和模板，样页与原生画布逐页提交。构建、Edge 模拟桌面交互、Rust 与 QC 测试通过。真实桌面模型和导出复核待验证。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `6253567` | feat(office): plan presentations in chat and generate editable slides incrementally |
+
+### Status
+
+[OK] **Completed**
