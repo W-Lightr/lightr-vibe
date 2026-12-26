@@ -78,6 +78,8 @@ export interface SlideSmartArtSpec {
 export type SlideContentLayout = 'text' | 'image-right' | 'image-left' | 'image-full'
 
 export interface SlideSpec {
+  /** 大纲中的稳定标识，重排时沿用。 */
+  pageId?: string
   kind: SlideSpecKind
   title: string
   subtitle?: string

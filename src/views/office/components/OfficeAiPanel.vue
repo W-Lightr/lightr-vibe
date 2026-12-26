@@ -28,15 +28,8 @@ import { selectionOutput, selectionPrompt, type SelectionEditRequest } from './s
 import ImitationWizard from './ImitationWizard.vue'
 import AppSelect from '../../../components/AppSelect.vue'
 import type { AppSelectOption } from '../../../components/appSelect'
-import SlideWizard, { type SlideWizardResult } from './SlideWizard.vue'
-import { planDeckForBrief } from './deckPlan'
-import { attachDeckImages } from './deckImages'
-import type { DeckSpec } from './deckTemplates'
-import {
-  analyzeSlideClarifications,
-  DEFAULT_CLARIFY_QUESTIONS,
-  type SlideClarifyQuestion,
-} from './slideClarify'
+import SlideCreationCard from './SlideCreationCard.vue'
+import { useSlideCreation, type CommitPage } from './useSlideCreation'
 
 const props = defineProps<{
   resourceId: string
@@ -44,7 +37,9 @@ const props = defineProps<{
   prepareSheet?: () => Promise<void>
   mode?: 'doc' | 'slide' | 'sheet'
   side?: 'left' | 'right'
-  slideDeckHandler?: (result: SlideWizardResult, spec?: DeckSpec | null) => Promise<void> | void
+  commitPage?: CommitPage
+  hasContent?: boolean
+  undoPages?: () => Promise<void>
 }>()
 const mode = props.mode ?? 'doc'
 const side = props.side ?? 'right'
@@ -61,33 +56,24 @@ function insertVoice(text: string) {
   prompt.value += text
   void nextTick(() => promptRef.value?.focus())
 }
-const wizardOpen = ref(false)
-const wizardTopic = ref('')
-const planningLabel = ref<string | null>(null)
-/** 演示模式：首次发送先走需求确认（GenOffice Step 0 的 app 侧实现） */
-const slideIntakeDone = ref(mode !== 'slide')
-/** 从输入框进入问卷时暂存原文，取消后还原，提交后作为「原始需求」带给 Agent */
-const pendingPrompt = ref('')
-const wizardFromComposer = ref(false)
-/** AI 根据用户请求生成的问题；加载中先用默认问题占位但不显示 */
-const clarifyQuestions = ref<SlideClarifyQuestion[]>([...DEFAULT_CLARIFY_QUESTIONS])
-const clarifyLoading = ref(false)
-let clarifyToken = 0
 const scrollEl = ref<HTMLDivElement | null>(null)
 const {
-  status, messages, send, stop, preparing, waiting, busy, permission, question, canContinue,
+  status, messages, send, stop, preparing, busy: agentBusy, permission, question, canContinue,
   engine, engines, override, available, agentName, loadEngines, engineError,
 } = useOfficeAgent(props.resourceId, mode)
+const {
+  state: creation, visible: creationVisible, active: creatingDeck, busy: creating, error: creationError,
+  samples, live, submit: submitCreation, action: creationAction,
+} = useSlideCreation(props.resourceId, messages, props.commitPage)
+const busy = computed(() => agentBusy.value || creating.value)
 const sources = ref<OfficeReference[]>([])
 let disposed = false
 onBeforeUnmount(() => {
   disposed = true
-  clarifyToken++
 })
 watch(engine, () => {
   if (sources.value.length) toast.info('已清除知识引用，请为新 Agent 重新选择')
   sources.value = []
-  slideIntakeDone.value = mode !== 'slide'
 }, { flush: 'sync' })
 const canEdit = computed(() => engine.value === 'lightr_agent')
 
@@ -233,7 +219,7 @@ const emptyDescription =
   mode === 'sheet'
     ? '描述想要的修改，或询问数据。'
     : mode === 'slide'
-      ? '描述主题、场合和大致页数，\nAI 直接生成整份幻灯片。'
+      ? '描述主题、场合和大致页数，\n先讨论大纲，再挑选模板并逐页生成。'
       : '描述主题、要点或粘贴参考素材，\nAI 直接为你写出初稿。'
 
 const panelTitle =
@@ -280,7 +266,7 @@ async function undoLast(): Promise<void> {
         toast.info('文档已变化，请在编辑器中按 Ctrl+Z 撤销')
         return
       }
-    } else if (mode === 'slide') await undoSlideDeck(props.resourceId)
+    } else if (mode === 'slide') await (props.undoPages?.() ?? undoSlideDeck(props.resourceId))
     else if (mode === 'sheet') await undoSheet(props.resourceId)
     else await undoOfficeDocument(props.resourceId)
     toast.success('已撤销上一次 AI 修改')
@@ -314,16 +300,26 @@ async function submitPrompt(resume: boolean): Promise<void> {
   const text = resume ? '继续执行' : prompt.value.trim()
   if (!text) return
 
-  // 第一次对话：演示模式不管发什么，都先用问答确认主题/对象/重点/风格
   if (isDesktop.value && !available.value) {
     toast.warning('当前 Agent 不可用，请切换或重新检测')
     return
   }
   override.value = engine.value
-  if (mode === 'slide' && !resume && !canContinue.value && !slideIntakeDone.value && (canEdit.value || !isDesktop.value)) {
+  if (mode === 'slide' && !resume && canEdit.value && isDesktop.value) {
+    preparing.value = true
     prompt.value = ''
-    openIntake(text, true)
-    return
+    try {
+      if (await submitCreation(text, sources.value, !!props.hasContent)) {
+        sources.value = []
+        return
+      }
+    } catch (error) {
+      prompt.value = text
+      toast.error(String(error))
+      return
+    } finally {
+      preparing.value = false
+    }
   }
 
   if (!isDesktop.value) {
@@ -427,7 +423,14 @@ async function runPanelAction(instruction: string, display?: string | null): Pro
 }
 
 const runSheetAction = runPanelAction
-const runSlideAction = runPanelAction
+async function runSlideAction(instruction: string) {
+  if (creatingDeck.value) {
+    focusPrompt()
+    toast.info('请先完成或退出当前创作，再编辑画布。')
+    return
+  }
+  return runPanelAction(instruction)
+}
 
 /** 仿写向导：选参考文档 → 确认结构 → 填主题，然后交给 Agent 写。 */
 const imitationOpen = ref(false)
@@ -446,32 +449,6 @@ function focusPrompt(): void {
   void nextTick(() => promptRef.value?.focus())
 }
 
-/** 打开需求确认：先用默认问题占位，再让 AI 按请求生成问题 */
-function openIntake(topic: string, fromComposer: boolean): void {
-  if (collapsed.value) collapsed.value = false
-  wizardTopic.value = topic
-  wizardFromComposer.value = fromComposer
-  pendingPrompt.value = fromComposer ? topic : ''
-  wizardOpen.value = true
-  waiting.value = true
-  clarifyQuestions.value = [...DEFAULT_CLARIFY_QUESTIONS]
-  const token = ++clarifyToken
-  clarifyLoading.value = isDesktop.value
-  if (!isDesktop.value) return
-
-  void analyzeSlideClarifications(topic)
-    .then((questions) => {
-      if (token !== clarifyToken || !wizardOpen.value) return
-      if (questions.length >= 2) clarifyQuestions.value = questions
-    })
-    .catch(() => {
-      if (token === clarifyToken) toast.warning('AI 分析失败，先用默认问题')
-    })
-    .finally(() => {
-      if (token === clarifyToken) clarifyLoading.value = false
-    })
-}
-
 function chooseDraftPill(pill: string): void {
   // 气泡只负责把话放进输入框；用户按发送后才进入问答确认
   prompt.value = pill
@@ -479,119 +456,10 @@ function chooseDraftPill(pill: string): void {
   void nextTick(() => promptRef.value?.focus())
 }
 
-/** 关闭需求确认：从输入框进来的把原文还回去，并视为用户主动跳过 */
-function cancelWizard(): void {
-  waiting.value = false
-  clarifyToken += 1
-  clarifyLoading.value = false
-  wizardOpen.value = false
-  if (wizardFromComposer.value) {
-    prompt.value = pendingPrompt.value
-    wizardFromComposer.value = false
-    pendingPrompt.value = ''
-  }
-  slideIntakeDone.value = true
-}
-
-async function submitWizard(result: SlideWizardResult): Promise<void> {
-  if (status.value === 'generating' || planningLabel.value) {
-    toast.info('Agent 正在生成，请稍后再试')
-    return
-  }
-  preparing.value = true
-  waiting.value = false
-  wizardOpen.value = false
-  clarifyToken += 1
-  clarifyLoading.value = false
-  const originalRequest = pendingPrompt.value.trim()
-  // 需求确认完成：本次会话后续消息不再强制问卷
-  slideIntakeDone.value = true
-  wizardFromComposer.value = false
-  pendingPrompt.value = ''
-  // 桌面端：先让 LLM 规划结构，再按开关自动配图（失败都回退本地/占位排版）。
-  let spec: DeckSpec | null = null
-  if (isDesktop.value) {
-    planningLabel.value = '正在规划演示结构…'
-    try {
-      const plan = await planDeckForBrief(result)
-      if (plan.source === 'llm') spec = plan.spec
-      else if (plan.reason) toast.warning(`AI 规划未生效，已使用本地模板：${plan.reason}`)
-
-      if (spec && result.imageSearch) {
-        planningLabel.value = '正在搜索配图…'
-        const enriched = await attachDeckImages(spec, (progress) => {
-          planningLabel.value = `正在搜索配图（${progress.index + 1}/${progress.total}）…`
-        })
-        spec = enriched.spec
-        if (enriched.attached > 0) {
-          toast.success(`已自动配图 ${enriched.attached} 张，来源与授权已写入页面备注`)
-        }
-        if (enriched.failed > 0) {
-          toast.info(`${enriched.failed} 张配图未找到，已保留原排版`)
-        }
-      }
-    } catch (error) {
-      toast.warning(`自动配图失败：${error instanceof Error ? error.message : String(error)}`)
-    } finally {
-      planningLabel.value = null
-    }
-  }
-  if (disposed) return
-  try {
-    await props.slideDeckHandler?.(result, spec)
-  } catch (error) {
-    status.value = 'error'
-    toast.error(`创建演示失败：${String(error)}`)
-    preparing.value = false
-    return
-  }
-  if (disposed) return
-  const theme = spec?.theme ?? result.theme
-  const promptText = [
-    spec
-      ? `画布已按 AI 规划生成 ${spec.pages.length} 页，主题已应用。页面结构：\n${spec.pages
-          .map((page, index) => `${index + 1}. ${page.title}（${page.kind}）`)
-          .join('\n')}`
-      : '画布已根据问卷生成 8 页骨架（封面、目录、项目概况、目标与进展、关键里程碑、数据与增长、风险与下一步、结尾），主题已应用。',
-    spec?.pages.some((page) => page.imageSrc)
-      ? '封面/正文页已自动配图，署名写在页面备注；不要删除、替换或新增图片，只打磨文字。'
-      : '',
-    `主题：${result.topic}`,
-    `项目类型：${result.projectType}`,
-    `汇报对象：${result.audience}`,
-    `重点内容：${result.focus.join('、')}`,
-    `风格：${theme.name}（背景 ${theme.background}，主色 ${theme.accent}，文字 ${theme.text}）。`,
-    ...(result.clarifications.length > 0
-      ? [
-          '需求确认：',
-          ...result.clarifications.map((item) => `- ${item.question}：${item.answer.join('、')}`),
-        ]
-      : []),
-    originalRequest && originalRequest !== result.topic
-      ? `原始需求：${originalRequest.slice(0, 500)}`
-      : '',
-    spec
-      ? '请先调用 slide_get 读取现有页面，然后用 set_slide_text / set_slide_element 打磨标题与要点文案；保持现有页数与版式，不要新增或删除页面。'
-      : '请先调用 slide_get 读取现有页面，然后逐页用 set_slide_text / set_slide_element 补全真实文字与要点；不要重复生成已经存在的页面，需要时最多补充 1–2 页。',
-    '每页标题不超过 18 字，正文要点 3–5 条；数据不确定时使用示例数据并注明“示例”，不要编造精确数字。',
-  ]
-    .filter((line) => line !== '')
-    .join('\n')
-  // 问卷生成的编排 prompt 属于内部指令：不插入用户气泡
-  try {
-    if (isDesktop.value) {
-      if (await send(promptText, null, sources.value)) sources.value = []
-      else if (!canContinue.value && !prompt.value) prompt.value = `请根据参考资料完善现有演示：${result.topic}`
-    }
-  } finally {
-    preparing.value = false
-  }
-}
-
 defineExpose({ sendSelectionEdit, runSheetAction, runSlideAction, focusPrompt })
 
 watch(
-  messages,
+  [messages, live, () => creation.stage, () => creation.progress, () => samples.value.length, creationError],
   async () => {
     await nextTick()
     const el = scrollEl.value
@@ -649,7 +517,7 @@ watch(
       <button
         class="flex h-[26px] w-[26px] shrink-0 cursor-pointer items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-surface-hover hover:text-neutral-900"
         title="撤销 AI 修改"
-        :disabled="busy"
+        :disabled="busy || creatingDeck"
         @click="undoLast"
       >
         <Undo2 class="h-4 w-4" />
@@ -675,26 +543,8 @@ watch(
       <!-- 工作中：顶部流光条，面板收起/展开都能看到状态点脉冲 -->
       <div v-if="status === 'generating'" class="generating-bar" aria-hidden="true" />
 
-    <div ref="scrollEl" class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4" :class="wizardOpen ? 'py-4' : 'py-8'">
-      <SlideWizard
-        v-if="mode === 'slide' && wizardOpen"
-        :topic="wizardTopic"
-        :questions="clarifyQuestions"
-        :loading="clarifyLoading"
-        @cancel="cancelWizard"
-        @submit="submitWizard"
-      />
-
-      <div
-        v-if="planningLabel"
-        class="flex items-center gap-2 rounded-lg border border-line bg-surface-panel px-3 py-2.5 text-caption text-neutral-600"
-      >
-        <LoaderCircle class="h-3.5 w-3.5 animate-spin" />
-        {{ planningLabel }}（失败会自动回退）
-      </div>
-
-      <!-- 文档 / 表格 / 演示空态：仿 GenOffice 的「让 AI 帮你…」 -->
-      <div v-if="messages.length === 0 && !wizardOpen && !planningLabel" class="mt-9 px-2.5 text-center">
+    <div ref="scrollEl" class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-5">
+      <div v-if="messages.length === 0 && !creationVisible" class="mt-9 px-2.5 text-center">
         <h2 class="mb-2 text-[15px] font-semibold text-neutral-900">{{ emptyTitle }}</h2>
         <p class="whitespace-pre-line text-caption leading-relaxed text-neutral-500">
           {{ emptyDescription }}
@@ -858,7 +708,22 @@ watch(
         <span>正在工作</span>
       </div>
 
-      <div v-if="messages.length > 0">
+      <SlideCreationCard
+        v-if="creationVisible"
+        :key="creation.runId"
+        :spec="live ?? creation.spec"
+        :stage="creation.stage"
+        :busy="creating || agentBusy"
+        :progress="creation.progress"
+        :batch="creation.batch"
+        @batch="creation.batch = $event"
+        :note="creation.note"
+        :samples="samples"
+        :error="creationError"
+        @action="creationAction"
+      />
+
+      <div v-if="messages.length > 0 && !creatingDeck">
         <p class="text-caption font-medium text-neutral-500">快捷指令</p>
         <div class="mt-2 flex flex-wrap gap-1.5">
           <button
@@ -918,7 +783,7 @@ watch(
               block
               :model-value="override ?? ''"
               :options="engineSelectOptions"
-              :disabled="busy"
+              :disabled="busy || creatingDeck"
               aria-label="当前文件 Agent"
               @update:model-value="onEnginePick"
             />
@@ -931,10 +796,10 @@ watch(
             @insert="insertVoice"
           />
           <button
-            v-if="selectionPending || status === 'generating'"
+            v-if="creating || selectionPending || status === 'generating'"
             class="stop-button ml-auto flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-[35%] text-white"
             title="暂停生成"
-            @click="stop"
+            @click="creating ? creationAction('pause') : stop()"
           >
             <span class="block h-3 w-3 rounded-[2px] bg-white" />
           </button>

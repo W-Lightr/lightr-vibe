@@ -1,0 +1,3 @@
+{"file":".trellis/spec/frontend/quality-guidelines.md","reason":"Review quality-guidelines for slide authoring and editor integration"}
+{"file":".trellis/spec/frontend/type-safety.md","reason":"Review type-safety for slide authoring and editor integration"}
+{"file":".trellis/tasks/12-26-ppt-agent-authoring/research/office-bridge.md","reason":"Review tauri-bridge for slide authoring and editor integration"}

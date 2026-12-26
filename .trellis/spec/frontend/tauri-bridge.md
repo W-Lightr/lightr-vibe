@@ -553,55 +553,35 @@ Document creation opens in its own Tauri window, mirroring the settings-window p
   新增 `SlideImageElement`（dataURL，可带 opacity）、`SlideShapeElement`
   （可带 opacity）与 `SlideTableElement`；旧草稿缺省白底、Arial、18pt。缩略图页码在卡片内部左下角，
   红框包住整张缩略图，活动页自动滚入可视区。
-- 生成前问卷：`SlideWizard.vue` 的问题**由 AI 按用户请求动态生成**：`slideClarify.ts`
-  用 `lightr_agent_complete` 分析第一条请求，输出 2–4 个取舍问题（受众 / 场景 /
-  重点 / 语气 / 时长，按需），每题 2–5 个选项、最多 1 题多选；等模型返回时卡片显示
-  「AI 正在分析你的需求」并禁用生成。解析失败/浏览器/未配置模型回退
-  `DEFAULT_CLARIFY_QUESTIONS`（场景/受众/重点 3 问）。主题输入框可编辑；
-  答案作为 `clarifications` 同时进入 DeckSpec 规划和 Agent prompt。
-  风格由 `slideTheme.ts` 单独选择：原有 4 套（商务深蓝/科技蓝/极简白/暖色活力）+
-  对齐 GenOffice Design 的 8 套（办公蓝/焦糖橙/靛蓝/森林绿/米色/玫瑰/石墨黑/午夜蓝），
-  向导里 6 列紧凑色卡展示。
-  提交时先应用主题到整份 deck，再让 `OfficeAiPanel` 发结构化 prompt；Agent 新增页
-  由 `applyThemeToRemote` 自动补主题背景/文字色。`theme` 随草稿保存，重开窗口后
-  新页仍沿用同一风格。
-- **首次发送需求确认（GenOffice Step 0 的 app 侧实现）**：演示面板第一次从输入框
-  发送时，不管发什么都**不直接发给 Agent**，而是把原文作为初始主题打开问卷卡，
-  主题输入框可编辑/修正；确认后生成 deck 并把 `slideIntakeDone` 置为 true，之后
-  的消息直接发给 Agent。取消问卷会把原文还原到输入框并视为主动跳过；从空态气泡
-  进入的问卷同样在提交后关闭拦截。空态气泡只把文案填进输入框，不直接打开问卷；
-  用户按发送后才进入确认。确认后**不插入用户气泡**，聊天直接从「工作了 X 秒」
-  过程区开始；完整的编排 prompt 只发给 Agent，不出现在对话里。
-  GenOffice 也是让模型动态提 2–4 个 trade-off 问题（audience / scenario / tone /
-  content focus）；我们同样由 AI 生成问题，但保留可编辑主题和默认问题兜底。
-- `deckTemplates.ts` 把问卷转成 `DeckSpec` → `SlidePage`：本地 8 页骨架（封面/
-  目录/项目概况/目标与进展/关键里程碑/数据与增长/风险/结尾），版式覆盖
-  cover / agenda / content / kpi / comparison / timeline / quote / section /
-  closing；KPI 按 2–4 张卡片自适应列宽，时间线 3–6 个节点（多节点缩字号），
-  空 columns/milestones 自动回退正文版式。封面标题会把「帮我做一份…」收成短标题。
-  正文有图时支持 4 种配图版式（`layout`）：text / image-right（右侧卡片）/
-  image-left（左侧卡片）/ image-full（右侧整栏大图，标题收窄到 500）；图片按版式
-  选择横竖比，image-full 偏竖图、侧卡偏方图。
-  `note` 只作为内部配图/图表建议，不再渲染成页面文字；封面/正文不再出现
-  「配图 / 图表区」「示例 / 待补充」「汇报人：待补充」这些脚手架。旧草稿加载时
-  会清掉这三类已知占位文本，避免 Agent 把它们当成正文。
-- **LLM 结构规划**：`deckPlan.ts` 用 `lightr_agent_complete` 一次性生成
-  `DeckSpec` JSON（`pages[{kind,title,points|cards|columns|milestones|quote...}]`），
-  `extractJsonObject` 容忍代码块/前后寒暄，`normalizeDeckPlan` 做别名归一
-  （toc→agenda、data→kpi、roadmap→timeline…）、条数上限、缺封面/结尾自动补齐、
-  不足 4 页或解析失败回退 `buildDeckSpec`。桌面端生成时左侧显示「正在规划
-  演示结构」；浏览器端/未配置模型直接走本地骨架并给出原因 toast。规划成功后
-  仍把页面清单交给 Agent 打磨文案，但要求保持页数与版式、不要新增/删除页面。
-  **Style JSON**：同一次输出还要求 `style.colors`（background/text/accent/surface/
-  muted，必须是 #RRGGBB）和可选 `style.fonts`（title/body，白名单字体）。合并时以
-  用户选的主题为底，AI 只覆盖给出的色值，并自动兜底：文字对比度 < 3.2 时改黑/白、
-  surface 与背景太近时自动提亮/压暗；字体写成 `titleFont`/`bodyFont`，模板把默认
-  Arial 按字号换成标题/正文栈（`slideFontStack`），pptx 导出用 `slideFontFace` 取
-  单一家族名。带 Style 后输出变长，规划 `maxTokens` 提到 6000。
-  规划还支持 `table` / `chart` / `smartart` 三类结构页：table 为 2–6 列 × 2–6 行
-  字符串表格，chart 为 bar/line/pie + 1–3 系列 × 3–6 分类，smartart 为
-  process/cycle/hierarchy/list + 2–6 个节点；模板分别渲染成 `SlideTableElement` /
-  `SlideChartElement` / `SlideSmartArtElement`，数据不确定时 note 标「示例数据」。
+#### Conversational slide creation
+
+- `OfficeAiPanel` receives `commitPage(page, index, runId, expected?, theme?)` from
+  `SlideEditor`. Only the built-in desktop agent can start a deck. Existing slide edits
+  continue through ACP. Keep the canvas mounted throughout planning. Render outline,
+  template, sample and progress controls in `SlideCreationCard` inside the chat.
+- `useSlideCreation` owns the active stage. A planning reply is either a question
+  or an ordered page list. A 1-based `reuse` entry must reference a unique existing
+  page. Only apply the new outline when all items validate. A late completion after
+  abort must never commit. Failed requests retain the last complete outline.
+- Require outline confirmation before template selection. Derive choices from
+  `templateChoices(spec, batch)` for both the chat ordinal and the displayed buttons.
+  Preview and generation share `buildDesignedDeck`. Sample pages stay in memory
+  until generation starts. The text completion API does not inspect screenshots.
+- `slideCreationKey(resourceId)` stores the conversation and progress. The slide
+  draft owns page data and generation metadata (runId and ordered pageIds).
+  A restored generating run starts paused. A retried page with matching run and
+  ID must preserve user edits. Reject unexpected document, order or count changes.
+  Clear both keys when discarding the draft. Imported files require explicit export.
+- `slide_deck_update` accepts optional `expectedSlides`. Omit for ordinary sync.
+  For generation compare against the Rust snapshot under lock, validate a single
+  page change, then push undo history. A mismatch fails without advancing progress.
+  Preserve nonempty drafts in recent files before starting. Flush pending edits
+  before undo and reject undo if it would overwrite subsequent manual changes.
+- Run `node tests/slideCreationBrowser.mjs <vite-port>`, `node --test tests/slideQc.test.mjs`
+  and `cargo test --manifest-path src-tauri/Cargo.toml slide --lib`. The browser
+  harness mounts the panel and editor with mocked model replies and Tauri IPC. Test real desktop IPC
+  separately, including switching documents and editing during generation.
+
 - **排版自检（QC）**：`slideQc.ts` 在生成后跑一遍：形状/图片拉回画布、文本宽度不
   超右边界、按「同列下一个元素之前 / 页面底部」的可用高度逐级缩字号（最小 11px）、
   文本重叠超过 22% 时继续缩下方文本；≥80px 或单标点的大字视为装饰直接跳过。
@@ -612,11 +592,8 @@ Document creation opens in its own Tauri window, mirroring the settings-window p
   `image_search.rs` 先试 Openverse（匿名 CC 图库），不可达/空结果时回退
   Wikimedia Commons，结果与图片都本地缓存。下载只允许 http(s)、拒绝内网地址
   （SSRF），限 8MB，统一压到 1280px / JPEG 82 后转 dataURL；作者/来源/授权
-  写进 `SlideSpec.imageCredit` → 页面小字署名 + 演讲者备注。向导里「自动搜索配图」
-  可关闭；检索失败不阻断生成，保留原占位排版。功能区「AI 配图」用一次性补全把
-  当前页标题/要点转成英文关键词，为当前页插入一张图（可再拖动/替换/删除）。
-- 提交后先落页面并 `updateSlideDeck`，再让 Agent `set_slide_text` 补全，
-  避免重复 add_slide。
+  写进 `SlideSpec.imageCredit` → 页面小字署名 + 演讲者备注。对话中单独发送「联网配图」开启检索，关闭后不再检索。
+  检索失败时按无图版式排版。功能区「AI 配图」保留当前页的独立入口。
 - 演讲者备注在画布下方编辑，随草稿保存；pptx 导出写 `slide.addNotes()`，并导出
   背景色、字体、粗斜体下划线、对齐、图片与矩形/椭圆/直线形状。`SlideShow.vue`
   提供黑底全屏放映，方向键/空格翻页、Esc 退出。状态栏显示页码、备注开关、放映、
@@ -624,14 +601,6 @@ Document creation opens in its own Tauri window, mirroring the settings-window p
   锚定滚动，阻止 WebView 默认缩放）。
 - 设计页背景预设：深色背景自动把当前页文字改为浅色；切回浅色时只把浅色文字改回
   深色，保留用户自定义颜色。
-- GenOffice 生成管线研究见 `.trellis/research/genoffice-slides-pipeline.md`：
-  问卷 → Style Skill(JSON) → Outline → Page Spec(shape/text/image/table/chart) →
-  自动图片搜索/生成 → 布局 QC。当前 Lightr 已复刻问卷/主题/LLM DeckSpec/
-  9 种本地版式/公共图库配图/图片形状编辑/导航，尚无图片生成、表格/图表/
-  SmartArt/媒体与布局 QC。
-- 未实现：切换 / 动画 / 审阅（core 模型没有对应能力）、表格/图表/SmartArt/视频/音频；
-  不摆假标签。
-
 ### Office 文件导入与导出
 
 - 首页、加号菜单、Ctrl+O 和三个编辑器的「文件」菜单共用 `services/openOfficeFile.ts`。
@@ -2451,7 +2420,7 @@ goose 只扫描 `<GOOSE_PATH_ROOT>/config/skills` 等固定根。设置页展示
   `<base>/v1/chat/completions`，`anthropic`·`claude` 走 `<base>/v1/messages`
   （`x-api-key` + `anthropic-version`）。返回 `{ text, model, provider }`；未配置模型、
   HTTP 非 2xx、无 `choices[0].message.content`（或 Anthropic 的 text block）都返回
-  可展示错误。Office 的演示结构规划（`deckPlan.ts`）用它，失败/浏览器端回退本地模板。
+  可展示错误。演示大纲（`slidePlanner.ts`）用它，失败时保留草稿并允许重试。
 - `image_search(query, count?)` / `image_fetch(url)`（`image_search.rs`）：公共图库
   检索（Openverse → Wikimedia 兜底）与图片下载，返回统一 `ImageHit` / dataURL；
   拒绝内网地址、限制 8MB、压到 1280px。详见 PPT「公共图库配图」。

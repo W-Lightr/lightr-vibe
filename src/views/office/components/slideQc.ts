@@ -1,6 +1,7 @@
 // 生成后排版自检：把出界/溢出的文本和素材拉回画布，必要时缩字号。
 // 浏览器里用 canvas 实测换行高度；Node/无 DOM 时按字符数粗估。
 import type { SlidePage, SlideTextElement } from '../../../types/office'
+import { orderedAssets } from './slideAssets.ts'
 
 const CANVAS_WIDTH = 960
 const CANVAS_HEIGHT = 540
@@ -63,8 +64,52 @@ export function measureTextHeight(element: SlideTextElement): number {
   return Math.max(fontSize * 1.2, lines * fontSize * 1.22)
 }
 
-function boxRect(element: SlideTextElement): { x: number; y: number; w: number; h: number } {
-  return { x: element.x, y: element.y, w: element.width, h: measureTextHeight(element) }
+function boxRect(element: SlideTextElement, measure: typeof measureTextHeight) {
+  return { x: element.x, y: element.y, w: element.width, h: measure(element) }
+}
+
+/** 只检查确定的纯色底。图片和半透明叠层交给视觉审查，避免错误换色。 */
+function luminance(hex: string): number | undefined {
+  if (!/^#[\da-f]{6}$/i.test(hex)) return undefined
+  const channels = [1, 3, 5].map(index => {
+    const c = parseInt(hex.slice(index, index + 2), 16) / 255
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+  })
+  return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722
+}
+
+function inspectReadability(page: SlidePage, measure: typeof measureTextHeight, issues: string[]): number {
+  const layers = orderedAssets(page)
+  let fixed = 0
+  for (const element of page.elements) {
+    if (!element.text.trim() || isDecorativeText(element)) continue
+    const rect = boxRect(element, measure)
+    const label = `${page.title}：「${element.text.slice(0, 12)}」`
+    let background: string | undefined = page.background ?? '#ffffff'
+    for (const { kind, item } of layers) {
+      const overlap = overlapRatio(rect, { x: item.x, y: item.y, w: item.width, h: item.height })
+      if (overlap <= MAX_OVERLAP_RATIO) continue
+      if (kind === 'table' || kind === 'chart' || kind === 'smartart') {
+        issues.push(`${label}可能遮挡图表或表格`)
+      }
+      if ('kind' in item && item.kind === 'line') continue
+      const covers = item.x <= rect.x && item.y <= rect.y &&
+        item.x + item.width >= rect.x + rect.w && item.y + item.height >= rect.y + rect.h
+      background = covers && 'kind' in item && (item.kind === 'rect' || item.kind === 'roundRect') &&
+        (item.opacity ?? 1) === 1 ? item.fill : undefined
+    }
+    const bg = background && luminance(background)
+    const fg = luminance(element.fill)
+    if (typeof bg !== 'number' || fg === undefined) continue
+    const ratio = (Math.max(bg, fg) + 0.05) / (Math.min(bg, fg) + 0.05)
+    if (ratio < 2) {
+      element.fill = bg > 0.179 ? '#000000' : '#ffffff'
+      fixed++
+    } else if (ratio < (element.fontSize >= 24 ? 3 : 4.5)) {
+      issues.push(`${label}文字对比度偏低`)
+    }
+  }
+  return fixed
 }
 
 function overlapRatio(
@@ -123,6 +168,7 @@ function clampBox(box: { x: number; y: number; width: number; height: number }, 
   if (box.y + box.height > CANVAS_HEIGHT) {
     const room = CANVAS_HEIGHT - box.y
     if (allowZeroHeight) {
+      box.y = Math.min(box.y, CANVAS_HEIGHT)
       box.height = Math.max(0, room)
     } else if (room >= 20) {
       box.height = room
@@ -184,6 +230,11 @@ export function qcSlidePages(
         element.y = PAGE_PAD
         fixes += 1
       }
+      const maxY = CANVAS_HEIGHT - PAGE_PAD - Math.min(24, measure(element))
+      if (element.y > maxY) {
+        element.y = maxY
+        fixes += 1
+      }
     }
 
     // 逐段缩字号，避免正文/标题压住后面的元素或页面底部
@@ -209,7 +260,7 @@ export function qcSlidePages(
         if (isDecorativeText(upper) || isDecorativeText(lower)) continue
         let guard = 0
         while (
-          overlapRatio(boxRect(upper), boxRect(lower)) > MAX_OVERLAP_RATIO &&
+          overlapRatio(boxRect(upper, measure), boxRect(lower, measure)) > MAX_OVERLAP_RATIO &&
           lower.fontSize > MIN_FONT_SIZE &&
           guard < 40
         ) {
@@ -217,11 +268,12 @@ export function qcSlidePages(
           fixes += 1
           guard += 1
         }
-        if (overlapRatio(boxRect(upper), boxRect(lower)) > MAX_OVERLAP_RATIO) {
+        if (overlapRatio(boxRect(upper, measure), boxRect(lower, measure)) > MAX_OVERLAP_RATIO) {
           issues.push(`${page.title}：文本重叠「${upper.text.slice(0, 10)} / ${lower.text.slice(0, 10)}」`)
         }
       }
     }
+    fixes += inspectReadability(page, measure, issues)
   }
 
   return { pages, fixes, issues }

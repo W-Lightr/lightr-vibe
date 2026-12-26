@@ -56,7 +56,12 @@ export function writeWordDraft(id: string, value: string): void {
   localStorage.setItem(officeDraftKey('doc', id), value)
 }
 
+export function slideCreationKey(resourceId: string): string {
+  return 'office:slide-creation:v1:' + resourceId
+}
+
 export function discardOfficeDraft(kind: OfficeMode, id: string): void {
+  if (kind === 'slide') localStorage.removeItem(slideCreationKey('office-slide-' + id))
   localStorage.removeItem(officeDraftKey(kind, id))
 }
 

@@ -16,6 +16,7 @@ import { createId } from '../../../utils/id'
 import {
   onSlideDeckUpdated,
   registerSlideDeck,
+  undoSlideDeck,
   updateSlideDeck,
 } from '../../../services/officeService'
 import { saveBlob } from '../../../services/fileSave'
@@ -35,9 +36,6 @@ import SlideChart from './SlideChart.vue'
 import SlideChartEditor from './SlideChartEditor.vue'
 import SlideSmartArt from './SlideSmartArt.vue'
 import SlideSmartArtEditor from './SlideSmartArtEditor.vue'
-import type { SlideWizardResult } from './SlideWizard.vue'
-import { buildDeckFromBrief, buildDeckFromSpec, type DeckSpec } from './deckTemplates'
-import { qcSlidePages } from './slideQc'
 import { imageCreditOf, pickBestImage, suggestImageQuery } from './deckImages'
 import { CHART_PALETTE } from './chartModel'
 import { smartartLayout } from './smartartModel'
@@ -59,6 +57,7 @@ interface SlideDeckDraft {
   activeSlideId: string
   updatedAt: number
   theme?: SlideTheme | null
+  generation?: { runId: string; pageIds: string[] }
 }
 
 interface SlideAiPanelExpose {
@@ -91,17 +90,18 @@ function loadDeckDraft(): SlideDeckDraft | null {
   }
 }
 
-function persistDeckDraft(nextSlides: SlidePage[], nextActiveId: string): boolean {
-  if (props.initialImport) return false
+function persistDeckDraft(nextSlides: SlidePage[], nextActiveId: string, backupId?: string): boolean {
+  if (!backupId && props.initialImport) return false
   try {
     localStorage.setItem(
-      DECK_DRAFT_KEY,
+      backupId ? officeDraftKey('slide', backupId) : DECK_DRAFT_KEY,
       JSON.stringify({
         version: 1,
         slides: nextSlides,
         activeSlideId: nextActiveId,
         updatedAt: Date.now(),
         theme: deckTheme.value,
+        generation: backupId ? undefined : generation,
       } satisfies SlideDeckDraft),
     )
     return true
@@ -211,6 +211,16 @@ function init(): void {
 }
 
 init()
+function titleSnapshot(title: SlideTextElement): string {
+  return JSON.stringify({ ...title, id: '' })
+}
+const initialTitle = titleSnapshot(slides.value[0].elements[0])
+const hasContent = computed(() => {
+  const page = slides.value[0]
+  if (props.initialImport || slides.value.length !== 1 || page.notes || orderedAssets(page).length) return true
+  if (page.background !== '#ffffff' || page.title !== '幻灯片 1') return true
+  return page.elements.length > 1 || (page.elements.length === 1 && titleSnapshot(page.elements[0]) !== initialTitle)
+})
 
 /** 旧版本模板曾把「配图 / 图表区」等脚手架当正文渲染；加载时清掉，避免 Agent 误读 */
 const SCAFFOLD_TEXTS = new Set([
@@ -227,6 +237,7 @@ function stripScaffoldTexts(pages: SlidePage[]): void {
 
 // 恢复上次的 deck：离开首页再回来、或重开窗口都不丢内容
 const restoredDeck = props.initialImport ? null : loadDeckDraft()
+let generation = restoredDeck?.generation
 if (restoredDeck) {
   stripScaffoldTexts(restoredDeck.slides)
   slides.value = restoredDeck.slides
@@ -704,6 +715,7 @@ function saveNow(exported = false): boolean | Promise<boolean> {
 defineExpose({ saveNow, hasChanges: () => props.initialImport ? !!fileBaseline && fileBaseline !== fileSnapshot() : !!syncTimer })
 
 function syncDeck(): void {
+  syncTimer = null
   void updateSlideDeck(DECK_ID, slides.value, activeSlideId.value).catch(() => undefined)
   persistDeckDraft(slides.value, activeSlideId.value)
   if (!props.initialImport) touchRecent('slide', DECK_TITLE, props.docId)
@@ -714,6 +726,28 @@ function scheduleSync(): void {
   syncTimer = setTimeout(syncDeck, 400)
 }
 
+function isEditingPage(): boolean {
+  return !!(editingId.value || editingTableId.value || editingChartId.value || editingSmartArtId.value)
+}
+
+/** 撤销以主进程的页面为基准，必须先把防抖窗口里的手工编辑同步过去。 */
+async function undoPages(): Promise<void> {
+  if (disposed || !props.active || isEditingPage()) throw new Error('请先完成当前编辑再撤销')
+  const before = fileSnapshot()
+  if (syncTimer) {
+    clearTimeout(syncTimer)
+    syncTimer = null
+  }
+  if (!props.initialImport && !persistDeckDraft(slides.value, activeSlideId.value)) {
+    throw new Error('无法保存当前编辑，未撤销')
+  }
+  await updateSlideDeck(DECK_ID, slides.value, activeSlideId.value)
+  if (disposed || !props.active || isEditingPage() || before !== fileSnapshot()) {
+    throw new Error('页面已改变，请核对后重试')
+  }
+  await undoSlideDeck(DECK_ID)
+}
+
 function applyRemoteDeck(snapshot: SlideDeckSnapshot): void {
   if (snapshot.deckId !== DECK_ID) return
   if (
@@ -722,19 +756,33 @@ function applyRemoteDeck(snapshot: SlideDeckSnapshot): void {
   ) {
     return
   }
+  const knownIds = new Set(slides.value.map(page => page.id))
+  if (!generation || snapshot.slides.some(page => generation?.pageIds.includes(page.id))) {
+    applyThemeToRemote(snapshot.slides.filter(page => !knownIds.has(page.id)))
+  } else {
+    // 撤销第一张生成页会恢复原稿；保留原稿自身的配色。
+    generation = undefined
+    deckTheme.value = null
+  }
   slides.value = snapshot.slides
   activeSlideId.value = snapshot.activeSlideId
   selectedId.value = null
   selectedImageId.value = null
   selectedShapeId.value = null
   editingId.value = null
-  applyThemeToRemote(slides.value)
   ensureSlideImages(snapshot.slides)
   persistDeckDraft(snapshot.slides, snapshot.activeSlideId)
   if (!props.initialImport) touchRecent('slide', DECK_TITLE, props.docId)
 }
 
-watch([slides, activeSlideId], scheduleSync, { deep: true })
+let acknowledged: string | undefined
+watch([slides, activeSlideId], () => {
+  // 已收到原生回执并同步草稿，避免防抖重复同步把后台标签切为活动文稿。
+  const saved = acknowledged
+  acknowledged = undefined
+  if (saved !== undefined && saved === fileSnapshot()) return
+  scheduleSync()
+}, { deep: true })
 
 watch([activeSlideId, () => slides.value.length], async () => {
   await nextTick()
@@ -1416,15 +1464,6 @@ function applyBackground(color: string, all: boolean): void {
   }
 }
 
-/** 向导选择的主题：覆盖当前 deck，后续 Agent 生成的新页也按这个主题补齐 */
-function applyDeckTheme(theme: SlideTheme): void {
-  deckTheme.value = theme
-  for (const slide of slides.value) {
-    slide.background = theme.background
-    slide.elements.forEach((element) => (element.fill = theme.text))
-  }
-}
-
 function applyThemeToRemote(list: SlidePage[]): void {
   const theme = deckTheme.value
   if (!theme) return
@@ -1444,30 +1483,74 @@ function applyThemeToRemote(list: SlidePage[]): void {
   }
 }
 
-/** 问卷提交后：优先用 LLM 规划的 DeckSpec，失败时用本地模板骨架，再让 Agent 补全文案 */
-async function generateDeckFromWizard(
-  result: SlideWizardResult,
-  spec?: DeckSpec | null,
+/** 一个生成页对应一次提交。重试按持久化的运行及页面标识去重，不覆盖手工修改。 */
+async function commitPage(
+  page: SlidePage,
+  index: number,
+  runId: string,
+  expected?: SlidePage,
+  theme?: SlideTheme,
 ): Promise<void> {
-  const theme = spec?.theme ?? result.theme
-  applyDeckTheme(theme)
-  const built = spec ? buildDeckFromSpec(spec) : buildDeckFromBrief(result)
-  const qc = qcSlidePages(built)
-  const pages = qc.pages
-  const first = pages[0]
-  slides.value = pages
-  activeSlideId.value = first?.id ?? ''
-  selectedId.value = null
-  selectedImageId.value = null
-  selectedShapeId.value = null
-  editingId.value = null
-  ensureSlideImages(pages)
-  if (first) {
-    await updateSlideDeck(DECK_ID, pages, first.id).catch(() => undefined)
-    persistDeckDraft(pages, first.id)
-    if (!props.initialImport) touchRecent('slide', DECK_TITLE, props.docId)
+  if (disposed || !props.active) throw new Error('请回到生成中的演示文稿再继续')
+  if (isEditingPage()) {
+    throw new Error('请完成当前编辑后继续生成')
   }
-  if (qc.fixes > 0) toast.info(`已自动修正 ${qc.fixes} 处排版`)
+  if (!runId || !page.id || !Number.isInteger(index) || index < 0) throw new Error('生成页标识无效')
+  const current = slides.value
+  const starting = generation?.runId !== runId
+  if (starting) {
+    if (index !== 0 || expected) throw new Error('草稿与生成进度不一致，请重新核对')
+    if (hasContent.value) {
+      const backup = createId('slide')
+      if (!persistDeckDraft(current, activeSlideId.value, backup) ||
+        !touchRecent('slide', `${DECK_TITLE}（生成前副本）`, backup, true)) {
+        throw new Error('无法保存原稿副本，已停止生成。请检查本地空间')
+      }
+      toast.info('已在最近文件中保留生成前副本')
+    }
+  } else {
+    if (generation?.pageIds.length !== current.length ||
+      generation.pageIds.some((id, i) => id !== current[i].id)) {
+      throw new Error('页面顺序或数量已改变，已保留当前编辑')
+    }
+    if (current[index]?.id === page.id && !expected) {
+      if (!props.initialImport && !persistDeckDraft(current, activeSlideId.value)) {
+        throw new Error('草稿写入失败，请检查本地空间')
+      }
+      return
+    }
+    if (expected ? (expected.id !== page.id || JSON.stringify(current[index]) !== JSON.stringify(expected))
+      : (index !== current.length || current.some(item => item.id === page.id))) {
+      throw new Error('目标页面已改变，已保留手工修改')
+    }
+  }
+  const pages = starting ? [] : current.slice()
+  pages[index] = JSON.parse(JSON.stringify(page)) as SlidePage
+  const before = fileSnapshot()
+  const submitted = JSON.stringify(pages)
+  if (syncTimer) {
+    clearTimeout(syncTimer)
+    syncTimer = null
+    await updateSlideDeck(DECK_ID, current, activeSlideId.value)
+  }
+  if (disposed || !props.active || before !== fileSnapshot()) throw new Error('画布已改变，请核对后重试')
+  await updateSlideDeck(DECK_ID, pages, page.id, current)
+  if (disposed || before !== fileSnapshot() || isEditingPage()) {
+    if (!disposed) scheduleSync()
+    throw new Error('提交期间画布已改变，请核对后重试')
+  }
+  generation = { runId, pageIds: pages.map(item => item.id) }
+  if (starting) deckTheme.value = theme ?? null
+  acknowledged = submitted
+  slides.value = pages
+  selectSlide(page.id)
+  selectedTableId.value = selectedChartId.value = selectedSmartArtId.value = null
+  ensureSlideImages([page])
+  if (!props.initialImport) {
+    if (!persistDeckDraft(pages, page.id)) throw new Error('草稿写入失败，请检查本地空间')
+    touchRecent('slide', DECK_TITLE, props.docId)
+  }
+  await nextTick()
 }
 
 function startShow(from: 'current' | 'first'): void {
@@ -1524,8 +1607,8 @@ async function exportPptx(): Promise<boolean> {
             slide.addShape(type, {
               ...box,
               fill: {
-                color: shape.fill.replace('#', ''),
-                transparency: Math.round((1 - (shape.opacity ?? 1)) * 100),
+                color: shape.fill === 'transparent' ? 'FFFFFF' : shape.fill.replace('#', ''),
+                transparency: shape.fill === 'transparent' ? 100 : Math.round((1 - (shape.opacity ?? 1)) * 100),
               },
               line: shape.stroke
                 ? { color: shape.stroke.replace('#', ''), width: shape.strokeWidth ?? 1 }
@@ -1738,7 +1821,7 @@ async function exportPptx(): Promise<boolean> {
     />
 
     <div class="flex min-h-0 flex-1">
-      <OfficeAiPanel ref="aiPanelRef" :active="active" :resource-id="DECK_ID" mode="slide" side="left" :slide-deck-handler="generateDeckFromWizard" />
+      <OfficeAiPanel ref="aiPanelRef" :active="active" :resource-id="DECK_ID" mode="slide" side="left" :commit-page="commitPage" :has-content="hasContent" :undo-pages="undoPages" />
 
       <div class="flex min-h-0 min-w-0 flex-1 flex-col">
         <div class="flex min-h-0 flex-1">

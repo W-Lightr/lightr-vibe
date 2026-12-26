@@ -86,9 +86,10 @@ export async function updateSlideDeck(
   deckId: string,
   slides: SlidePage[],
   activeSlideId: string,
+  expectedSlides?: SlidePage[],
 ): Promise<void> {
   if (!isTauri()) return
-  await invoke('slide_deck_update', { deckId, slides, activeSlideId })
+  await invoke('slide_deck_update', { deckId, slides, activeSlideId, expectedSlides })
 }
 
 /** 是否已有活动幻灯片 deck（发送前门禁） */

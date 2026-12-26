@@ -1828,8 +1828,43 @@ pub fn slide_deck_update(
     deck_id: String,
     slides: Value,
     active_slide_id: String,
+    expected_slides: Option<Value>,
 ) -> Result<SlideDeckState, String> {
-    slide_deck_register(deck_id, slides, active_slide_id)
+    let Some(expected) = expected_slides else {
+        return slide_deck_register(deck_id, slides, active_slide_id);
+    };
+    // 逐页创作与普通同步分开。版本比较、入撤销栈与换页在同一把锁内完成。
+    let mut map = slide_decks()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let state = map.get_mut(&deck_id).ok_or("演示文稿已关闭")?;
+    if slides == state.slides {
+        return Ok(state.clone());
+    }
+    if state.slides != expected {
+        return Err("画布已变更，请核对后重试".into());
+    }
+    let pages = slides.as_array().ok_or("页面格式错误")?;
+    let index = pages
+        .iter()
+        .position(|page| page["id"] == active_slide_id)
+        .ok_or("缺少生成页")?;
+    let before = expected.as_array().ok_or("缺少原始页面")?;
+    let append = index == before.len() && pages.len() == index + 1 && &pages[..index] == before;
+    let replace = pages.len() == before.len()
+        && before[index]["id"] == active_slide_id
+        && pages[..index] == before[..index]
+        && pages[index + 1..] == before[index + 1..];
+    if !(append || replace || pages.len() == 1) || !pages[index]["elements"].is_array() {
+        return Err("每次只能提交一张生成页".into());
+    }
+    let mut undo = serde_json::to_value(&*state).map_err(|error| error.to_string())?;
+    undo["generatedPage"] = pages[index].clone();
+    push_history(history_key("slide", &deck_id), undo);
+    state.slides = slides;
+    state.active_slide_id = active_slide_id;
+    state.updated_at = now_ms();
+    Ok(state.clone())
 }
 
 #[tauri::command]
@@ -1958,17 +1993,39 @@ pub fn slide_deck_undo(app: AppHandle, deck_id: Option<String>) -> Result<SlideD
     let deck_id = deck_id
         .or_else(active_slide_deck_id)
         .ok_or_else(|| "没有打开的演示文稿".to_string())?;
-    let value = pop_history(&history_key("slide", &deck_id))
-        .ok_or_else(|| "没有可撤销的 AI 修改".to_string())?;
-    let mut state: SlideDeckState =
-        serde_json::from_value(value).map_err(|error| error.to_string())?;
-    state.updated_at = now_ms();
-    {
+    let state = {
         let mut map = slide_decks()
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let current = map.get(&deck_id).ok_or("演示文稿已关闭")?;
+        let key = history_key("slide", &deck_id);
+        let value = pop_history(&key).ok_or("没有可撤销的 AI 修改")?;
+        let mut state: SlideDeckState =
+            serde_json::from_value(value.clone()).map_err(|error| error.to_string())?;
+        if let Some(generated) = value.get("generatedPage") {
+            let pages = current.slides.as_array().ok_or("页面格式错误")?;
+            let old = state.slides.as_array().ok_or("缺少原始页面")?;
+            let replace = old.iter().position(|page| page["id"] == generated["id"]);
+            let index = replace.unwrap_or_else(|| if pages.len() == 1 { 0 } else { old.len() });
+            if pages.get(index) != Some(generated)
+                || (replace.is_none() && pages.len() != index + 1)
+            {
+                push_history(key, value);
+                return Err("生成页已被修改或移动，未撤销以保留手工编辑".into());
+            }
+            // 仅撤销本页，保留用户在其他页面的手工编辑。
+            if replace.is_some() {
+                let mut restored = pages.clone();
+                restored[index] = old[index].clone();
+                state.slides = Value::Array(restored);
+            } else if index > 0 {
+                state.slides = Value::Array(pages[..index].to_vec());
+            }
+        }
+        state.updated_at = now_ms();
         map.insert(deck_id.clone(), state.clone());
-    }
+        state
+    };
     set_active_slide_deck(&deck_id);
     let _ = app.emit("office://slides", &state);
     Ok(state)
@@ -3870,6 +3927,21 @@ mod tests {
         ];
         apply_slide_ops(&mut state, &ops).expect("apply");
         assert_eq!(state.slides[0]["elements"][0]["text"], "新标题");
+    }
+
+    #[test]
+    fn slide_generation_checks_snapshot_and_deduplicates_history() {
+        let id = "test-slide-generation".to_owned();
+        let old = json!([{ "id": "old", "elements": [] }]);
+        let first = json!([{ "id": "new", "elements": [] }]);
+        slide_deck_register(id.clone(), old.clone(), "old".into()).unwrap();
+        for _ in 0..2 {
+            slide_deck_update(id.clone(), first.clone(), "new".into(), Some(old.clone())).unwrap();
+        }
+        assert!(slide_deck_update(id.clone(), old.clone(), "old".into(), Some(old.clone())).is_err());
+        let key = history_key("slide", &id);
+        assert_eq!(pop_history(&key).unwrap()["slides"], old);
+        assert!(pop_history(&key).is_none());
     }
 
     #[test]

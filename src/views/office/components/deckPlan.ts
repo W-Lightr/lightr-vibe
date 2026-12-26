@@ -527,15 +527,37 @@ export function normalizeDeckPlan(parsed: unknown, brief: DeckBrief): DeckSpec |
         : null
   if (!rawPages) return null
 
-  const pages: SlideSpec[] = []
   // 最多 12 页模型内容，留出自动补的封面/结尾，最终不超过 14 页
-  for (const raw of rawPages.slice(0, 12)) {
+  const pages = normalizeSlideItems(rawPages.slice(0, 12), brief)
+  if (pages.length < 4) return null
+  if (pages[0]?.kind !== 'cover') {
+    pages.unshift({ kind: 'cover', title: defaultTitle('cover', brief), subtitle: brief.projectType })
+  }
+  if (pages[pages.length - 1]?.kind !== 'closing') {
+    pages.push({ kind: 'closing', title: '谢谢观看', subtitle: '下一步：根据讨论补充数据与行动项' })
+  }
+  const style = normalizeStyle(object.style)
+  const theme = style ? mergeTheme(brief.theme, style) : brief.theme
+  return {
+    ...brief,
+    topic: brief.topic.trim() || '未命名演示',
+    pages,
+    theme,
+  }
+}
+
+/** 对话规划也复用字段检查，但不强制页数或自动增补封面、结尾。 */
+export function normalizeSlideItems(rawPages: unknown[], brief: DeckBrief): SlideSpec[] {
+  const pages: SlideSpec[] = []
+  for (const raw of rawPages) {
     if (!raw || typeof raw !== 'object') continue
     const record = raw as Record<string, unknown>
     const kindKey = asText(record.kind ?? record.type ?? record.layout, 24)
       .toLowerCase()
       .replace(/[\s_]+/g, '-')
-    const kind = KIND_ALIASES[kindKey] ?? inferKind(record)
+    const kind = Object.prototype.hasOwnProperty.call(KIND_ALIASES, kindKey)
+      ? KIND_ALIASES[kindKey]
+      : inferKind(record)
     if (!kind) continue
 
     const item: SlideSpec = { kind, title: asText(record.title ?? record.heading, 36) || defaultTitle(kind, brief) }
@@ -600,21 +622,7 @@ export function normalizeDeckPlan(parsed: unknown, brief: DeckBrief): DeckSpec |
     pages.push(item)
   }
 
-  if (pages.length < 4) return null
-  if (pages[0]?.kind !== 'cover') {
-    pages.unshift({ kind: 'cover', title: defaultTitle('cover', brief), subtitle: brief.projectType })
-  }
-  if (pages[pages.length - 1]?.kind !== 'closing') {
-    pages.push({ kind: 'closing', title: '谢谢观看', subtitle: '下一步：根据讨论补充数据与行动项' })
-  }
-  const style = normalizeStyle(object.style)
-  const theme = style ? mergeTheme(brief.theme, style) : brief.theme
-  return {
-    ...brief,
-    topic: brief.topic.trim() || '未命名演示',
-    pages,
-    theme,
-  }
+  return pages
 }
 
 /** 生成结构：优先 LLM，失败回退 buildDeckSpec；两个分支都返回可渲染的 DeckSpec。 */

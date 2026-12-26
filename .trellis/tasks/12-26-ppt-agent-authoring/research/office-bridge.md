@@ -1,0 +1,1 @@
+实施和检查前按标题查阅 .trellis/spec/frontend/tauri-bridge.md 对应章节。独立 Office 窗口与草稿持久化（321–359），演示编辑页与 PPT 功能区（515 起），Office 文件导入与导出（635 起），Binary export（677 起）。行号随规范变动，以标题为准。
