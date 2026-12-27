@@ -564,12 +564,43 @@ Document creation opens in its own Tauri window, mirroring the settings-window p
   from `submit` so ACP direct editing still handles them.
 - `useSlideCreation` persists a `DraftOperation` (`kind`, `mode` `create|append|insert|replace`,
   `operationId`, `targetPageIds`, `expectedPages`, `plannedPageIds`, `committedPageIds`)
-  under `slideCreationKey(resourceId)` and keeps target page stable IDs on `replace`.
-  Continuation/insert/redesign display ONLY new/target outline pages (`selectAdditionalRawPages`
-  filters `reuse`), then after confirm reuse the confirmed theme/style into `preview`
-  (still offering `更换模板` back to `template`). New decks confirm outline → `templateChoices`
-  cards (carrying `data-layout-ref`/`data-template-sha256`) → `preview` → `generate` → rule review → `done`.
+  and `mediaConfirmed` (default `false`; explicit image-source confirmation flag) under
+  `slideCreationKey(resourceId)` and keeps target page stable IDs on `replace`.
   Never `structuredClone` reactive Vue proxies from `slides.value`; use JSON deep clones.
+- Mandatory independent image-source step (`stage: 'imagesource'`, `data-image-source-step`):
+  after ANY template selection (card click or text name/ordinal/custom color/`直接生成` in
+  `template`), flow MUST go `template` → `imagesource` → (`确认继续` or explicit text reply) → `preview`
+  → `generate` → rule review → `done`. It asks verbatim `这份 PPT 的图片从哪里来？`
+  (`IMAGE_SOURCE_QUESTION` in `slideIntent.ts`) in both the card and assistant chat message,
+  and supports multi-select of `svg` / `gallery` / `web` / configured `generate` plus mutually
+  exclusive explicit `none` (`不配图`, `MediaOptions.noImage`, all four source booleans false).
+  `parseImageSourceReply` (pure, Node-testable, fail-closed) handles text replies:
+  ONLY explicit affirmative phrases or bare source-name lists count as positives (never bare keyword
+  hits); questions/cost inquiries (`AI 生图收费吗？`), hesitation (`犹豫`/`也许`/`不确定`/`都可以`) or
+  vague wording return non-`sources` and stay in `imagesource`; per-source negations (`NEG` covering
+  `不要`/`不用`/`不想`/`不使用`/`禁止` plus optional `用`/`使用` and `付费` modifier) never enable that
+  source (`不用付费生图`/`不要用图库` pure negations also stay in step); mixed negation + explicit
+  positive (`不要使用 AI 生图，只用 SVG`, `不想联网，用我的图库`) take ONLY positive sources (coordinate
+  items after `和`/`、`/comma inherit an un-negated affirmative verb); `直接生成`/`开始生成`/
+  `确认继续`/`跳过` without a source choice return `bypass` (rejected). `routeSlideIntent` and `submit`
+  route ALL text while `stage === 'imagesource'` to `handleImageSourceText` (never `image` card or ACP).
+  Until `mediaConfirmed === true`, `action('preview')`/`action('generate')` refuse or redirect back to
+  `imagesource`, `pageAt`/`samples` are never generated, and ZERO slide writes (`commit`/`apply_pages`)
+  or image service calls (`image_search`/`image_fetch`/`image_generate`) may happen — checkbox toggles
+  only stage `state.media` via `setMedia` (which allows `imagesource` but only sets `mediaConfirmed = true`
+  in `preview`). Confirming `imagesource` itself makes no image calls and lands on `preview` (no
+  auto-sample). `mediaAvailability()` reads only local Studio config/history (`image_settings_get`/
+  `image_channels`/`image_history`) to enable `gallery`/`generate`; `generate` is never pre-checked,
+  is disabled when unconfigured, and is re-verified on confirm (and on text reply) — if unconfigured it
+  stays `false` and stays in `imagesource`. Paid budget protection: paid `generate` is NOT silently
+  inherited by a new `startOperation` batch (resets `generate:false` and `mediaConfirmed:false` so new
+  batches re-confirm, unless the new instruction explicitly asks for AI 生图); job ids stay `ppt-<key>`
+  with prior-job lookup so retries never re-submit the same job.
+  Continuation/insert/redesign display ONLY new/target outline pages (`selectAdditionalRawPages`
+  filters `reuse`), then `action('confirm')` reuses confirmed theme/style straight into `preview` ONLY
+  when `state.mediaConfirmed === true` (`已明确选择的续写可沿用`); legacy drafts missing `mediaConfirmed`
+  default to `false` (缺失选择先问: confirm routes to `imagesource`, and restoring an unconfirmed
+  `preview` draft lands on `imagesource`).
 - Atomic commits go through `slide_deck_apply_pages` (`commitSlidePages(deckId, request)` →
   `{ state, applied, operationId, revision, affectedSlideIds }`) with `mode`
   (`append`/`insert`/`replace`/`replace_placeholder`), `operationId` idempotency
@@ -596,6 +627,19 @@ Document creation opens in its own Tauri window, mirroring the settings-window p
   records `failedStart` so `重试` re-runs that `startOperation` instead of a stale `lastAction`.
 - `ppt-master` resources are vendored byte-for-byte under `src/assets/ppt-master/` (44 assets + `manifest.json`
   + `VENDOR.md`, MIT LICENSE embedded in `pptMasterBundle.ts`) and never read from a dev-machine path at runtime.
+  Branding/provenance visibility contract (user requirement): ALL user-facing surfaces — recommendation
+  replies, template cards, sample preview, done card, hover `title` tooltips, error/fallback banners & reasons,
+  visible speaker notes (`page.notes` / notes bar), and exported PPTX XML/notes — MUST NOT contain `ppt-master`,
+  `skills/ppt-master` / `src/assets/ppt-master` paths, version, commit sha (`55c6df11`), internal template/style
+  identifiers (`editorial_bleed:*`, `presentation_core:*`, `consulting-decision`, `sourcePath`), or template
+  license prompts. Remove provenance `<p>` lines and `data-layout-ref`/`data-template-sha256` DOM attributes from
+  `SlideCreationCard` (use `data-theme-key` only). Internal provenance IS preserved in
+  `page.design` (`provenance`, `layoutRef`, `templateSha256`) and `DeckDesignState.provenance`, and bundled
+  `LICENSE` files stay intact. `buildNotes` writes only user note/source, real image credits and short non-engine
+  warnings; `sanitizePublicSlideText` (in `slideDesign.ts`) sanitizes system-generated error/fallback strings.
+  Never strip user-authored note lines (even if they start with `模板来源：用户…`): on load/export filter ONLY the
+  exact legacy machine banner line (`/^模板来源：\s*ppt-master\b/i`, `skills/ppt-master/` or repo URL lines), keeping
+  all user text and real photo attribution (`图片来源：作者 / 来源 · CC BY…`) in notes and PPTX exports.
   Layout/skin composition (`composeTemplateSvg`) and constrained SVG conversion (`slideSvg.ts`)
   are shared by template cards, sample preview and final generation; replacing `PPT_MASTER_FILES`
   entries changes compiled output immediately (`cache` keyed by SVG string). `computePictureBoundsSvg`
@@ -624,28 +668,45 @@ Document creation opens in its own Tauri window, mirroring the settings-window p
 - Run (start a CLEAN Vite on a fresh port to avoid HMR `?t=` module-split breaking `lightrAgentService` mocks):
   `node --test tests/slideSvg.test.mjs tests/pptMasterAssets.test.mjs tests/slideVisualPlan.test.mjs tests/slideReview.test.mjs tests/slideQc.test.mjs tests/slideIntent.test.mjs`,
   `node tests/slideUnifiedAgentBrowser.mjs <vite-port>` (R1–R5 E2E), `node tests/slideVisionConsentBrowser.mjs <vite-port>`
-  (截图授权隐私回归), `node tests/slideCreationBrowser.mjs <vite-port>`,
+  (截图授权隐私回归), `node tests/slideImageSourceAndBrandingBrowser.mjs <vite-port>` (图片来源独立步骤+隐藏引擎标识回归),
+  `node tests/slideCreationBrowser.mjs <vite-port>`,
   and `cargo test --manifest-path src-tauri/Cargo.toml --lib <filter>` (set isolated `CARGO_TARGET_DIR` if a running
   app locks `src-tauri/target` sidecars). `node scripts/sync-ppt-master.mjs --check` verifies vendored hashes.
 
 #### Slide artwork and scoped image edits
 
-- `SlideMediaPicker` controls local illustration, Studio gallery, public search,
-  generation and density. New decks enable only local illustration. Never treat
-  an outline, reference or model suggestion as permission to call a paid service.
-  Thumbnail illustrations are local. Samples may submit paid jobs once selected.
-- `resolveMedia(query, options, key, used, signal, localTitle?)` attempts only
+- After template choice, image sources are chosen explicitly in the `imagesource` step
+  (`SVG` / `图库` / `联网` / configured `AI 生图` multi-select or explicit `不配图`); `preview`
+  still offers `SlideMediaPicker` for later adjustments (`setMedia` in `preview` keeps
+  `mediaConfirmed: true`). New decks never pre-enable web, gallery or paid generation.
+  Never treat an outline, reference or model suggestion as permission to call a paid service.
+  Thumbnail illustrations are local. Samples are only generated after image-source confirmation
+  and explicit `先看样页` click (paid jobs may only be submitted then or on generate when user opted in).
+- `resolveMedia(query, options, key, used, signal, localTitle?, failures?)` attempts only
   enabled sources in generation, gallery, web order. The Studio gate checks
   `agentToolsEnabled`, the enabled default model, endpoint and key. Keep the same
   `ppt-${key}` across retries. Look up existing jobs before generation, including
   interrupted or failed jobs. Abort prevents late insertion but cannot refund
   a submission. Never send gallery data or localTitle to image search.
+  New generation requests mirror Studio capabilities: send `size` only when the channel
+  declares `size`, normalized through `normalizeImageSize` and preferring landscape
+  `1024x576` for slides; send `quality: 'auto'` only when the channel declares `quality`.
+  Failed jobs are recorded as safe `MediaFailure` details (`model`, `httpStatus`, `advice`,
+  `retryable`, job id/status) without URLs, credentials or image bytes. Only an explicit
+  terminal `failed` job with no images is retryable; running, cancelled, interrupted,
+  existing-image read failure and ambiguous/transport submission errors keep reuse
+  protection and are never auto-resubmitted. Explicit retry callback creates a fresh task
+  key/id, warns that it may bill again, and is only available after user action.
 - Generate SVG only from the controlled scene vocabulary and validated colors.
   Raw model text and external SVG never enter the DOM. Page previews may use the
   internal SVG; rasterize to a bounded PNG for the editable image element.
   Preserve attribution and export through slide notes. Missing assets fall back
   to permitted local artwork or a text layout.
-- For a new asset, `OfficeAiPanel` confirms image action, source and target.
+- For a new asset, `OfficeAiPanel` confirms image action, source and target, and surfaces
+  generation failures with model/safe HTTP status/advice instead of a generic
+  "没有可用图片". The single-image card only offers an explicit “重新生图（可能再次计费）”
+  action for retryable terminal failures; deck generation records generation failure and
+  fallback source/format in issues and page notes without aborting the deck.
   `SlideEditor.editImage` checks the snapshot before committing via
   `slide_deck_update(expectedSlides)`. Never use replace_deck to change one image.
   For in-deck reuse, only one MCP op per request is allowed. All require
@@ -654,6 +715,8 @@ Document creation opens in its own Tauri window, mirroring the settings-window p
   and target IDs. `delete_slide_image` needs only the target `imageId`.
   Reject stale targets and non-bitmap sources. Undo preserves other pages.
 - Test with `node tests/slideMediaBrowser.mjs <port>` (mocked Studio/search),
+  `node tests/slideImageGenerationRetryBrowser.mjs <port>` (mocked Studio IPC: HTTP 500
+  details, no auto double-billing, explicit retry with fresh task id and `size: '1024x576'`),
   `node tests/slideIllustrationBrowser.mjs <port> [screenshot.png]` (scene safety
   and geometry), `node tests/slideCreationBrowser.mjs <port>` (real Vue editor,
   mocked IPC, exported PPTX package) and the Rust slide tests above.
@@ -671,8 +734,9 @@ Document creation opens in its own Tauri window, mirroring the settings-window p
   写进 `SlideSpec.imageCredit` → 页面小字署名 + 演讲者备注。在素材卡片勾选联网配图，或对话中单独发送「联网配图」开启检索。
   检索失败时按无图版式排版。功能区「AI 配图」保留当前页的独立入口。
 - 演讲者备注在画布下方编辑，随草稿保存；pptx 导出使用 `LAYOUT_WIDE`（960×540pt，1 逻辑单位=1pt，
-  坐标 `px/72` 英寸、字号不缩放，`importSlides` 回读字号/坐标 1:1），写 `slide.addNotes()`（含模板
-  `sourcePath`/sha256/`ppt-master` commit 溯源与署名），原生导出 `addChart`/`addTable`（表头文字用
+  坐标 `px/72` 英寸、字号不缩放，`importSlides` 回读字号/坐标 1:1），写 `slide.addNotes()`（仅用户备注、
+  资料来源与真实图片署名；不含模板引擎名、`sourcePath`/sha256/commit/内部版式标识或模板许可证提示，导出前仅剔除
+  旧机器 `模板来源：ppt-master` 横幅行，不删用户备注），原生导出 `addChart`/`addTable`（表头文字用
   `headerTextColor`）、文本、形状、图片（支持 `fit: cover|contain`）与中文字体 `ea`。`SlideShow.vue`
   提供黑底全屏放映，方向键/空格翻页、Esc 退出。状态栏显示页码、备注开关、放映、
   上下页和 30–200% 缩放；画布支持 **Ctrl + 鼠标滚轮**缩放（30–200%，按指针位置

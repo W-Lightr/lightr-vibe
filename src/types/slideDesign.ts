@@ -12,6 +12,8 @@ export interface SlideMediaPrefs {
   density: 'low' | 'medium' | 'high'
   /** 显式允许把本地渲染截图发给当前视觉模型；默认 false，绝不默认外发截图 */
   visionReview?: boolean
+  /** 用户明确选择不配图（此时 svg/gallery/web/generate 全为 false） */
+  noImage?: boolean
 }
 
 export interface DeckStyleProfile {

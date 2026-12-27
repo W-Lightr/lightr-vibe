@@ -757,8 +757,8 @@ export async function repairReviewTargetPages(
             svgSource: original.design?.svgSource === 'agent-svg' ? 'composed-svg' : 'composed-svg',
           })
           const extras = manualExtraTexts(original, compiled.page)
-          // 保留原有图片 credit 与备注中的来源（编译器已写入模板出处与标题）
-          compiled.page.notes = [compiled.page.notes, original.notes?.split('\n').filter(line => !line.startsWith('模板来源：')).join('\n')]
+          // 保留原有图片 credit 与用户备注（仅剔除旧版本机器写入的 ppt-master 横幅行，绝不删除用户自己写的“模板来源：”文字）
+          compiled.page.notes = [compiled.page.notes, original.notes?.split('\n').filter(line => !/^\s*模板来源：\s*ppt-master\b/i.test(line)).join('\n')]
             .filter(Boolean).join('\n')
           // 追加在底部留白带的候选位置，随后由统一避让循环放到不重叠位置
           compiled.page.elements.push(...extras.map((e, k) => ({

@@ -54,6 +54,7 @@ try {
       return app
     }
     let app = mount()
+    await api.ready
     const ask = text => api.submit(text, [], false)
     const check = condition => {
       if (!condition) throw new Error(JSON.stringify([api.state.stage, api.error.value, host.innerText]))
@@ -73,7 +74,17 @@ try {
     await ask('不要联网配图')
     check(!api.state.media.web)
     await ask('选第二个')
-    check(api.state.stage === 'preview')
+    check(api.state.stage === 'imagesource')
+    check(!api.state.mediaConfirmed && api.samples.value.length === 0 && committed.length === 0)
+    check(host.innerText.includes('这份 PPT 的图片从哪里来？'))
+    check(!/ppt-master/i.test(host.innerText))
+    // 未确认图片来源前 generate/preview 均不得绕过
+    await api.action('generate')
+    await api.action('preview')
+    check(api.state.stage === 'imagesource' && committed.length === 0 && api.samples.value.length === 0)
+    api.setMedia({ ...api.state.media, svg: true })
+    await api.action('confirm-imagesource')
+    check(api.state.stage === 'preview' && api.state.mediaConfirmed)
     await api.action('preview')
     await nextTick()
     check(!api.error.value && api.samples.value.length === 3 && committed.length === 0)
@@ -81,6 +92,7 @@ try {
     check(api.state.stage === 'paused' && committed.length === 1)
     app.unmount()
     app = mount()
+    await api.ready
     check(api.state.progress === 1 && api.state.stage === 'paused')
     await api.action('resume')
     check(api.state.stage === 'done')
@@ -92,6 +104,12 @@ try {
     await ask('制作一份暂停测试演示')
     await api.action('confirm')
     await ask('极简白')
+    check(api.state.stage === 'imagesource')
+    // 文字“直接生成”不可绕过图片来源步骤；文字“不配图”是明确的来源确认
+    await ask('直接生成')
+    check(api.state.stage === 'imagesource' && committed.length === 0)
+    await ask('不配图')
+    check(api.state.stage === 'preview' && api.state.media.noImage === true && !api.state.media.svg && !api.state.media.web)
     const generating = api.action('generate')
     while (api.busy.value && !committed.length) await new Promise(resolve => setTimeout(resolve, 5))
     await api.action('pause')
@@ -124,6 +142,10 @@ try {
     window.__mockServer = server
     window.__TAURI_INTERNALS__ = {
       invoke: async (command, args) => {
+        window.__imgServiceCalls ??= []
+        if (['image_search', 'image_fetch', 'image_generate'].includes(command)) window.__imgServiceCalls.push(command)
+        if (command === 'image_settings_get') return { agentToolsEnabled: false }
+        if (command === 'image_channels' || command === 'image_history') return []
         if (command === 'plugin:dialog|save') return 'mock.pptx'
         if (command === 'fs_write_binary') { window.savedPptx = args.bytes; return null }
         if (command === 'slide_deck_register' || (command === 'slide_deck_update' && !args.expectedSlides)) {
@@ -221,7 +243,27 @@ try {
   await page.locator('textarea[placeholder*="演示内容"]').press('Enter')
   await page.getByRole('button', { name: '确认大纲', exact: true }).click()
   await page.locator('[data-slide-stage="template"] .grid button').first().click()
+  await page.locator('[data-slide-stage="imagesource"]').waitFor()
   assert.deepEqual(await page.evaluate(() => window.commits), [])
+  assert.equal(await page.locator('[data-image-source-question]').innerText(), '这份 PPT 的图片从哪里来？')
+  assert.equal(await page.locator('[data-image-source-confirm]').isDisabled(), true, 'confirm disabled until explicit source chosen')
+  assert.deepEqual(await page.evaluate(() => window.__imgServiceCalls), [], 'no image service called before source confirmation')
+
+  // 文字“直接生成”不得绕过图片来源步骤
+  const imgSourceChat = page.locator('textarea[placeholder*="演示内容"], textarea[placeholder*="图片来源"]')
+  await imgSourceChat.fill('直接生成')
+  await imgSourceChat.press('Enter')
+  await page.waitForTimeout(300)
+  assert.equal(await page.locator('[data-slide-stage="imagesource"]').isVisible(), true, 'text 直接生成 must not bypass imagesource confirmation')
+  assert.deepEqual(await page.evaluate(() => window.commits), [])
+
+  // 勾选 SVG 并点确认继续后才进入 preview
+  await page.locator('[data-source-option="svg"] input[type="checkbox"]').check()
+  assert.equal(await page.locator('[data-image-source-confirm]').isEnabled(), true)
+  await page.locator('[data-image-source-confirm]').click()
+  await page.locator('[data-slide-stage="preview"]').waitFor()
+  assert.deepEqual(await page.evaluate(() => window.commits), [])
+  assert.deepEqual(await page.evaluate(() => window.__imgServiceCalls), [], 'source confirmation itself made zero image service calls')
   assert.equal(await page.getByRole('checkbox', { name: 'SVG 插画' }).isChecked(), true)
   assert.equal(await page.getByRole('checkbox', { name: 'AI 生图' }).isDisabled(), true)
   assert.equal(await page.getByRole('checkbox', { name: '联网配图' }).isChecked(), false)
@@ -269,7 +311,10 @@ try {
   const zip = await JSZip.loadAsync(Uint8Array.from(await page.evaluate(() => window.savedPptx)))
   assert.match(await zip.file('ppt/slides/slide1.xml').async('text'), /<p:pic>/)
   assert.doesNotMatch(await zip.file('ppt/slides/slide2.xml').async('text'), /<p:pic>/)
-  assert.match(await zip.file('ppt/notesSlides/notesSlide1.xml').async('text'), /本地 SVG 插画/)
+  const notes1Xml = await zip.file('ppt/notesSlides/notesSlide1.xml').async('text')
+  assert.match(notes1Xml, /本地 SVG 插画/)
+  assert.doesNotMatch(notes1Xml, /ppt-master|skills[\\/]ppt-master|55c6df11|editorial_bleed|presentation_core/i)
+  assert.doesNotMatch(await page.locator('body').innerText(), /ppt-master|skills[\\/]ppt-master|55c6df11|consulting-decision/i)
   // The original ribbon paths still work alongside chat-driven editing.
   await page.evaluate(async () => {
     const { lightrAgentService } = await import('/src/services/lightrAgentService.ts')

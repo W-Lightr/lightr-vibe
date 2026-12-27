@@ -1,6 +1,7 @@
 // Office 文档草稿存储：键里带文档 id，支持「新建」与「最近文件」同时存在。
 // v1 每种类型只有一个固定键；首次加载时由 officeRecent 迁移成 legacy-<kind>。
 import type { OfficeDocDraft, OfficeMode } from '../types/office'
+import { removeSlideCache } from './slideCache'
 
 /** v1 固定草稿键（只用于迁移，不再写入） */
 const LEGACY_DRAFT_KEYS: Record<OfficeMode, string> = {
@@ -60,9 +61,20 @@ export function slideCreationKey(resourceId: string): string {
   return 'office:slide-creation:v1:' + resourceId
 }
 
-export function discardOfficeDraft(kind: OfficeMode, id: string): void {
-  if (kind === 'slide') localStorage.removeItem(slideCreationKey('office-slide-' + id))
-  localStorage.removeItem(officeDraftKey(kind, id))
+export async function discardOfficeDraft(kind: OfficeMode, id: string): Promise<void> {
+  if (kind !== 'slide') {
+    localStorage.removeItem(officeDraftKey(kind, id))
+    return
+  }
+  const keys = [officeDraftKey('slide', id), slideCreationKey('office-slide-' + id)]
+  for (const key of keys) {
+    try {
+      localStorage.removeItem(key)
+    } catch {
+      // 磁盘删除仍会继续，旧 localStorage 副本清理失败不阻断清理流程。
+    }
+  }
+  await Promise.all(keys.map(key => removeSlideCache(key)))
 }
 
 /** 把 v1 固定草稿迁移到 v2 的指定文档；成功后删除旧键，避免清空最近列表后又被复活。 */

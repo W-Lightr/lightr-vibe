@@ -370,7 +370,7 @@ try {
   })
 
   const host = key => page.locator(`[data-test-host="${key}"]`)
-  const chatInput = key => host(key).locator('textarea[placeholder*="演示内容"]')
+  const chatInput = key => host(key).locator('textarea[placeholder*="演示内容"], textarea[placeholder*="图片来源"]')
   const sendChat = async (key, text) => {
     const input = chatInput(key)
     await input.fill(text)
@@ -399,10 +399,41 @@ try {
       throw new Error(`waitStage(${key}, ${stage}) timeout: ` + JSON.stringify(diag) + ' | ' + String(err))
     }
   }
-  const runPreviewGenerate = async (key) => {
+  const visibleLeakCheck = async (key, label) => {
+    const leaks = await host(key).evaluate(root => {
+      const re = /ppt-master|skills[\\/]ppt-master|src[\\/]assets[\\/]ppt-master|55c6df11|hugohe3|consulting-decision|editorial_bleed:|presentation_core:|sourcePath/i
+      const badTexts = []
+      for (const el of root.querySelectorAll('[data-slide-stage]')) {
+        const t = el.innerText || ''
+        if (re.test(t)) badTexts.push(t.slice(0, 160))
+      }
+      const badTitles = Array.from(root.querySelectorAll('[title]'))
+        .map(el => el.getAttribute('title') || '')
+        .filter(t => re.test(t))
+      const badDomAttrs = []
+      for (const el of root.querySelectorAll('[data-layout-ref], [data-template-sha256]')) badDomAttrs.push(el.tagName)
+      return { badTexts, badTitles, badDomAttrs }
+    })
+    assert.deepEqual(leaks, { badTexts: [], badTitles: [], badDomAttrs: [] }, `user-visible ppt-master leak at ${label}: ` + JSON.stringify(leaks))
+  }
+  const confirmImageSourceUi = async (key, sources = ['svg']) => {
+    await waitStage(key, 'imagesource')
+    await visibleLeakCheck(key, 'imagesource')
+    for (const s of sources) {
+      const box = host(key).locator(`[data-source-option="${s}"] input[type="checkbox"]`)
+      if (!(await box.isChecked())) await box.check()
+    }
+    await host(key).locator('[data-image-source-confirm]').click()
     await waitStage(key, 'preview')
+  }
+  const runPreviewGenerate = async (key) => {
+    const st = await host(key).locator('[data-slide-stage]').first().getAttribute('data-slide-stage')
+    if (st === 'imagesource') await confirmImageSourceUi(key, ['svg'])
+    await waitStage(key, 'preview')
+    await visibleLeakCheck(key, 'preview')
     await host(key).getByRole('button', { name: /开始生成/ }).click()
     await waitStage(key, 'done', 30000)
+    await visibleLeakCheck(key, 'done')
   }
 
   // =====================================================================
@@ -556,32 +587,61 @@ try {
   await host('rich-host').getByRole('button', { name: '确认大纲', exact: true }).click()
   await waitStage('rich-host', 'template')
 
-  const cardTrace = await host('rich-host').locator('[data-slide-stage="template"] .grid button').evaluateAll(btns =>
-    btns.map(b => ({ layoutRef: b.getAttribute('data-layout-ref'), sha: b.getAttribute('data-template-sha256') })),
-  )
-  const traceCheck = await page.evaluate(async refs => {
-    const { getLayoutAsset } = await import('/src/views/office/components/pptMaster.ts')
-    return refs.length > 0 && refs.every(r => {
-      if (!r.layoutRef || !r.sha) return false
-      const asset = getLayoutAsset(r.layoutRef)
-      return Boolean(asset && asset.sha256 === r.sha)
-    })
-  }, cardTrace)
-  assert.ok(traceCheck, 'template cards traceable to real resource sha256: ' + JSON.stringify(cardTrace))
+  // 模板卡片隐藏一切内部模板标识与引擎名，不放在 DOM data 属性或悬浮 title 中
+  await visibleLeakCheck('rich-host', 'template')
+  assert.equal(await host('rich-host').locator('[data-provenance-caption]').count(), 0)
 
   await host('rich-host').locator('[data-slide-stage="template"] .grid button').nth(1).click()
-  await waitStage('rich-host', 'preview')
-  await host('rich-host').getByRole('checkbox', { name: '联网配图' }).check()
+  await waitStage('rich-host', 'imagesource')
+  await visibleLeakCheck('rich-host', 'imagesource')
+  assert.equal(await host('rich-host').locator('[data-image-source-question]').innerText(), '这份 PPT 的图片从哪里来？')
+  const askedInChat = await page.evaluate(() => {
+    const s = JSON.parse(localStorage.getItem('office:slide-creation:v1:office-slide-rich-doc'))
+    return s?.transcript?.some(m => m.role === 'assistant' && m.content.includes('这份 PPT 的图片从哪里来？'))
+  })
+  assert.equal(askedInChat, true, 'Agent chat transcript explicitly asks 这份 PPT 的图片从哪里来？')
+  assert.equal(await host('rich-host').locator('[data-image-source-confirm]').isDisabled(), true, 'confirm disabled until user explicitly selects source')
+  assert.equal(await host('rich-host').locator('[data-source-option="generate"] input[type="checkbox"]').isDisabled(), true, 'unconfigured AI generation disabled in image-source step')
+
+  // “不配图”与其他来源互斥；多选 SVG+联网后二者同时保留
+  await host('rich-host').locator('[data-source-option="web"] input[type="checkbox"]').check()
+  await host('rich-host').locator('[data-source-option="none"] input[type="checkbox"]').check()
+  assert.equal(await host('rich-host').locator('[data-source-option="web"] input[type="checkbox"]').isChecked(), false, 'choosing none unchecks web')
+  await host('rich-host').locator('[data-source-option="web"] input[type="checkbox"]').check()
+  await host('rich-host').locator('[data-source-option="svg"] input[type="checkbox"]').check()
+  assert.equal(await host('rich-host').locator('[data-source-option="web"] input[type="checkbox"]').isChecked(), true)
+  assert.equal(await host('rich-host').locator('[data-source-option="svg"] input[type="checkbox"]').isChecked(), true, 'multi-select keeps both SVG and web checked')
+  assert.equal(await host('rich-host').locator('[data-source-option="none"] input[type="checkbox"]').isChecked(), false, 'choosing source unchecks none')
+
+  // 确认前：不能样页、不写画布、不调用任何图片服务（勾选选项本身也不触发）
+  const preConfirmExternal = await page.evaluate(() => ({ ...window.__mock.externalCalls }))
+  const preConfirmCommits = await page.evaluate(() => window.__mock.commits.length)
+  assert.equal(await host('rich-host').getByRole('button', { name: /先看样页/ }).count(), 0, 'no sample button in unconfirmed imagesource step')
+  assert.equal(await host('rich-host').getByRole('button', { name: /开始生成/ }).count(), 0, 'no generate button in unconfirmed imagesource step')
+  // 文字“直接生成”也不可绕过
+  await sendChat('rich-host', '直接生成')
+  await page.waitForTimeout(400)
+  assert.equal(await host('rich-host').locator('[data-slide-stage="imagesource"]').isVisible(), true, 'text 直接生成 blocked inside imagesource step')
+  assert.deepEqual(await page.evaluate(() => window.__mock.externalCalls), preConfirmExternal, 'zero image service calls before source confirmation')
+  assert.equal(await page.evaluate(() => window.__mock.commits.length), preConfirmCommits, 'zero slide writes before source confirmation')
+
   const beforeRichExternal = await page.evaluate(() => ({ ...window.__mock.externalCalls }))
+  await host('rich-host').locator('[data-image-source-confirm]').click()
+  await waitStage('rich-host', 'preview')
+  assert.deepEqual(await page.evaluate(() => window.__mock.externalCalls), preConfirmExternal, 'source confirmation itself called no image service')
+  assert.equal(await host('rich-host').getByRole('checkbox', { name: '联网配图' }).isChecked(), true, 'confirmed web source applied in preview')
+  assert.equal(await host('rich-host').getByRole('checkbox', { name: 'SVG 插画' }).isChecked(), true, 'confirmed SVG source applied in preview')
+  await visibleLeakCheck('rich-host', 'preview-after-source-confirm')
+
   await host('rich-host').getByRole('button', { name: /先看样页/ }).click()
   await host('rich-host').locator('text=/样页已就绪/').waitFor({ timeout: 20000 })
-  const sampleTrace = await host('rich-host').locator('[data-sample-source]').allInnerTexts()
-  assert.ok(sampleTrace.length >= 1 && sampleTrace.every(t => t.includes('ppt-master') && t.includes('sha256:')), 'sample preview traceable to resource path + sha256 + version: ' + JSON.stringify(sampleTrace))
-  const sampleLayoutRefs = await host('rich-host').locator('svg[data-layout-ref]').evaluateAll(els => els.map(e => e.getAttribute('data-layout-ref')))
-  assert.ok(sampleLayoutRefs.some(Boolean), 'sample thumbnails carry data-layout-ref')
+  await visibleLeakCheck('rich-host', 'preview-samples-ready')
+  assert.equal(await host('rich-host').locator('[data-sample-source]').count(), 0, 'sample view no longer renders sourcePath/sha provenance line')
 
   await host('rich-host').getByRole('button', { name: /开始生成/ }).click()
   await waitStage('rich-host', 'done', 40000)
+  await visibleLeakCheck('rich-host', 'done-rich')
+  assert.equal(await host('rich-host').locator('[data-done-provenance]').count(), 0)
 
   const richDraft = await draftOf('rich-doc')
   const afterRichExternal = await page.evaluate(() => ({ ...window.__mock.externalCalls }))
@@ -659,10 +719,14 @@ try {
   await host('offline-host').getByRole('button', { name: '确认大纲', exact: true }).click()
   await waitStage('offline-host', 'template')
   await host('offline-host').locator('[data-slide-stage="template"] .grid button').nth(1).click()
-  await waitStage('offline-host', 'preview')
-  assert.equal(await host('offline-host').getByRole('checkbox', { name: '联网配图' }).isChecked(), false)
-  await host('offline-host').getByRole('checkbox', { name: 'SVG 插画' }).uncheck()
+  await waitStage('offline-host', 'imagesource')
   const beforeOfflineExternal = await page.evaluate(() => ({ ...window.__mock.externalCalls }))
+  // 文字回复“不配图”：确认后直接进入 preview，不调用任何图片服务
+  await sendChat('offline-host', '不配图')
+  await waitStage('offline-host', 'preview')
+  assert.deepEqual(await page.evaluate(() => window.__mock.externalCalls), beforeOfflineExternal, 'text confirmation of 不配图 made zero image calls')
+  assert.equal(await host('offline-host').getByRole('checkbox', { name: '联网配图' }).isChecked(), false)
+  assert.equal(await host('offline-host').getByRole('checkbox', { name: 'SVG 插画' }).isChecked(), false, 'explicit 不配图 kept SVG off after text confirm')
   await host('offline-host').getByRole('button', { name: /开始生成/ }).click()
   await waitStage('offline-host', 'done', 30000)
   const afterOfflineExternal = await page.evaluate(() => ({ ...window.__mock.externalCalls }))
@@ -670,6 +734,20 @@ try {
   const offlineDraft = await draftOf('offline-doc')
   assert.ok(offlineDraft.slides.every(s => (s.images?.length ?? 0) === 0), 'with SVG off and web off every page has zero bitmap images')
   assert.ok(offlineDraft.slides.every(s => s.elements.length > 0 && s.title), 'image-free pages still have designed native content, never blank')
+  // 内部溯源保留：每页 design.provenance / templateSha256 可溯源到真实资源；可见备注无 ppt-master 痕迹
+  const provenanceCheck = await page.evaluate(async (slides) => {
+    const { getLayoutAsset } = await import('/src/views/office/components/pptMaster.ts')
+    return {
+      internalOk: slides.every(s => s.design?.provenance?.commit === '55c6df11c0f2655093904960d2f6692027ae124f'
+        && s.design?.templateSha256 === getLayoutAsset(s.design.layoutRef)?.sha256),
+      notesClean: slides.every(s => !/ppt-master|skills[\\/]ppt-master|55c6df11|editorial_bleed:|presentation_core:/i.test(s.notes || '')),
+      richInternal: JSON.parse(localStorage.getItem('lightr.office.slideDraft.v2.rich-doc')).slides.every(s => s.design?.provenance?.commit === '55c6df11c0f2655093904960d2f6692027ae124f'),
+    }
+  }, offlineDraft.slides)
+  assert.ok(provenanceCheck.internalOk && provenanceCheck.notesClean && provenanceCheck.richInternal, 'internal provenance kept while visible notes hidden: ' + JSON.stringify(provenanceCheck))
+  // 真实图片引用与署名必须保留（联网图 mock 作者 MockPhoto / Openverse · CC BY）
+  const richCredits = richDraft.slides.filter(s => (s.images?.length ?? 0) > 0).map(s => ({ credits: s.images.map(i => i.credit), notes: s.notes }))
+  assert.ok(richCredits.length > 0 && richCredits.every(r => r.credits.every(c => typeof c === 'string' && c.length > 0) && r.notes.includes('MockPhoto')), 'real image credits kept on pages and notes: ' + JSON.stringify(richCredits))
   await page.evaluate(() => window.__unmountEditor('offline-host'))
   console.log('Part 2 (R3 rich vs no-external-image, R2 card/sample provenance) passed')
 
@@ -963,7 +1041,23 @@ try {
   const notesNames = Object.keys(zip.files).filter(k => /^ppt\/notesSlides\/notesSlide\d+\.xml$/.test(k)).sort()
   assert.ok(notesNames.length >= 4)
   const notesXml = await zip.file(notesNames[0]).async('string')
-  assert.ok(notesXml.includes('ppt-master') && notesXml.includes('55c6df11'), 'provenance traceable inside exported PPTX speaker notes')
+  // 导出可见内容（含全部 XML/rels 与演讲者备注）不得含 ppt-master、路径、commit、内部模板标识或许可证提示
+  const xmlOffenders = []
+  for (const name of Object.keys(zip.files)) {
+    if (!/\.(xml|rels)$/i.test(name)) continue
+    const content = await zip.file(name).async('string')
+    if (/ppt-master|skills[\\/]ppt-master|src[\\/]assets[\\/]ppt-master|55c6df11|hugohe3|editorial_bleed|presentation_core|consulting-decision/i.test(content)) {
+      xmlOffenders.push(name)
+    }
+  }
+  assert.deepEqual(xmlOffenders, [], 'exported PPTX package XML must not contain ppt-master or internal template identifiers: ' + xmlOffenders.join(','))
+  // 用户内容与真实资料来源不删：图表页的 note 与 source 仍在演讲者备注里
+  let foundSourceAndNote = false
+  for (const n of notesNames) {
+    const t = await zip.file(n).async('string')
+    if (t.includes('逐季加速增长') && t.includes('财务部确认口径')) foundSourceAndNote = true
+  }
+  assert.ok(foundSourceAndNote, 'user note and real data source preserved in exported speaker notes')
 
   const draftExport = await draftOf('export-doc')
   const roundTrip = await page.evaluate(async base64 => {

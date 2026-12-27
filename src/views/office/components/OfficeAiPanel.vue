@@ -71,6 +71,7 @@ const {
 } = useOfficeAgent(props.resourceId, mode)
 const {
   state: creation, setMedia, say, visible: creationVisible, active: creatingDeck, busy: creating, error: creationError,
+  restoring, restoreError, saveError, saving, retryRestore, retrySave,
   samples, live, lastReview, submit: submitCreation, action: creationAction,
 } = useSlideCreation(props.resourceId, messages, props.commitPage, props.slideDeckHooks ?? {})
 
@@ -108,7 +109,7 @@ async function revertFallback(pageId: string, fallbackId: string): Promise<void>
 }
 const {
   request: imageEdit, options: imageOptions, loading: editingImage, failure: imageFailure,
-  propose: proposeImage, apply: applyImage, cancel: cancelImage,
+  canRetry: imageCanRetry, propose: proposeImage, apply: applyImage, cancel: cancelImage, retry: retryImage,
 } = useSlideImageEdit(props.editImage, () => creation.spec?.theme, say)
 const busy = computed(() => agentBusy.value || creating.value || editingImage.value)
 const imageActionLabel = computed(() => imageEdit.value
@@ -533,7 +534,7 @@ function chooseDraftPill(pill: string): void {
 defineExpose({ sendSelectionEdit, runSheetAction, runSlideAction, focusPrompt })
 
 watch(
-  [messages, live, () => creation.stage, () => creation.progress, () => samples.value.length, creationError, imageEdit, imageFailure],
+  [messages, live, () => creation.stage, () => creation.progress, () => samples.value.length, creationError, imageEdit, imageFailure, imageCanRetry],
   async () => {
     await nextTick()
     const el = scrollEl.value
@@ -795,7 +796,13 @@ watch(
             maxlength="180" class="w-full rounded-lg border border-line px-2 py-1.5 text-caption" />
           <SlideMediaPicker :options="imageOptions" :busy="editingImage" @change="imageOptions = $event" />
         </template>
-        <p v-if="imageFailure" role="alert" class="text-caption text-amber-800">{{ imageFailure }}</p>
+        <p v-if="imageFailure" role="alert" data-slide-image-failure class="whitespace-pre-wrap text-caption text-amber-800">{{ imageFailure }}</p>
+        <div v-if="imageCanRetry" class="space-y-1.5 rounded-lg border border-amber-200 bg-amber-50/60 p-2 text-caption text-amber-900" data-slide-image-retry>
+          <p>生图任务已明确失败且没有生成图片。点击“重新生图”会创建新的任务号并可能再次产生费用，不会自动重复提交。</p>
+          <button type="button" data-slide-image-retry-button
+            class="cursor-pointer rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-caption font-medium text-amber-900 hover:bg-amber-100 disabled:opacity-40"
+            :disabled="editingImage" @click="retryImage">重新生图（可能再次计费）</button>
+        </div>
         <div class="flex justify-end gap-2">
           <button class="cursor-pointer rounded-lg border border-line px-3 py-1.5 text-caption" @click="cancelImage">取消</button>
           <button class="cursor-pointer rounded-lg bg-neutral-900 px-3 py-1.5 text-caption text-white disabled:opacity-40"
@@ -817,10 +824,16 @@ watch(
         :note="creation.note"
         :samples="samples"
         :error="creationError"
+        :restoring="restoring"
+        :restore-error="restoreError"
+        :save-error="saveError"
+        :saving="saving"
         :design="creation.design"
         :review-report="creation.reviewReport ?? lastReview"
         :fallbacks="visibleFallbacks"
         @revert-fallback="revertFallback"
+        @retry-restore="retryRestore"
+        @retry-save="retrySave"
         @action="creationAction"
       />
 
@@ -867,7 +880,7 @@ watch(
           class="block min-h-12 w-full resize-none border-none bg-transparent px-3.5 pt-3 pb-1 text-body leading-6 text-neutral-900 outline-none placeholder:text-neutral-400"
           :placeholder="
             mode === 'slide'
-              ? '描述你想生成的演示内容，或让 Agent 修改当前幻灯片…'
+              ? (creation.stage === 'imagesource' ? '回复图片来源（可多选），如：SVG、图库、联网配图 或 不配图…' : '描述你想生成的演示内容，或让 Agent 修改当前幻灯片…')
               : mode === 'sheet'
                 ? '描述你想整理的数据，或让 Agent 修改当前工作表…'
                 : '描述修改、写作要求，或直接提问…'

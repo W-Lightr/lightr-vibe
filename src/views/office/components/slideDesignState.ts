@@ -13,6 +13,7 @@ function mediaPrefsOf(media: Partial<SlideMediaPrefs> | undefined): SlideMediaPr
     generate: media?.generate ?? false,
     density: media?.density ?? 'medium',
     ...(media?.visionReview ? { visionReview: true } : {}),
+    ...(media?.noImage ? { noImage: true } : {}),
   }
 }
 

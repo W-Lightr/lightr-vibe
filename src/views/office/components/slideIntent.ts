@@ -130,6 +130,239 @@ export function isExplicitVisionAffirmative(textRaw: string): boolean {
   return allowRe.test(stripped)
 }
 
+/** 选定模板后的独立图片来源询问原文（卡片与对话共用同一句话）。 */
+export const IMAGE_SOURCE_QUESTION = '这份 PPT 的图片从哪里来？'
+
+type ParsedMediaChoice = {
+  svg: boolean
+  gallery: boolean
+  web: boolean
+  generate: boolean
+  density: 'low' | 'medium' | 'high'
+  noImage?: boolean
+}
+
+export type ImageSourceTextResult =
+  | { kind: 'sources'; media: ParsedMediaChoice }
+  | { kind: 'bypass' | 'invalid' | 'unavailable'; reason: string }
+
+type ImageSourceKey = 'svg' | 'gallery' | 'web' | 'generate'
+
+type ClauseParse = {
+  keys: ImageSourceKey[]
+  negated: boolean
+  none: boolean
+  unknown: boolean
+  negWithoutObject: boolean
+}
+
+const SOURCE_ALIASES: Array<{ key: ImageSourceKey; re: RegExp }> = [
+  { key: 'svg', re: /^本地\s*svg\s*插画/i },
+  { key: 'svg', re: /^本地\s*svg/i },
+  { key: 'svg', re: /^svg\s*插画/i },
+  { key: 'svg', re: /^svg/i },
+  { key: 'svg', re: /^矢量插画/ },
+  { key: 'svg', re: /^本地插画/ },
+  { key: 'svg', re: /^内置插画/ },
+  { key: 'svg', re: /^插画/ },
+  { key: 'gallery', re: /^我的图库/ },
+  { key: 'gallery', re: /^本地图库/ },
+  { key: 'web', re: /^公开图库/ },
+  { key: 'gallery', re: /^图库/ },
+  { key: 'web', re: /^联网配图/ },
+  { key: 'web', re: /^网络配图/ },
+  { key: 'web', re: /^网络图片/ },
+  { key: 'web', re: /^外部图片/ },
+  { key: 'web', re: /^搜索图片/ },
+  { key: 'web', re: /^网上找图/ },
+  { key: 'web', re: /^联网/ },
+  { key: 'generate', re: /^ai\s*生图/i },
+  { key: 'generate', re: /^ai\s*绘图/i },
+  { key: 'generate', re: /^ai\s*画图/i },
+  { key: 'generate', re: /^付费\s*生图/ },
+  { key: 'generate', re: /^生图/ },
+]
+
+const LIST_CONNECTOR_RE = /^(?:以及|还有|和|与|跟|及|、|＋|\+|,|\/|加上|加)/
+const AFF_FILLER_RE = /^(?:请帮我|帮我|麻烦|请|我选|我要|我想用|我想|想要|只用|就用|要用|使用|选用|选择|选|用|只|要|开启|允许|加上|加|直接|然后|就|都|也|先|那|谢谢)/
+const PARTICLE_RE = /^(?:就好|即可|就行|就可以|可以|吧|呢|了|谢谢)/
+const ACK_CLAUSE_RE = /^(?:好的|好|嗯|行|可以|没问题|谢谢)$/
+const NEG_LEAD_RE = /^(?:也|都|先|暂|那|请|麻烦|帮我|我|我们|这次|本次|这里)*\s*(?:不使用|不启用|不开启|不开通|不需要|不允许|不许|不要|不用|不想|禁止|关闭|取消|拒绝|别|不)(?:再|去|用|使用|开启|选择|选用|选|要|想)?/
+const INTERNAL_NEG_RE = /(?:不要|不用|不想|不使用|不启用|不开启|不开通|不需要|无需|不允许|不许|禁止|关闭|取消|拒绝)/
+const NONE_CLAUSE_RE = /不配图|不要图片|不要配图|不用配图|不需要图片|不需要配图|零图片|纯文字(?:排版|版式)?|只要文字|无图版式/
+
+function matchSourceAt(tail: string): { key: ImageSourceKey; len: number } | null {
+  for (const alias of SOURCE_ALIASES) {
+    const m = tail.match(alias.re)
+    if (m) return { key: alias.key, len: m[0].length }
+  }
+  return null
+}
+
+/** 严格消费完整分句：只允许肯定引导词、来源名、连接词与语气词；任何未知片段都不得授权。 */
+function tokenizeSourceList(input: string): { keys: ImageSourceKey[]; clean: boolean } {
+  const keys: ImageSourceKey[] = []
+  let i = 0
+  let sawSource = false
+  let separated = true
+  while (i < input.length) {
+    const ch = input[i]
+    if (/\s/.test(ch)) { i += 1; continue }
+    const tail = input.slice(i)
+    const src = matchSourceAt(tail)
+    if (src) {
+      if (sawSource && !separated) return { keys, clean: false }
+      keys.push(src.key)
+      sawSource = true
+      separated = false
+      i += src.len
+      continue
+    }
+    const conn = tail.match(LIST_CONNECTOR_RE)
+    if (conn) {
+      if (sawSource) separated = true
+      i += conn[0].length
+      continue
+    }
+    const filler = tail.match(AFF_FILLER_RE) || tail.match(PARTICLE_RE)
+    if (filler) { i += filler[0].length; continue }
+    return { keys, clean: false }
+  }
+  return { keys, clean: true }
+}
+
+function parseSourceClause(rawClause: string): ClauseParse {
+  const clause = rawClause.trim()
+  const empty: ClauseParse = { keys: [], negated: false, none: false, unknown: false, negWithoutObject: false }
+  if (!clause) return empty
+  if (NONE_CLAUSE_RE.test(clause)) return { ...empty, none: true }
+
+  const neg = clause.match(NEG_LEAD_RE)
+  if (neg) {
+    const rest = clause.slice(neg[0].length).trim()
+    if (!rest) return { ...empty, negated: true, negWithoutObject: true }
+    const parsed = tokenizeSourceList(rest)
+    if (!parsed.clean) return { ...empty, negated: true, unknown: true }
+    if (parsed.keys.length === 0) return { ...empty, negated: true, negWithoutObject: true }
+    return { ...empty, negated: true, keys: parsed.keys }
+  }
+
+  if (INTERNAL_NEG_RE.test(clause) || /^\s*别/.test(clause)) return { ...empty, unknown: true }
+  if (ACK_CLAUSE_RE.test(clause)) return empty
+  const parsed = tokenizeSourceList(clause)
+  if (!parsed.clean || parsed.keys.length === 0) return { ...empty, unknown: true }
+  return { ...empty, keys: parsed.keys }
+}
+
+/**
+ * 解析图片来源独立步骤中的文字回复（纯函数，Node 可测，fail-closed）：
+ * - 只接受完整分句构成的肯定来源列表（含“只用/请用/使用/我的图库加本地 SVG”等明确肯定）；
+ * - 否定分句内出现的所有来源一律排除；纯否定或含无对象否定（如“AI 生图，不要用”）不授权；
+ * - 问句、犹豫/含糊、条件、选项（“A 或 B”）、未知片段一律留在选择步骤，绝不开启任何来源；
+ * - 保留正常多选、不配图与图库/生图可用性判断；“直接生成/确认继续”等绕过尝试一律拒绝。
+ */
+export function parseImageSourceReply(
+  textRaw: string,
+  availability: { gallery: boolean; generate: boolean },
+  baseDensity: 'low' | 'medium' | 'high' = 'medium',
+): ImageSourceTextResult {
+  const t = textRaw.trim().replace(/[。！!]+$/, '')
+  if (!t) return { kind: 'invalid', reason: '请回复你想使用的图片来源（可多选），或回复“不配图”。' }
+
+  // 1) 问题、条件、选项、犹豫或模糊说法：留在选择步骤，任何来源都不开启
+  const isQuestion = /[？?]/.test(t)
+    || /吗\s*$/.test(t)
+    || /(?:能否|能不能|可不可以|可否|是否|是不是|要不要|怎么|如何|怎样|为什么|哪里|哪些|哪个|收费吗|怎么收费|多少钱|贵不贵|花钱吗|要钱吗)/.test(t)
+  const isConditional = /(?:如果|假如|要是|倘若|假设|万一|若是)/.test(t)
+  const isChoice = /(?:或者|或是|还是|或)/.test(t)
+  const isHesitant = /(?:犹豫|纠结|不确定|说不准|也许|可能|大概|考虑(?:一下)?|想想|再说吧|再想想|担心|顾虑|随便|看情况|都可以|都行|你看着办|不太想)/.test(t)
+  if (isQuestion || isConditional || isChoice || isHesitant) {
+    const feeHint = /收费|多少钱|贵|花钱|付费|费用/.test(t)
+      ? '（关于费用：付费生图只有在你明确选择且渠道已配置时才调用，同一任务不重复提交计费。）'
+      : ''
+    return {
+      kind: 'invalid',
+      reason: IMAGE_SOURCE_QUESTION + feeHint + '请给出明确肯定的来源列表（例如“SVG 插画、联网配图”）或明确回复“不配图”；在明确确认前不会启用任何来源。',
+    }
+  }
+
+  // 2) 按完整分句解析肯定/否定来源，不跨分句扩散否定，也不做全局关键词部分匹配
+  const clauses = t.split(/[，,。；;！!？?\n]+/).filter(c => c.trim())
+  const positives = new Set<ImageSourceKey>()
+  const excluded = new Set<ImageSourceKey>()
+  let hasNone = false
+  let hasUnknown = false
+  let hasNegWithoutObject = false
+  for (const rawClause of clauses) {
+    const clause = parseSourceClause(rawClause)
+    if (clause.none) hasNone = true
+    if (clause.unknown) hasUnknown = true
+    if (clause.negWithoutObject) hasNegWithoutObject = true
+    if (clause.negated) {
+      for (const key of clause.keys) excluded.add(key)
+    } else if (!clause.none) {
+      for (const key of clause.keys) positives.add(key)
+    }
+  }
+
+  // 3) 无对象否定（如“AI 生图，不要用”）与未知/含糊片段：整体拒绝，绝不部分授权
+  if (hasNegWithoutObject || hasUnknown) {
+    const bypass = /^(?:请)?(?:直接|马上|立即|快速|默认)?(?:开始|直接|继续)?(?:生成|制作)|^(?:跳过|下一步|继续|确认|确认继续|开始|直接来|好的?|可以|行)$/i.test(t)
+    if (positives.size === 0 && bypass) {
+      return {
+        kind: 'bypass',
+        reason: IMAGE_SOURCE_QUESTION + '（可多选来源或明确“不配图”），确认前不能直接生成或跳过这一步。例如回复：“SVG 插画”“联网配图”，或“不配图”。',
+      }
+    }
+    return { kind: 'invalid', reason: '回复中包含无法确认的来源或否定范围。请用完整分句明确列出想用的来源（如“SVG 插画”“联网配图”），或回复“不配图”。' }
+  }
+
+  // 4) 不配图（若同时明确给出正向来源，则按正向来源处理）
+  if (hasNone && positives.size === 0) {
+    return { kind: 'sources', media: { svg: false, gallery: false, web: false, generate: false, density: baseDensity, noImage: true } }
+  }
+
+  // 5) 只取肯定分句中的来源，且始终扣除否定分句中的来源
+  for (const key of excluded) positives.delete(key)
+  if (positives.size > 0) {
+    const wantSvg = positives.has('svg')
+    const wantGallery = positives.has('gallery')
+    const wantWeb = positives.has('web')
+    const wantGen = positives.has('generate')
+    if (wantGallery && !availability.gallery) {
+      return { kind: 'unavailable', reason: '我的图库当前没有可用的作品，暂时无法选用。可以选择 SVG 插画、联网配图，或明确回复“不配图”。' }
+    }
+    if (wantGen && !availability.generate) {
+      return { kind: 'unavailable', reason: 'AI 生图尚未配置可用渠道（需在图片工作室配置默认渠道并开启 Agent 工具），不会启用计费生图。请选择其他来源或“不配图”。' }
+    }
+    return { kind: 'sources', media: { svg: wantSvg, gallery: wantGallery, web: wantWeb, generate: wantGen, density: baseDensity } }
+  }
+
+  // “直接生成/开始生成/确认继续”等未明确来源的绕过尝试：绝不跳过本步骤
+  if (/^(?:请)?(?:直接|马上|立即|快速|默认)?(?:开始|直接|继续)?(?:生成|制作)|^(?:跳过|下一步|继续|确认|确认继续|开始|直接来|好的?|可以|行)$/i.test(t)) {
+    return {
+      kind: 'bypass',
+      reason: IMAGE_SOURCE_QUESTION + '（可多选来源或明确“不配图”），确认前不能直接生成或跳过这一步。例如回复：“SVG 插画”“联网配图”，或“不配图”。',
+    }
+  }
+
+  // 纯否定（给了“不用什么”但没给明确“要用什么”）：记录排除项但留在选择步骤
+  if (excluded.size > 0) {
+    const excludedLabels = [
+      ...(excluded.has('generate') ? ['AI 生图/付费生图'] : []),
+      ...(excluded.has('web') ? ['联网配图'] : []),
+      ...(excluded.has('gallery') ? ['我的图库'] : []),
+      ...(excluded.has('svg') ? ['SVG 插画'] : []),
+    ]
+    return {
+      kind: 'invalid',
+      reason: '已了解不使用：' + excludedLabels.join('、') + '（本次不会启用它们）。请继续回复明确想用的来源列表（如“SVG 插画”“联网配图”），或明确回复“不配图”。',
+    }
+  }
+
+  return { kind: 'invalid', reason: '没有识别出明确的肯定来源选择。请回复明确来源列表（可多选，如“SVG 和联网配图”）或“不配图”，也可在上方卡片勾选后点“确认继续”。' }
+}
+
 /** 统一识别用户输入的创作/编辑意图；OfficeAiPanel、runSlideAction 与 useSlideCreation 共用。 */
 export function routeSlideIntent(textRaw: string, context: IntentContext): SlideIntentDecision {
   const text = textRaw.trim()
@@ -137,6 +370,11 @@ export function routeSlideIntent(textRaw: string, context: IntentContext): Slide
   const count = context.slideCount
 
   if (!text) return { kind: 'direct', reason: '空输入' }
+
+  // 独立图片来源确认阶段：所有文字回复优先归创作流程处理（不能被单图增删改、重设计或普通 ACP 劫持）
+  if (context.stage === 'imagesource') {
+    return { kind: 'create', reason: '处于独立图片来源确认阶段，由创作流程接续处理' }
+  }
 
   // 视觉审查与截图外发授权（fail-closed）：
   // 只有剥离引用后的明确肯定指令才授权本轮视觉审查；否定/疑问/引用/普通本地审查一律 visionReview:false（即使旧 media.visionReview=true 也不外发）。
@@ -242,8 +480,8 @@ export function routeSlideIntent(textRaw: string, context: IntentContext): Slide
     return { kind: 'create', reason: '新建演示文稿请求' }
   }
 
-  if (context.stage === 'conversation' || context.stage === 'outline' || context.stage === 'outlining' || context.stage === 'template' || context.stage === 'preview' || context.stage === 'paused') {
-    return { kind: 'create', reason: '处于进行中的大纲/模板对话阶段，由创作流程接续处理' }
+  if (context.stage === 'conversation' || context.stage === 'outline' || context.stage === 'outlining' || context.stage === 'template' || context.stage === 'imagesource' || context.stage === 'preview' || context.stage === 'paused') {
+    return { kind: 'create', reason: '处于进行中的大纲/模板/图片来源对话阶段，由创作流程接续处理' }
   }
 
   // 问题咨询与纯文字要求交给普通 ACP

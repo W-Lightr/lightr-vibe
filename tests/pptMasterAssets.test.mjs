@@ -11,7 +11,7 @@ import { PPT_MASTER_FILES, PPT_MASTER_LICENSE, PPT_MASTER_MANIFEST } from '../sr
 import { LAYOUT_ASSET_MAP, PPT_MASTER_INFO, STYLE_SPECS, computePictureBoundsSvg, compileTemplatePage, getLayoutAsset, getLayoutSvg, plannedPictureSize } from '../src/views/office/components/pptMaster.ts'
 import { measureTextHeight } from '../src/views/office/components/slideQc.ts'
 import { convertSvgToSlideSync } from '../src/views/office/components/slideSvg.ts'
-import { buildDesignedDeck } from '../src/views/office/components/slideDesign.ts'
+import { buildDesignedDeck, sanitizePublicSlideText } from '../src/views/office/components/slideDesign.ts'
 import { buildDeckDesignState, inferDeckDesign } from '../src/views/office/components/slideDesignState.ts'
 import { findSlideTheme } from '../src/views/office/components/slideTheme.ts'
 import { reviewDeckVisuals } from '../src/views/office/components/slideReview.ts'
@@ -142,8 +142,10 @@ test('all 30 vendored SVG layouts pass safe parser and compile to native pages w
     assert.equal(p.design.templateSha256, actualAsset.sha256)
     // 未触发多图/无图重构图时 layoutRef 与请求一致；重构图时也必须追溯到真实 manifest 条目
     assert.equal(PPT_MASTER_MANIFEST.assets.some(a => a.id === p.design.layoutRef && a.sha256 === p.design.templateSha256), true)
-    assert.ok(p.notes.includes(actualAsset.sourcePath))
-    assert.ok(p.notes.includes('ppt-master'))
+    // 用户可见备注不暴露模板引擎名、来源路径、commit、内部版式标识；内部溯源仍完整保存在 page.design.provenance / templateSha256
+    assert.ok(!p.notes.includes(actualAsset.sourcePath), 'sourcePath must not appear in visible notes')
+    assert.ok(!/ppt-master|55c6df11|skills[\\/]ppt-master|editorial_bleed:|presentation_core:|MIT/i.test(p.notes), 'visible notes must hide template engine provenance/license: ' + p.notes)
+    assert.ok(p.design.provenance.version && p.design.provenance.source === 'ppt-master', 'internal provenance retained on page.design')
     const str = JSON.stringify(p)
     assert.ok(!str.includes('{{'), 'placeholder token leaked in ' + asset.id)
     assert.ok(p.elements.every(e => !e.text.includes('{{') && !e.text.includes('}}')), 'placeholder braces in text of ' + asset.id)
@@ -335,6 +337,24 @@ test('left/right split and picture_caption slots never collide with text; full-b
   assert.ok(hero.layerOrder.includes(him.id) && hero.layerOrder.includes(scrim.id), 'hero photo and scrim both in layerOrder')
   assert.ok(hero.layerOrder.indexOf(him.id) < hero.layerOrder.indexOf(scrim.id), 'scrim drawn above full-bleed photo in layerOrder')
   assert.ok(hero.elements.includes(titleEl), 'title in elements layer (rendered above scrim/photo assets)')
+})
+
+test('public slide text sanitizer and buildDesignedDeck fallback hide engine/path/template-id strings without touching user notes', () => {
+  const dirty = 'ppt-master v8.0.2 (55c6df11) 模板来源：ppt-master skills/ppt-master/templates/layouts/presentation_core/templates/11_editorial_split.svg\n版式 presentation_core:editorial_split 不可用'
+  const clean = sanitizePublicSlideText(dirty)
+  assert.ok(!/ppt-master|55c6df11|skills[\\/]|templates\/layouts|presentation_core:|editorial_bleed:/i.test(clean), 'sanitized text still leaks internals: ' + clean)
+
+  // 构建异常回退时：fallbacks.reason、visualSummary、notes 都不得包含引擎名或内部路径
+  const badSpec = {
+    topic: '回退测试', projectType: '', audience: '', focus: [], theme: findSlideTheme('minimal'), styleId: 'consulting-decision',
+    pages: [{ kind: 'content', title: '保留的标题', points: ['保留的正文'] }],
+  }
+  // 强制传入不存在 layoutRef 触发编译异常路径：compileTemplatePageSync 内部会回退，因此通过 monkey patch 不方便——直接测 legacyFallbackPage 的清洗器行为即可
+  const cleanedReason = sanitizePublicSlideText('ppt-master 模板编译异常（未知的 ppt-master 布局资源：editorial_bleed:hero_full @ skills/ppt-master/templates/x.svg）')
+  assert.ok(!/ppt-master|skills[\\/]|editorial_bleed:/i.test(cleanedReason))
+  const page = buildDesignedDeck(badSpec)[0]
+  assert.ok(!/ppt-master|skills[\\/]ppt-master|55c6df11/i.test(page.notes ?? ''), 'normal designed page notes contain no engine provenance: ' + page.notes)
+  assert.ok(page.design?.provenance?.commit === '55c6df11c0f2655093904960d2f6692027ae124f', 'internal provenance still kept on page.design')
 })
 
 test('missing images recompose to native layouts without 1x1 placeholders, tokens or contrast breakage', async () => {

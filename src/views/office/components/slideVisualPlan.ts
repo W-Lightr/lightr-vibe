@@ -4,6 +4,7 @@ import type { DeckSpec, SlideSpec } from './deckTemplates.ts'
 import type { MediaOptions } from './slideMedia'
 import type { SlideDesignConstraints, SlideImagePlan, SlideVisualPlan, VisualIntent, VisualTreatment } from '../../../types/slideDesign'
 import { chooseDefaultLayout, getLayoutSvg, LAYOUT_ASSET_MAP } from './pptMaster.ts'
+import { themeDesignProfile } from './slideTheme.ts'
 
 export const defaultMedia = (): MediaOptions => ({
   svg: true, gallery: false, web: false, generate: false, density: 'medium',
@@ -205,15 +206,19 @@ export function planSlideVisuals(spec: DeckSpec, options: MediaOptions, context:
       avoidRefs: recentRefs.slice(-3),
       avoidFamilies: item.kind === 'content' ? recentFamilies.slice(-1) : [],
     })
-    // 若规划需要图但所选模板无图槽（如无图备选），且允许配图则优先换成带图版式
+    // 若规划需要图但所选模板无图槽（如无图备选），按主题偏好与相邻去重换成带图版式
     let layoutRef = choice.layoutRef
     const layoutInfo = LAYOUT_ASSET_MAP[layoutRef]
     if (needsImage && layoutInfo && layoutInfo.pictureSlots === 0) {
-      const fallbackImageLayout = item.kind === 'cover' ? 'editorial_bleed:hero_full'
-        : item.kind === 'closing' ? 'editorial_bleed:closing_full'
-        : item.kind === 'section' ? 'editorial_bleed:chapter_full'
-        : item.kind === 'quote' ? 'editorial_bleed:quote_over_image'
-        : 'presentation_core:editorial_split'
+      const profile = themeDesignProfile(spec.theme)
+      const themedImageLayouts = item.kind === 'cover' ? profile.coverImage
+        : item.kind === 'closing' ? profile.closingImage
+          : item.kind === 'section' ? profile.sectionImage
+            : item.kind === 'quote' ? profile.quoteImage
+              : profile.contentImage
+      const fallbackImageLayout = themedImageLayouts.find(ref => LAYOUT_ASSET_MAP[ref]?.pictureSlots > 0 && !recentRefs.slice(-1).includes(ref))
+        ?? themedImageLayouts.find(ref => LAYOUT_ASSET_MAP[ref]?.pictureSlots > 0)
+        ?? 'presentation_core:editorial_split'
       if (!recentRefs.slice(-1).includes(fallbackImageLayout)) layoutRef = fallbackImageLayout
     }
 
@@ -272,16 +277,20 @@ export function planSlideVisuals(spec: DeckSpec, options: MediaOptions, context:
     )
     if (candidateIdx > 0) {
       const item = spec.pages[candidateIdx]
-      const altRef = item.kind === 'section' ? 'editorial_bleed:chapter_full' : item.kind === 'quote' ? 'editorial_bleed:quote_over_image' : 'presentation_core:editorial_split'
-      const { treatment, family } = treatmentForLayout(altRef, true)
+      const profile = themeDesignProfile(spec.theme)
+      const themedImageLayouts = item.kind === 'section' ? profile.sectionImage
+        : item.kind === 'quote' ? profile.quoteImage
+          : profile.contentImage
+      const altRef = themedImageLayouts.find(ref => LAYOUT_ASSET_MAP[ref]?.pictureSlots > 0) ?? 'presentation_core:editorial_split'
       const prevRef = plans[candidateIdx - 1]?.layoutRef
-      const layoutRef = prevRef === altRef ? 'editorial_bleed:hero_side_scrim' : altRef
+      const layoutRef = (prevRef === altRef ? themedImageLayouts.find(ref => ref !== prevRef && LAYOUT_ASSET_MAP[ref]?.pictureSlots > 0) : undefined) ?? altRef
       const finalLayout = LAYOUT_ASSET_MAP[layoutRef] ? layoutRef : altRef
+      const themedTreatment = treatmentForLayout(finalLayout, true)
       plans[candidateIdx] = {
         ...plans[candidateIdx],
         layoutRef: finalLayout,
-        layoutFamily: LAYOUT_ASSET_MAP[finalLayout]?.family ?? family,
-        treatment: finalLayout === altRef ? treatment : 'side-scrim',
+        layoutFamily: LAYOUT_ASSET_MAP[finalLayout]?.family ?? themedTreatment.family,
+        treatment: themedTreatment.treatment,
         needsImage: true,
         useLocalSvg: !externalAllowed && localSvgAllowed,
         image: {
@@ -291,9 +300,9 @@ export function planSlideVisuals(spec: DeckSpec, options: MediaOptions, context:
           crop: 'cover',
           sourcePreference: externalAllowed ? 'permitted-media' : 'local-svg',
           textRegion: textRegionForLayout(finalLayout),
-          scrimOpacity: 0.74,
+          scrimOpacity: themedTreatment.treatment === 'full-bleed-scrim' || themedTreatment.treatment === 'side-scrim' ? 0.74 : 0,
         },
-        reason: plans[candidateIdx].reason + '；为避免配图只集中在封面，按内容节奏在本非封面页安排视觉主体',
+        reason: plans[candidateIdx].reason + '；为避免配图只集中在封面，按主题内容节奏在本非封面页安排视觉主体',
       }
     }
   }

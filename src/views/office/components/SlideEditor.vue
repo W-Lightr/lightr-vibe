@@ -29,6 +29,7 @@ import type { ImportedSlides } from '../../../services/officeSlideImport'
 import type { SlideDeckSnapshot, SlideChartElement, SlideImageElement, SlidePage, SlideShapeElement, SlideSmartArtElement, SlideTableElement, SlideTextElement } from '../../../types/office'
 import { touchRecent } from '../../../services/officeRecent'
 import { officeDraftKey } from '../../../services/officeDrafts'
+import { flushSlideCache, readSlideCache, writeSlideCache } from '../../../services/slideCache'
 import { openImage } from '../../../services/openImage'
 import { fetchImage, searchImages } from '../../../services/imageService'
 import { isTauri } from '../../../utils/isTauri'
@@ -85,43 +86,88 @@ function isSlidePage(value: unknown): value is SlidePage {
   )
 }
 
-function loadDeckDraft(): SlideDeckDraft | null {
-  try {
-    const raw = localStorage.getItem(DECK_DRAFT_KEY)
-    if (!raw) return null
-    const parsed = JSON.parse(raw) as Partial<SlideDeckDraft>
-    if (parsed.version !== 1 || !Array.isArray(parsed.slides) || parsed.slides.length === 0) {
-      return null
-    }
-    if (!parsed.slides.every(isSlidePage) || typeof parsed.activeSlideId !== 'string') return null
-    return parsed as SlideDeckDraft
-  } catch {
-    return null
-  }
+function describeError(error: unknown): string {
+  const message = error instanceof Error
+    ? error.message
+    : typeof error === 'string'
+      ? error
+      : error == null
+        ? ''
+        : String(error)
+  return message.trim() || '未知错误'
 }
 
-function persistDeckDraft(nextSlides: SlidePage[], nextActiveId: string, backupId?: string): boolean {
-  if (!backupId && props.initialImport) return false
+function parseDeckDraft(raw: string): SlideDeckDraft {
+  let parsed: Partial<SlideDeckDraft>
   try {
-    localStorage.setItem(
-      backupId ? officeDraftKey('slide', backupId) : DECK_DRAFT_KEY,
-      JSON.stringify({
-        version: 1,
-        slides: nextSlides,
-        activeSlideId: nextActiveId,
-        updatedAt: Date.now(),
-        theme: deckTheme.value,
-        design: designState.value,
-        generation: backupId ? undefined : generation,
-      } satisfies SlideDeckDraft),
-    )
-    return true
-  } catch {
-    return false
+    parsed = JSON.parse(raw) as Partial<SlideDeckDraft>
+  } catch (error) {
+    throw new Error(`草稿内容不是有效的 JSON：${describeError(error)}`)
   }
+  if (
+    !parsed ||
+    typeof parsed !== 'object' ||
+    parsed.version !== 1 ||
+    !Array.isArray(parsed.slides) ||
+    parsed.slides.length === 0 ||
+    !parsed.slides.every(isSlidePage) ||
+    typeof parsed.activeSlideId !== 'string'
+  ) {
+    throw new Error('草稿内容格式无效或已损坏')
+  }
+  return parsed as SlideDeckDraft
+}
+
+const draftWriteChains = new Map<string, Promise<void>>()
+let pendingDeckDraftWrites = 0
+let deckDraftWriteError: unknown = null
+
+/** 写入草稿快照；同一 key 的写入串行化，避免旧快照晚到覆盖新快照。 */
+function persistDeckDraft(nextSlides: SlidePage[], nextActiveId: string, backupId?: string): Promise<boolean> {
+  if (!backupId && props.initialImport) return Promise.resolve(false)
+  if (restoring.value) return Promise.reject(new Error('草稿仍在恢复中，请稍候'))
+  if (restoreError.value) return Promise.reject(new Error('草稿恢复失败，已停止写入以保护原稿'))
+  let payload: string
+  try {
+    payload = JSON.stringify({
+      version: 1,
+      slides: nextSlides,
+      activeSlideId: nextActiveId,
+      updatedAt: Date.now(),
+      theme: deckTheme.value,
+      design: designState.value,
+      generation: backupId ? undefined : generation,
+    } satisfies SlideDeckDraft)
+  } catch (error) {
+    return Promise.reject(new Error(`草稿序列化失败：${describeError(error)}`))
+  }
+  const key = backupId ? officeDraftKey('slide', backupId) : DECK_DRAFT_KEY
+  const isDeckDraft = key === DECK_DRAFT_KEY
+  if (isDeckDraft) pendingDeckDraftWrites += 1
+  const previous = draftWriteChains.get(key) ?? Promise.resolve()
+  const run = previous.catch(() => undefined).then(async () => {
+    try {
+      await writeSlideCache(key, payload)
+      await flushSlideCache(key)
+      if (isDeckDraft) deckDraftWriteError = null
+    } catch (error) {
+      if (isDeckDraft) deckDraftWriteError = error
+      throw error
+    } finally {
+      if (isDeckDraft) pendingDeckDraftWrites = Math.max(0, pendingDeckDraftWrites - 1)
+    }
+  })
+  draftWriteChains.set(key, run)
+  const cleanup = () => {
+    if (draftWriteChains.get(key) === run) draftWriteChains.delete(key)
+  }
+  void run.then(cleanup, cleanup)
+  return run.then(() => true)
 }
 
 const designState = ref<DeckDesignState | null>(null)
+const restoring = ref(!props.initialImport)
+const restoreError = ref<string | null>(null)
 /** 服务端单调版本与最近一次已知的服务端页面 JSON（用于判断本地是否有未同步手工修改）。 */
 let currentRevision = 0
 let lastServerSlidesJson = ''
@@ -154,8 +200,10 @@ const clipboardElement = ref<SlideTextElement | null>(null)
 const aiPanelRef = ref<SlideAiPanelExpose | null>(null)
 const canvasEl = ref<HTMLElement | null>(null)
 const zoom = ref(64)
+const autoFit = ref(true)
 const MIN_ZOOM = 30
 const MAX_ZOOM = 200
+let canvasResizeObserver: ResizeObserver | null = null
 const showNotes = ref(true)
 const showOpen = ref(false)
 const showIndex = ref(0)
@@ -246,32 +294,41 @@ const SCAFFOLD_TEXTS = new Set([
   '汇报人：待补充 · 2026',
 ])
 
+/** 仅识别旧版本机器自动写入的模板横幅行；用户自己输入的备注与真实图片引用一律保留。 */
+function isLegacyMachineTemplateLine(line: string): boolean {
+  return /^\s*模板来源：\s*ppt-master\b/i.test(line)
+    || /skills[\\/]ppt-master[\\/]/i.test(line)
+    || /github\.com\/hugohe3\/ppt-master/i.test(line)
+}
+
+function stripLegacyMachineNotes(notes: string | undefined): string {
+  if (!notes) return ''
+  return notes.split('\n').filter(line => !isLegacyMachineTemplateLine(line)).join('\n').replace(/\n{3,}/g, '\n\n').trim()
+}
+
 function stripScaffoldTexts(pages: SlidePage[]): void {
   for (const page of pages) {
     page.elements = page.elements.filter((element) => !SCAFFOLD_TEXTS.has(element.text.trim()))
+    page.notes = stripLegacyMachineNotes(page.notes)
   }
 }
 
-// 恢复上次的 deck：离开首页再回来、或重开窗口都不丢内容
-const restoredDeck = props.initialImport ? null : loadDeckDraft()
-let generation = restoredDeck?.generation
-if (restoredDeck) {
-  stripScaffoldTexts(restoredDeck.slides)
-  slides.value = restoredDeck.slides
-  activeSlideId.value = restoredDeck.activeSlideId
-  designState.value = restoredDeck.design ?? null
-  deckTheme.value = designState.value?.style.theme ?? restoredDeck.theme ?? null
+// 恢复上次的 deck：离开首页再回来、或重开窗口都不丢内容。
+// 草稿位于本地磁盘缓存，必须异步读取；setup 期不阻塞，在 onMounted 中先恢复再注册 deck。
+let generation: SlideDeckDraft['generation'] = undefined
+if (props.initialImport) {
+  if (props.initialImport.slides.length) {
+    slides.value = props.initialImport.slides
+    activeSlideId.value = slides.value[0].id
+  }
+  selectedId.value = null
 }
-if (props.initialImport?.slides.length) {
-  slides.value = props.initialImport.slides
-  activeSlideId.value = slides.value[0].id
-}
-if (restoredDeck || props.initialImport) selectedId.value = null
 ensureSlideImages(slides.value)
 
 const activeSlide = computed(
   () => slides.value.find((slide) => slide.id === activeSlideId.value) ?? slides.value[0],
 )
+const editingBlocked = computed(() => restoring.value || restoreError.value !== null)
 
 const selectedElement = computed(
   () => activeSlide.value?.elements.find((element) => element.id === selectedId.value) ?? null,
@@ -549,6 +606,33 @@ function onResizeEnd(): void {
 }
 
 const scale = computed(() => zoom.value / 100)
+const zoomPercent = computed(() => Math.round(zoom.value))
+
+// 默认按可用宽度自适应：左右各留 10px，高度不足时由滚动容器处理；窄屏触底后允许横向滚动。
+function fitCanvasToWidth(): void {
+  const container = canvasEl.value
+  if (!container) return
+  const styles = window.getComputedStyle(container)
+  const horizontalPadding =
+    (parseFloat(styles.paddingLeft) || 0) + (parseFloat(styles.paddingRight) || 0)
+  const availableWidth = container.clientWidth - horizontalPadding
+  if (availableWidth <= 0) return
+  const fitted = (availableWidth / CANVAS_WIDTH) * 100
+  zoom.value = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, fitted))
+}
+
+function handleCanvasResize(): void {
+  if (autoFit.value) fitCanvasToWidth()
+}
+
+function applyManualZoom(next: number): void {
+  autoFit.value = false
+  zoom.value = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(next)))
+}
+
+function onZoomInput(event: Event): void {
+  applyManualZoom(Number((event.target as HTMLInputElement).value))
+}
 
 const stageConfig = computed(() => ({
   width: CANVAS_WIDTH * scale.value,
@@ -729,37 +813,115 @@ function textConfig(element: SlideTextElement): Record<string, unknown> {
 let syncTimer: ReturnType<typeof setTimeout> | null = null
 let unlistenSlides: (() => void) | null = null
 let disposed = false
+let restoringInFlight: Promise<boolean> | null = null
+let deckSessionStarted = false
 
 function fileSnapshot(): string {
   return JSON.stringify(slides.value)
 }
 let fileBaseline = props.initialImport ? fileSnapshot() : ''
 
-function saveNow(exported = false): boolean | Promise<boolean> {
-  if (props.initialImport) return exportPptx()
-  const saved = persistDeckDraft(slides.value, activeSlideId.value)
-    && touchRecent('slide', DECK_TITLE, props.docId, true)
-  if (saved) toast.success(exported ? '已导出 PPT' : '演示文稿已保存')
-  else toast.error('保存失败，请检查本地空间或导出文件')
-  return saved
+async function restoreDeckDraft(): Promise<boolean> {
+  if (props.initialImport) return true
+  restoring.value = true
+  restoreError.value = null
+  const task = (async (): Promise<boolean> => {
+    try {
+      const raw = await readSlideCache(DECK_DRAFT_KEY)
+      if (disposed) return false
+      if (raw !== null) {
+        const restored = parseDeckDraft(raw)
+        stripScaffoldTexts(restored.slides)
+        slides.value = restored.slides
+        activeSlideId.value = restored.activeSlideId
+        designState.value = restored.design ?? null
+        deckTheme.value = designState.value?.style.theme ?? restored.theme ?? null
+        generation = restored.generation
+        selectedId.value = null
+        ensureSlideImages(slides.value)
+        // 让本次恢复触发的深度 watcher 在恢复态内执行完，避免把刚恢复的草稿当成新改动回写。
+        await nextTick()
+      }
+      return true
+    } catch (error) {
+      if (!disposed) {
+        restoreError.value = describeError(error)
+        toast.error(`草稿恢复失败：${restoreError.value}。已停止编辑以避免覆盖原稿`)
+      }
+      return false
+    } finally {
+      if (!disposed) restoring.value = false
+    }
+  })()
+  restoringInFlight = task
+  const clearTask = () => {
+    if (restoringInFlight === task) restoringInFlight = null
+  }
+  void task.then(clearTask, clearTask)
+  return task
 }
-defineExpose({ saveNow, hasChanges: () => props.initialImport ? !!fileBaseline && fileBaseline !== fileSnapshot() : !!syncTimer })
 
-function syncDeck(): void {
+async function retryRestore(): Promise<void> {
+  if (restoring.value) return
+  restoreError.value = null
+  restoring.value = true
+  const restored = await restoreDeckDraft()
+  if (!disposed && restored) await setupDeckSession()
+}
+
+async function saveNow(exported = false): Promise<boolean> {
+  if (props.initialImport) return exportPptx()
+  if (restoring.value && restoringInFlight) await restoringInFlight
+  if (restoring.value) {
+    toast.warning('草稿仍在恢复中，请稍候再保存')
+    return false
+  }
+  if (restoreError.value) {
+    toast.error('草稿恢复失败，未保存以避免覆盖原稿')
+    return false
+  }
+  try {
+    const persisted = await persistDeckDraft(slides.value, activeSlideId.value)
+    const saved = persisted && touchRecent('slide', DECK_TITLE, props.docId, true)
+    if (saved) toast.success(exported ? '已导出 PPT' : '演示文稿已保存')
+    else toast.error('保存失败，请检查本地空间或导出文件')
+    return saved
+  } catch (error) {
+    toast.error(`保存失败，请检查本地空间或导出文件：${describeError(error)}`)
+    return false
+  }
+}
+
+function hasUnsavedChanges(): boolean {
+  if (props.initialImport) return !!fileBaseline && fileBaseline !== fileSnapshot()
+  return !!syncTimer || pendingDeckDraftWrites > 0 || deckDraftWriteError !== null
+}
+defineExpose({ saveNow, flushDraft, hasChanges: hasUnsavedChanges })
+
+async function syncDeck(): Promise<boolean> {
   syncTimer = null
-  void updateSlideDeck(DECK_ID, slides.value, activeSlideId.value).then(snap => {
+  if (!props.initialImport && (restoring.value || restoreError.value)) return false
+  const nextSlides = slides.value
+  const nextActiveId = activeSlideId.value
+  void updateSlideDeck(DECK_ID, nextSlides, nextActiveId).then(snap => {
     if (snap) {
       currentRevision = snap.revision ?? currentRevision
       lastServerSlidesJson = JSON.stringify(snap.slides)
     }
   }).catch(() => undefined)
-  persistDeckDraft(slides.value, activeSlideId.value)
-  if (!props.initialImport) touchRecent('slide', DECK_TITLE, props.docId)
+  try {
+    await persistDeckDraft(nextSlides, nextActiveId)
+    if (!props.initialImport) touchRecent('slide', DECK_TITLE, props.docId)
+    return true
+  } catch (error) {
+    toast.error(`保存失败，请检查本地空间或导出文件：${describeError(error)}`)
+    return false
+  }
 }
 
 function scheduleSync(): void {
   if (syncTimer) clearTimeout(syncTimer)
-  syncTimer = setTimeout(syncDeck, 400)
+  syncTimer = setTimeout(() => { void syncDeck() }, 400)
 }
 
 function isEditingPage(): boolean {
@@ -769,13 +931,19 @@ function isEditingPage(): boolean {
 /** 撤销以主进程的页面为基准，必须先把防抖窗口里的手工编辑同步过去；立即应用返回快照并防止覆盖目标页手工改动。 */
 async function undoPages(): Promise<void> {
   if (disposed || !props.active || isEditingPage()) throw new Error('请先完成当前编辑再撤销')
+  if (restoring.value) throw new Error('草稿仍在恢复中，请稍候')
+  if (restoreError.value) throw new Error('草稿恢复失败，已停止操作以保护原稿')
   const before = fileSnapshot()
   if (syncTimer) {
     clearTimeout(syncTimer)
     syncTimer = null
   }
-  if (!props.initialImport && !persistDeckDraft(slides.value, activeSlideId.value)) {
-    throw new Error('无法保存当前编辑，未撤销')
+  if (!props.initialImport) {
+    try {
+      await persistDeckDraft(slides.value, activeSlideId.value)
+    } catch (error) {
+      throw new Error(`无法保存当前编辑，未撤销：${describeError(error)}`)
+    }
   }
   const synced = await updateSlideDeck(DECK_ID, slides.value, activeSlideId.value)
   if (synced) {
@@ -786,7 +954,7 @@ async function undoPages(): Promise<void> {
     throw new Error('页面已改变，请核对后重试')
   }
   const undone = await undoSlideDeck(DECK_ID)
-  if (undone) applyRemoteDeck(undone)
+  if (undone) await applyRemoteDeck(undone)
 }
 
 function isDeckDesignState(value: unknown): value is DeckDesignState {
@@ -801,8 +969,9 @@ function refreshUsedLayoutsFromPages(list: SlidePage[]): void {
   designState.value = { ...designState.value, usedCompositions: used, updatedAt: Date.now() }
 }
 
-function applyRemoteDeck(snapshot: SlideDeckSnapshot): void {
+async function applyRemoteDeck(snapshot: SlideDeckSnapshot): Promise<void> {
   if (snapshot.deckId !== DECK_ID) return
+  if (restoring.value || restoreError.value) return
   currentRevision = Math.max(currentRevision, snapshot.revision ?? 0)
   if (snapshot.design && isDeckDesignState(snapshot.design)) {
     designState.value = snapshot.design
@@ -812,7 +981,7 @@ function applyRemoteDeck(snapshot: SlideDeckSnapshot): void {
     if (deferredRemoteTimer) clearTimeout(deferredRemoteTimer)
     deferredRemoteTimer = setTimeout(() => {
       deferredRemoteTimer = null
-      if (!disposed && !isEditingPage()) applyRemoteDeck(snapshot)
+      if (!disposed && !isEditingPage()) void applyRemoteDeck(snapshot).catch(() => undefined)
     }, 500)
     return
   }
@@ -845,12 +1014,19 @@ function applyRemoteDeck(snapshot: SlideDeckSnapshot): void {
   editingSmartArtId.value = null
   ensureSlideImages(snapshot.slides)
   refreshUsedLayoutsFromPages(snapshot.slides)
-  persistDeckDraft(snapshot.slides, activeSlideId.value)
-  if (!props.initialImport) touchRecent('slide', DECK_TITLE, props.docId)
+  try {
+    await persistDeckDraft(snapshot.slides, activeSlideId.value)
+    if (!props.initialImport) touchRecent('slide', DECK_TITLE, props.docId)
+  } catch (error) {
+    toast.warning(`远端文稿已更新，但本地草稿保存失败：${describeError(error)}。请及时导出`)
+    throw error
+  }
 }
 
 let acknowledged: string | undefined
 watch([slides, activeSlideId], () => {
+  // 恢复期间不得把默认空页或尚未恢复完成的中间状态写回草稿。
+  if (restoring.value || restoreError.value) return
   // 已收到原生回执并同步草稿，避免防抖重复同步把后台标签切为活动文稿。
   const saved = acknowledged
   acknowledged = undefined
@@ -863,40 +1039,100 @@ watch([activeSlideId, () => slides.value.length], async () => {
   thumbListRef.value?.querySelector<HTMLElement>('.thumb.active')?.scrollIntoView({ block: 'nearest' })
 })
 
-onMounted(async () => {
-  // 先订阅事件再注册快照，闭合挂载窗口内漏掉 MCP 事件的时间差。
-  unlistenSlides = await onSlideDeckUpdated(applyRemoteDeck)
-  if (disposed) return unlistenSlides?.()
-  const registered = await registerSlideDeck(DECK_ID, slides.value, activeSlideId.value).catch(() => null)
-  if (disposed) return unlistenSlides?.()
-  if (registered) {
-    currentRevision = registered.revision ?? 0
-    lastServerSlidesJson = JSON.stringify(registered.slides)
-    if (!designState.value && registered.design && isDeckDesignState(registered.design)) {
-      designState.value = registered.design
-      deckTheme.value = designState.value.style.theme
+async function setupDeckSession(): Promise<void> {
+  if (deckSessionStarted || disposed) return
+  deckSessionStarted = true
+  try {
+    // 先订阅事件再注册快照，闭合挂载窗口内漏掉 MCP 事件的时间差。
+    unlistenSlides = await onSlideDeckUpdated(snapshot => { void applyRemoteDeck(snapshot).catch(() => undefined) })
+    if (disposed) {
+      unlistenSlides?.()
+      unlistenSlides = null
+      return
     }
-  } else {
-    lastServerSlidesJson = JSON.stringify(slides.value)
+    const registered = await registerSlideDeck(DECK_ID, slides.value, activeSlideId.value).catch(() => null)
+    if (disposed) {
+      unlistenSlides?.()
+      unlistenSlides = null
+      return
+    }
+    if (registered) {
+      currentRevision = registered.revision ?? 0
+      lastServerSlidesJson = JSON.stringify(registered.slides)
+      if (!designState.value && registered.design && isDeckDesignState(registered.design)) {
+        designState.value = registered.design
+        deckTheme.value = designState.value.style.theme
+      }
+    } else {
+      lastServerSlidesJson = JSON.stringify(slides.value)
+    }
+    if (designState.value) void saveSlideDesign(DECK_ID, designState.value).catch(() => undefined)
+    void activateSlideDeck(DECK_ID).catch(() => undefined)
+    if (!props.initialImport) touchRecent('slide', DECK_TITLE, props.docId)
+    window.addEventListener('beforeunload', flushDeck)
+    window.addEventListener('keydown', onKeydown)
+    canvasEl.value?.addEventListener('wheel', onCanvasWheel, { passive: false })
+  } catch (error) {
+    if (!disposed) toast.error(`初始化演示文稿失败：${describeError(error)}`)
   }
-  if (designState.value) void saveSlideDesign(DECK_ID, designState.value).catch(() => undefined)
-  void activateSlideDeck(DECK_ID).catch(() => undefined)
-  if (!props.initialImport) touchRecent('slide', DECK_TITLE, props.docId)
-  window.addEventListener('beforeunload', flushDeck)
-  window.addEventListener('keydown', onKeydown)
-  canvasEl.value?.addEventListener('wheel', onCanvasWheel, { passive: false })
+}
+
+onMounted(async () => {
+  fitCanvasToWidth()
+  window.addEventListener('resize', handleCanvasResize)
+  if (canvasEl.value && typeof ResizeObserver !== 'undefined') {
+    canvasResizeObserver = new ResizeObserver(handleCanvasResize)
+    canvasResizeObserver.observe(canvasEl.value)
+  }
+  if (!props.initialImport) {
+    const restored = await restoreDeckDraft()
+    if (disposed || !restored) return
+  }
+  await setupDeckSession()
 })
 
 watch(() => props.active, (activeNow, wasActive) => {
-  if (activeNow && !wasActive && !disposed) void activateSlideDeck(DECK_ID).catch(() => undefined)
+  if (activeNow && !wasActive && !disposed && !restoring.value && !restoreError.value) {
+    void activateSlideDeck(DECK_ID).catch(() => undefined)
+  }
 })
 
-function flushDeck() {
+function flushDeck(): void {
   // 防抖窗口里的最后一次改动先落盘再卸载
   if (syncTimer) {
     clearTimeout(syncTimer)
     syncTimer = null
-    syncDeck()
+    void syncDeck()
+  }
+}
+
+async function flushDraft(): Promise<boolean> {
+  if (props.initialImport) return true
+  if (restoring.value && restoringInFlight) await restoringInFlight
+  if (restoring.value) {
+    toast.warning('草稿仍在恢复中，请稍候再保存')
+    return false
+  }
+  if (restoreError.value) {
+    toast.error('草稿恢复失败，未保存以避免覆盖原稿')
+    return false
+  }
+  try {
+    if (syncTimer) {
+      clearTimeout(syncTimer)
+      syncTimer = null
+      return await syncDeck()
+    }
+    const pendingWrite = draftWriteChains.get(DECK_DRAFT_KEY)
+    if (pendingWrite) await pendingWrite
+    if (deckDraftWriteError) {
+      await persistDeckDraft(slides.value, activeSlideId.value)
+      touchRecent('slide', DECK_TITLE, props.docId)
+    }
+    return true
+  } catch (error) {
+    toast.error(`保存失败，请检查本地空间或导出文件：${describeError(error)}`)
+    return false
   }
 }
 
@@ -912,11 +1148,14 @@ onBeforeUnmount(() => {
   unlistenSlides = null
   window.removeEventListener('keydown', onKeydown)
   window.removeEventListener('pointermove', onResizeMove)
+  window.removeEventListener('resize', handleCanvasResize)
+  canvasResizeObserver?.disconnect()
+  canvasResizeObserver = null
   canvasEl.value?.removeEventListener('wheel', onCanvasWheel)
 })
 
 function setZoom(next: number): void {
-  zoom.value = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(next)))
+  applyManualZoom(next)
 }
 
 /** Ctrl + 滚轮缩放画布；缩放锚定在鼠标位置，避免滚动条跳走 */
@@ -928,9 +1167,10 @@ function onCanvasWheel(event: WheelEvent): void {
   const previous = zoom.value
   const next = Math.min(
     MAX_ZOOM,
-    Math.max(MIN_ZOOM, previous + (event.deltaY > 0 ? -8 : 8)),
+    Math.max(MIN_ZOOM, Math.round(previous + (event.deltaY > 0 ? -8 : 8))),
   )
   if (next === previous) return
+  autoFit.value = false
   const rect = container.getBoundingClientRect()
   const pointerX = event.clientX - rect.left
   const pointerY = event.clientY - rect.top
@@ -946,6 +1186,7 @@ function onCanvasWheel(event: WheelEvent): void {
 
 function onKeydown(event: KeyboardEvent): void {
   if (!props.active) return
+  if (restoring.value || restoreError.value) return
   if (showOpen.value) return
   if (event.key !== 'Delete' && event.key !== 'Backspace') return
   const target = event.target as HTMLElement | null
@@ -1306,6 +1547,8 @@ function imagePlacement(page: SlidePage, ratio: number, side?: ImageRequest['sid
 }
 
 const editImage: EditImage = async (request) => {
+  if (restoring.value) throw new Error('草稿仍在恢复中，请稍候')
+  if (restoreError.value) throw new Error('草稿恢复失败，已停止操作以保护原稿')
   const index = request.index ?? slides.value.findIndex(page => page.id === activeSlideId.value)
   const page = slides.value[index]
   if (!page || !props.active || disposed) throw new Error('找不到目标页，请核对页码')
@@ -1733,14 +1976,14 @@ function buildScopedRequest(
   }
 }
 
-function applyCommittedSnapshot(
+async function applyCommittedSnapshot(
   list: SlidePage[],
   activeId: string,
   revision: number | undefined,
   runId: string,
   theme: SlideTheme | undefined,
   meta: CommitPageMeta,
-): void {
+): Promise<void> {
   if (revision !== undefined) currentRevision = revision
   lastServerSlidesJson = JSON.stringify(list)
   acknowledged = lastServerSlidesJson
@@ -1758,10 +2001,12 @@ function applyCommittedSnapshot(
   refreshUsedLayoutsFromPages(slides.value)
   ensureSlideImages(slides.value)
   if (!props.initialImport) {
-    if (!persistDeckDraft(slides.value, activeSlideId.value)) {
-      toast.warning('页面已写入画布，但本地草稿保存空间不足，请及时导出')
+    try {
+      await persistDeckDraft(slides.value, activeSlideId.value)
+      touchRecent('slide', DECK_TITLE, props.docId)
+    } catch (error) {
+      toast.warning(`页面已写入画布，但本地草稿保存失败：${describeError(error)}，请及时导出`)
     }
-    touchRecent('slide', DECK_TITLE, props.docId)
   }
 }
 
@@ -1773,6 +2018,8 @@ async function commitScopedPage(
   meta: CommitPageMeta,
 ): Promise<void> {
   if (disposed || !props.active) throw new Error('请回到生成中的演示文稿再继续')
+  if (restoring.value) throw new Error('草稿仍在恢复中，请稍候')
+  if (restoreError.value) throw new Error('草稿恢复失败，已停止操作以保护原稿')
   if (isEditingPage()) throw new Error('请完成当前编辑后继续生成')
   if (!meta.operationId || !page.id) throw new Error('提交缺少 operationId 或页面稳定 ID')
 
@@ -1791,7 +2038,11 @@ async function commitScopedPage(
   let current = slides.value
   // 追加/插入的本地幂等短路：同 ID 页面已在文稿中（重试或晚到回执）不重复插入，也不覆盖用户对其的手工编辑。
   if ((meta.mode === 'append' || meta.mode === 'insert') && current.some(p => p.id === page.id)) {
-    persistDeckDraft(current, activeSlideId.value)
+    try {
+      await persistDeckDraft(current, activeSlideId.value)
+    } catch (error) {
+      throw new Error(`草稿写入失败，请检查本地空间：${describeError(error)}`)
+    }
     return
   }
 
@@ -1800,8 +2051,14 @@ async function commitScopedPage(
     backedUpRunIds.add(runId)
     if (hasContent.value) {
       const backup = createId('slide')
-      if (!persistDeckDraft(current, activeSlideId.value, backup) ||
-        !touchRecent('slide', `${DECK_TITLE}（生成前副本）`, backup, true)) {
+      try {
+        await persistDeckDraft(current, activeSlideId.value, backup)
+      } catch (error) {
+        backedUpRunIds.delete(runId)
+        throw new Error(`无法保存原稿副本，已停止生成。请检查本地空间：${describeError(error)}`)
+      }
+      if (!touchRecent('slide', `${DECK_TITLE}（生成前副本）`, backup, true)) {
+        backedUpRunIds.delete(runId)
         throw new Error('无法保存原稿副本，已停止生成。请检查本地空间')
       }
       toast.info('已在最近文件中保留生成前副本')
@@ -1824,7 +2081,7 @@ async function commitScopedPage(
     const fresh = await getSlideDeck(DECK_ID).catch(() => null)
     if (!fresh) throw cause
     currentRevision = fresh.revision ?? currentRevision
-    applyRemoteDeck(fresh)
+    await applyRemoteDeck(fresh)
     current = fresh.slides
     if (meta.mode === 'append' || meta.mode === 'insert') {
       if (typeof meta.beforeId === 'string') {
@@ -1851,10 +2108,10 @@ async function commitScopedPage(
   }
 
   if (outcome && Array.isArray(outcome.state?.slides)) {
-    applyCommittedSnapshot(outcome.state.slides, page.id, outcome.state.revision ?? outcome.revision, runId, theme, meta)
+    await applyCommittedSnapshot(outcome.state.slides, page.id, outcome.state.revision ?? outcome.revision, runId, theme, meta)
   } else {
     // 浏览器简易 IPC mock 未返回 outcome 时，应用与契约一致的本地结果（真实 Tauri 始终返回 outcome）。
-    applyCommittedSnapshot(optimistic, page.id, undefined, runId, theme, meta)
+    await applyCommittedSnapshot(optimistic, page.id, undefined, runId, theme, meta)
   }
   await nextTick()
 }
@@ -1870,6 +2127,8 @@ async function commitPage(
 ): Promise<void> {
   if (meta) return commitScopedPage(page, runId, theme, meta)
   if (disposed || !props.active) throw new Error('请回到生成中的演示文稿再继续')
+  if (restoring.value) throw new Error('草稿仍在恢复中，请稍候')
+  if (restoreError.value) throw new Error('草稿恢复失败，已停止操作以保护原稿')
   if (isEditingPage()) {
     throw new Error('请完成当前编辑后继续生成')
   }
@@ -1880,8 +2139,12 @@ async function commitPage(
     if (index !== 0 || expected) throw new Error('草稿与生成进度不一致，请重新核对')
     if (hasContent.value) {
       const backup = createId('slide')
-      if (!persistDeckDraft(current, activeSlideId.value, backup) ||
-        !touchRecent('slide', `${DECK_TITLE}（生成前副本）`, backup, true)) {
+      try {
+        await persistDeckDraft(current, activeSlideId.value, backup)
+      } catch (error) {
+        throw new Error(`无法保存原稿副本，已停止生成。请检查本地空间：${describeError(error)}`)
+      }
+      if (!touchRecent('slide', `${DECK_TITLE}（生成前副本）`, backup, true)) {
         throw new Error('无法保存原稿副本，已停止生成。请检查本地空间')
       }
       toast.info('已在最近文件中保留生成前副本')
@@ -1892,8 +2155,12 @@ async function commitPage(
       throw new Error('页面顺序或数量已改变，已保留当前编辑')
     }
     if (current[index]?.id === page.id && !expected) {
-      if (!props.initialImport && !persistDeckDraft(current, activeSlideId.value)) {
-        throw new Error('草稿写入失败，请检查本地空间')
+      if (!props.initialImport) {
+        try {
+          await persistDeckDraft(current, activeSlideId.value)
+        } catch (error) {
+          throw new Error(`草稿写入失败，请检查本地空间：${describeError(error)}`)
+        }
       }
       return
     }
@@ -1912,6 +2179,8 @@ async function submitPage(
   current: SlidePage[],
   run?: { runId: string; starting: boolean; theme?: SlideTheme },
 ): Promise<void> {
+  if (restoring.value) throw new Error('草稿仍在恢复中，请稍候')
+  if (restoreError.value) throw new Error('草稿恢复失败，已停止操作以保护原稿')
   const pages = run?.starting ? [] : current.slice()
   pages[index] = JSON.parse(JSON.stringify(page)) as SlidePage
   const before = fileSnapshot()
@@ -1938,8 +2207,14 @@ async function submitPage(
   selectedTableId.value = selectedChartId.value = selectedSmartArtId.value = null
   ensureSlideImages([page])
   if (!props.initialImport) {
-    if (!persistDeckDraft(pages, page.id)) throw new Error('草稿写入失败，请检查本地空间')
-    touchRecent('slide', DECK_TITLE, props.docId)
+    try {
+      const saved = await persistDeckDraft(pages, page.id)
+      if (!saved) throw new Error('草稿写入失败，请检查本地空间')
+      touchRecent('slide', DECK_TITLE, props.docId)
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith('草稿写入失败')) throw error
+      throw new Error(`草稿写入失败，请检查本地空间：${describeError(error)}`)
+    }
   }
   await nextTick()
 }
@@ -1956,9 +2231,12 @@ const slideDeckHooks: SlideCreationHooks = {
   getActiveSlideId: () => activeSlideId.value,
   getDesign: () => designState.value,
   updateDesign: (next) => {
+    if (restoring.value || restoreError.value) return
     designState.value = next
     void saveSlideDesign(DECK_ID, next).catch(() => undefined)
-    persistDeckDraft(slides.value, activeSlideId.value)
+    void persistDeckDraft(slides.value, activeSlideId.value).catch((error) => {
+      toast.error(`草稿保存失败，请检查本地空间或导出文件：${describeError(error)}`)
+    })
   },
   getSnapshotRevision: () => (currentRevision > 0 ? currentRevision : null),
   isEditorActive: () => props.active,
@@ -2174,7 +2452,9 @@ async function exportPptx(): Promise<boolean> {
         })
       }
       const credits = new Set(page.images?.map(image => image.credit).filter(Boolean))
-      const notes = [page.notes, ...Array.from(credits).filter(credit => credit && !page.notes?.includes(credit))
+      // 导出备注仅剔除旧机器模板横幅行；用户备注与真实图片引用完整保留
+      const cleanNotes = stripLegacyMachineNotes(page.notes)
+      const notes = [cleanNotes, ...Array.from(credits).filter(credit => credit && !cleanNotes.includes(credit))
         .map(credit => '图片来源：' + credit)].filter(Boolean).join('\n')
       if (notes.trim()) slide.addNotes(notes)
     }
@@ -2201,7 +2481,8 @@ async function exportPptx(): Promise<boolean> {
 </script>
 
 <template>
-  <section class="flex min-h-0 flex-1 flex-col bg-surface-app">
+  <section class="relative flex min-h-0 flex-1 flex-col bg-surface-app">
+    <div class="flex min-h-0 flex-1 flex-col" :inert="editingBlocked">
     <SlideRibbon
       :slides="slides"
       :selected="selectedElement"
@@ -2228,7 +2509,7 @@ async function exportPptx(): Promise<boolean> {
       @paste="pasteElement"
       @locate="locate"
       @format="formatSelected"
-      @update:zoom="zoom = $event"
+      @update:zoom="applyManualZoom"
       @update:show-notes="showNotes = $event"
       @apply-background="applyBackground"
     />
@@ -2271,49 +2552,52 @@ async function exportPptx(): Promise<boolean> {
 
           <!-- 画布 + 备注 -->
           <div class="flex min-h-0 min-w-0 flex-1 flex-col">
-            <div v-if="selectedAssetBox" class="asset-bar">
-              <span class="asset-title">{{ selectedAssetBox.kind === 'shape' ? '形状' : selectedAssetBox.kind === 'table' ? '表格' : selectedAssetBox.kind === 'chart' ? '图表' : selectedAssetBox.kind === 'smartart' ? 'SmartArt' : '图片' }}</span>
-              <template v-if="selectedShape">
-                <label class="asset-color">
-                  填充
-                  <input type="color" :value="selectedShape.fill" @input="setShapeFill" />
+            <!-- 资产工具栏固定占位：选中/取消只切换内容，不改变画布尺寸与位置；未选中时与画布底色融为一体 -->
+            <div class="asset-bar-slot">
+              <div v-if="selectedAssetBox" class="asset-bar">
+                <span class="asset-title">{{ selectedAssetBox.kind === 'shape' ? '形状' : selectedAssetBox.kind === 'table' ? '表格' : selectedAssetBox.kind === 'chart' ? '图表' : selectedAssetBox.kind === 'smartart' ? 'SmartArt' : '图片' }}</span>
+                <template v-if="selectedShape">
+                  <label class="asset-color">
+                    填充
+                    <input type="color" :value="selectedShape.fill" @input="setShapeFill" />
+                  </label>
+                  <label class="asset-color">
+                    描边
+                    <input type="color" :value="selectedShape.stroke ?? '#ffffff'" @input="setShapeStroke" />
+                  </label>
+                </template>
+                <template v-else-if="selectedImage">
+                  <button class="asset-btn" @click="replaceSelectedImage">替换图片</button>
+                </template>
+                <template v-else-if="selectedTable">
+                  <button class="asset-btn" @click="editTable(selectedTable.id)">编辑内容</button>
+                  <label class="asset-check">
+                    <input type="checkbox" :checked="selectedTable.header" @change="toggleTableHeader" />
+                    首行表头
+                  </label>
+                </template>
+                <template v-else-if="selectedChart">
+                  <button class="asset-btn" @click="editChart(selectedChart.id)">编辑数据</button>
+                </template>
+                <template v-else-if="selectedSmartArt">
+                  <button class="asset-btn" @click="editSmartArt(selectedSmartArt.id)">编辑内容</button>
+                </template>
+                <label v-if="selectedShape || selectedImage" class="asset-opacity">
+                  透明度
+                  <input
+                    type="range"
+                    min="20"
+                    max="100"
+                    step="5"
+                    :value="Math.round((selectedShape?.opacity ?? selectedImage?.opacity ?? 1) * 100)"
+                    @input="setAssetOpacity"
+                  />
                 </label>
-                <label class="asset-color">
-                  描边
-                  <input type="color" :value="selectedShape.stroke ?? '#ffffff'" @input="setShapeStroke" />
-                </label>
-              </template>
-              <template v-else-if="selectedImage">
-                <button class="asset-btn" @click="replaceSelectedImage">替换图片</button>
-              </template>
-              <template v-else-if="selectedTable">
-                <button class="asset-btn" @click="editTable(selectedTable.id)">编辑内容</button>
-                <label class="asset-check">
-                  <input type="checkbox" :checked="selectedTable.header" @change="toggleTableHeader" />
-                  首行表头
-                </label>
-              </template>
-              <template v-else-if="selectedChart">
-                <button class="asset-btn" @click="editChart(selectedChart.id)">编辑数据</button>
-              </template>
-              <template v-else-if="selectedSmartArt">
-                <button class="asset-btn" @click="editSmartArt(selectedSmartArt.id)">编辑内容</button>
-              </template>
-              <label v-if="selectedShape || selectedImage" class="asset-opacity">
-                透明度
-                <input
-                  type="range"
-                  min="20"
-                  max="100"
-                  step="5"
-                  :value="Math.round((selectedShape?.opacity ?? selectedImage?.opacity ?? 1) * 100)"
-                  @input="setAssetOpacity"
-                />
-              </label>
-              <span class="flex-1" />
-              <button class="asset-btn" @click="moveAsset(-1)">下移一层</button>
-              <button class="asset-btn" @click="moveAsset(1)">上移一层</button>
-              <button class="asset-btn danger" @click="removeSelected">删除</button>
+                <span class="flex-1" />
+                <button class="asset-btn" @click="moveAsset(-1)">下移一层</button>
+                <button class="asset-btn" @click="moveAsset(1)">上移一层</button>
+                <button class="asset-btn danger" @click="removeSelected">删除</button>
+              </div>
             </div>
             <div ref="canvasEl" class="slide-canvas" @click.self="selectedId = null; selectedImageId = null; selectedShapeId = null; selectedTableId = null; selectedChartId = null; selectedSmartArtId = null; commitEdit()">
               <div class="slide-paper" :style="slideWrapperStyle">
@@ -2484,9 +2768,9 @@ async function exportPptx(): Promise<boolean> {
           </button>
           <div class="zoom">
             <button class="zoom-btn" title="缩小" @click="setZoom(zoom - 10)">−</button>
-            <input v-model.number="zoom" type="range" min="30" max="200" step="1" class="zoom-range" aria-label="缩放" />
+            <input :value="zoomPercent" type="range" min="30" max="200" step="1" class="zoom-range" aria-label="缩放" @input="onZoomInput" />
             <button class="zoom-btn" title="放大" @click="setZoom(zoom + 10)">＋</button>
-            <span class="tnum zoom-value">{{ zoom }}%</span>
+            <span class="tnum zoom-value">{{ zoomPercent }}%</span>
           </div>
         </footer>
       </div>
@@ -2519,6 +2803,27 @@ async function exportPptx(): Promise<boolean> {
       :start-index="showIndex"
       @close="showOpen = false"
     />
+    </div>
+
+    <div
+      v-if="editingBlocked"
+      class="restore-overlay"
+      :role="restoring ? 'status' : 'alert'"
+      aria-live="assertive"
+    >
+      <div class="restore-card">
+        <template v-if="restoring">
+          <h2 class="restore-title">正在加载本地草稿…</h2>
+          <p class="restore-text">草稿恢复完成前已暂停编辑与保存，避免覆盖原稿。</p>
+        </template>
+        <template v-else>
+          <h2 class="restore-title">草稿恢复失败</h2>
+          <p class="restore-error">{{ restoreError }}</p>
+          <p class="restore-text">已暂停编辑与保存以保护原稿，请重试读取本地草稿。</p>
+          <button type="button" class="restore-btn" @click="retryRestore">重试读取</button>
+        </template>
+      </div>
+    </div>
   </section>
 </template>
 
@@ -2596,27 +2901,66 @@ async function exportPptx(): Promise<boolean> {
 }
 
 .slide-canvas {
-  display: flex;
+  display: block;
+  min-width: 0;
   min-height: 0;
   flex: 1;
-  align-items: flex-start;
-  justify-content: center;
   overflow: auto;
   background: light-dark(#d9dde3, var(--color-surface-panel));
-  padding: 28px;
+  padding: 10px;
+  /* 隐藏滚动条占位，避免自适应缩放时滚动条出现/消失造成宽度反馈抖动 */
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.slide-canvas::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.asset-bar-slot {
+  display: flex;
+  height: 34px;
+  min-width: 0;
+  flex-shrink: 0;
+  align-items: center;
+  overflow: hidden;
+  background: light-dark(#d9dde3, var(--color-surface-panel));
 }
 
 .asset-bar {
   display: flex;
+  width: 100%;
   height: 34px;
+  min-width: 0;
   flex-shrink: 0;
   align-items: center;
   gap: 10px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  white-space: nowrap;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
   border-bottom: 1px solid light-dark(#e1e4e8, var(--color-line));
   background: light-dark(#fff, var(--color-surface-raised));
   padding: 0 10px;
   font-size: 11.5px;
   color: light-dark(#4b5057, var(--color-neutral-600));
+}
+
+.asset-bar::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.asset-title,
+.asset-color,
+.asset-check,
+.asset-btn,
+.asset-opacity {
+  flex-shrink: 0;
 }
 
 .asset-title {
@@ -2693,6 +3037,7 @@ async function exportPptx(): Promise<boolean> {
 .slide-paper {
   position: relative;
   flex-shrink: 0;
+  margin: 0 auto;
   background: #fff;
   box-shadow:
     0 2px 6px rgb(0 0 0 / 22%),
@@ -2860,5 +3205,67 @@ async function exportPptx(): Promise<boolean> {
 .zoom-value {
   min-width: 36px;
   text-align: right;
+}
+
+.restore-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: light-dark(rgb(255 255 255 / 92%), rgb(24 24 27 / 90%));
+  backdrop-filter: blur(2px);
+}
+
+.restore-card {
+  width: min(460px, 100%);
+  border: 1px solid light-dark(#d9dde3, var(--color-line-strong));
+  border-radius: 12px;
+  background: light-dark(#fff, var(--color-surface-raised));
+  padding: 24px;
+  color: light-dark(#232528, var(--color-neutral-800));
+  box-shadow: 0 12px 32px rgb(0 0 0 / 16%);
+}
+
+.restore-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.restore-error {
+  margin: 10px 0 0;
+  border-radius: 6px;
+  background: light-dark(#fef3f2, rgb(180 35 24 / 16%));
+  padding: 10px 12px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: light-dark(#b42318, #fda29b);
+  overflow-wrap: anywhere;
+}
+
+.restore-text {
+  margin: 10px 0 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: light-dark(#5c6067, var(--color-neutral-600));
+}
+
+.restore-btn {
+  margin-top: 16px;
+  height: 32px;
+  border-radius: 6px;
+  background: light-dark(#185abd, var(--color-blue-300));
+  padding: 0 16px;
+  font-size: 13px;
+  font-weight: 500;
+  color: light-dark(#fff, #101828);
+  cursor: pointer;
+}
+
+.restore-btn:hover {
+  filter: brightness(1.06);
 }
 </style>

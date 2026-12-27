@@ -13,7 +13,8 @@ import { openOfficeFile, type ImportedOfficeFile } from '../../services/openOffi
 import { filePathKey, touchRecent, isListed, officeRecentEntries, OFFICE_KIND_TITLES } from '../../services/officeRecent'
 import { createId } from '../../utils/id'
 import { getAppWindow } from '../../utils/window'
-import { discardOfficeDraft, readOfficeDraft, readWordDraft } from '../../services/officeDrafts'
+import { discardOfficeDraft, officeDraftKey, readOfficeDraft, readWordDraft, slideCreationKey } from '../../services/officeDrafts'
+import { flushSlideCache, readSlideCache } from '../../services/slideCache'
 import { isOfficeAgentBusy } from '../../composables/useOfficeAgent'
 import type { OfficeDocDraft, OfficeMode } from '../../types/office'
 
@@ -118,6 +119,40 @@ function needsSave(tab: Tab) {
   return created.has(tab.id) && !isListed(tab.id) && !!(editors.get(tab.id)?.hasChanges?.() || readOfficeDraft(tab.kind, tab.id))
 }
 
+function slideCacheKeys(tab: Tab): string[] {
+  return tab.kind === 'slide' ? [officeDraftKey('slide', tab.id), slideCreationKey('office-slide-' + tab.id)] : []
+}
+
+async function waitSlideCaches(tabs: Tab[]): Promise<boolean> {
+  try {
+    await Promise.all(tabs.flatMap(tab => slideCacheKeys(tab).map(key => flushSlideCache(key))))
+    return true
+  } catch (error) {
+    message.error('幻灯片缓存保存失败：' + (error instanceof Error ? error.message : String(error)))
+    return false
+  }
+}
+
+async function needsSaveAsync(tab: Tab): Promise<boolean> {
+  if (needsSave(tab)) return true
+  if (tab.imported || tab.kind !== 'slide' || !created.has(tab.id) || isListed(tab.id)) return false
+  try {
+    return (await readSlideCache(officeDraftKey('slide', tab.id))) !== null
+  } catch {
+    return true
+  }
+}
+
+async function discardDrafts(tabs: Tab[]): Promise<boolean> {
+  try {
+    await Promise.all(tabs.filter(tab => !tab.imported).map(tab => discardOfficeDraft(tab.kind, tab.id)))
+    return true
+  } catch (error) {
+    message.error('清理草稿失败：' + (error instanceof Error ? error.message : String(error)))
+    return false
+  }
+}
+
 let unlistenClose: (() => void) | undefined
 let prompting = false
 useRestartGuard(() => opening || prompting || tabs.value.some(tab =>
@@ -126,10 +161,19 @@ useRestartGuard(() => opening || prompting || tabs.value.some(tab =>
 onMounted(async () => {
   const win = getAppWindow()
   if (win?.label !== 'office-window') return
+  let closing = false
+  const finishClose = () => {
+    closing = true
+    return win.close().catch(error => {
+      closing = false
+      throw error
+    })
+  }
   unlistenClose = await win.onCloseRequested(async event => {
-    const drafts = tabs.value.filter(needsSave)
+    if (closing) return
     const pending = tabs.value.filter(tab => !tab.imported && isListed(tab.id) && editors.get(tab.id)?.hasChanges?.() && editors.get(tab.id)?.flushDraft)
-    if (!drafts.length && !pending.length) return
+    const slideTabs = tabs.value.filter(tab => tab.kind === 'slide')
+    if (!tabs.value.some(needsSave) && !pending.length && !slideTabs.length) return
     event.preventDefault()
     if (prompting) return
     prompting = true
@@ -140,9 +184,15 @@ onMounted(async () => {
         return
       }
     }
+    if (slideTabs.length && !await waitSlideCaches(slideTabs)) {
+      prompting = false
+      return
+    }
+    const drafts: Tab[] = []
+    for (const tab of tabs.value) if (await needsSaveAsync(tab)) drafts.push(tab)
     if (!drafts.length) {
       prompting = false
-      await win.close()
+      await finishClose()
       return
     }
     dialog.warning({
@@ -150,16 +200,29 @@ onMounted(async () => {
       positiveText: '全部保存并关闭', negativeText: '不保存',
       onPositiveClick: async () => {
         for (const tab of drafts) if (!await save(tab.id)) return false
-        await win.close()
+        for (const tab of drafts) {
+          const editor = editors.get(tab.id)
+          if (editor?.flushDraft && editor.hasChanges?.() && !await editor.flushDraft()) {
+            message.error('文档保存失败，请先导出文件')
+            return false
+          }
+        }
+        if (!await waitSlideCaches(tabs.value)) return false
+        await finishClose()
       },
       onNegativeClick: async () => {
+        for (const tab of drafts) {
+          if (!tab.imported && tab.kind === 'slide') {
+            await editors.get(tab.id)?.flushDraft?.().catch(() => false)
+          }
+        }
         for (const tab of drafts) {
           const index = tabs.value.indexOf(tab)
           if (index !== -1) tabs.value.splice(index, 1)
         }
         await nextTick()
-        for (const tab of drafts) if (!tab.imported) discardOfficeDraft(tab.kind, tab.id)
-        await win.close()
+        if (!await discardDrafts(drafts)) return false
+        await finishClose()
       },
       onAfterLeave: () => { prompting = false },
     })
@@ -169,19 +232,31 @@ onUnmounted(() => unlistenClose?.())
 
 async function closeTab(tab: Tab) {
   if (busy(tab)) return message.info('请先停止此标签的 AI 任务，或等待任务完成')
-  function close(discard = false) {
+  async function close(discard = false): Promise<boolean> {
     const index = tabs.value.indexOf(tab)
-    if (index < 0) return
+    if (index < 0) return true
+    if (discard && !tab.imported && tab.kind === 'slide') {
+      await editors.get(tab.id)?.flushDraft?.().catch(() => false)
+    }
     created.delete(tab.id)
     tabs.value.splice(index, 1)
     if (active.value === tab.id) select((tabs.value[index] ?? tabs.value[index - 1])?.id ?? '')
-    if (discard && !tab.imported) void nextTick(() => discardOfficeDraft(tab.kind, tab.id))
+    await nextTick()
+    return discard ? discardDrafts([tab]) : waitSlideCaches([tab])
   }
   if (needsSave(tab)) {
     dialog.warning({
       title: `保存「${tab.title}」？`, content: tab.imported ? '另存为可保留修改，最近使用仍指向原文件。' : '保存后可从最近使用中重新打开。',
       positiveText: '保存并关闭', negativeText: '不保存',
-      onPositiveClick: async () => { if (!await save(tab.id)) return false; close() },
+      onPositiveClick: async () => {
+        if (!await save(tab.id)) return false
+        const editor = editors.get(tab.id)
+        if (editor?.flushDraft && editor.hasChanges?.() && !await editor.flushDraft()) {
+          message.error('文档保存失败，请先导出文件')
+          return false
+        }
+        return await close()
+      },
       onNegativeClick: () => close(true),
     })
   } else {
@@ -190,7 +265,7 @@ async function closeTab(tab: Tab) {
       message.error('文档保存失败，请先导出文件')
       return
     }
-    close()
+    await close()
   }
 }
 

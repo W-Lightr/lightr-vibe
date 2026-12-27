@@ -1,4 +1,6 @@
 import type { DeckSpec, SlideSpec } from './deckTemplates'
+import { blendHex, isDarkColor } from './slideColor.ts'
+import { themeDesignProfile } from './slideTheme.ts'
 
 /** 幻灯片只能选取内置图形。资料文字仅参与题材和构图选择，不得插入 SVG。 */
 function sceneFor(subject: string) {
@@ -25,16 +27,22 @@ function isPortrait(item: SlideSpec) {
 /** 内部坐标 400×500。正文图裁掉上下各 50 单位，主视觉始终位于中间安全区。 */
 export function illustrationSvg(spec: DeckSpec, index: number): string {
   const item = spec.pages[index]
+  const profile = themeDesignProfile(spec.theme)
   const subject = [item.title, item.imageQuery, item.subtitle].join(' ')
-  const scene = sceneFor(subject) ?? (item.kind === 'cover' ? sceneFor(spec.topic) : undefined) ?? 'abstract'
+  const scene = sceneFor(subject) ?? (item.kind === 'cover' ? sceneFor(spec.topic) : undefined) ?? profile.illustrationFallback
   const accent = color(spec.theme.accent, '#3989e9')
-  const dark = ['tech', 'graphite', 'business', 'midnight'].includes(spec.theme.key)
-  const ink = color(dark ? spec.theme.background : spec.theme.text, '#10243c')
-  const paper = color(dark ? spec.theme.text : spec.theme.background, '#fff9ee')
-  const seed = Array.from(subject.slice(0, 80)).reduce((n, c) => n + c.charCodeAt(0), 53 * index)
+  const bg = color(spec.theme.background, '#ffffff')
+  const fg = color(spec.theme.text, '#10243c')
+  const dark = isDarkColor(bg)
+  const ink = dark ? bg : fg
+  const paper = dark ? fg : bg
+  const themeSalt = Array.from(String(spec.theme.key ?? '')).reduce((n, c) => n + c.charCodeAt(0), 0)
+  const seed = Array.from(subject.slice(0, 80)).reduce((n, c) => n + c.charCodeAt(0), 53 * index) + themeSalt * 17
   const sun = 100 + seed % 195
+  const sunTone = dark ? paper : accent
+  const sunOpacity = dark ? 1 : 0.3
   const landscape = `
-    <circle cx="${sun}" cy="178" r="96" fill="${paper}"/>
+    <circle cx="${sun}" cy="178" r="96" fill="${sunTone}" opacity="${sunOpacity}"/>
     <path d="M0 254L84 182L110 211L142 187L211 261L290 194L310 215L400 124V500H0Z" fill="${accent}" opacity=".58"/>
     <path d="M0 186L39 210L93 175L195 263L250 231L324 270L400 226V500H0Z" fill="${accent}"/>
     <path d="M49 204L93 175L130 207L97 192L85 206L84 194Z" fill="${paper}"/>
@@ -63,7 +71,7 @@ export function illustrationSvg(spec: DeckSpec, index: number): string {
       </g>`).join('')
   } else if (scene === 'city') {
     drawing = `
-      <circle cx="${sun}" cy="162" r="94" fill="${paper}"/>
+      <circle cx="${sun}" cy="162" r="94" fill="${sunTone}" opacity="${sunOpacity}"/>
       ${repeat(13, i => `<rect x="${i * 32}" y="${171 + (i * 73 + seed) % 124}" width="32" height="280" fill="${accent}" opacity=".42"/>`)}
       ${repeat(6, i => {
         const top = 109 + ((seed + i * 59) % 171)
@@ -103,7 +111,7 @@ export function illustrationSvg(spec: DeckSpec, index: number): string {
         <circle cx="156" cy="-88" r="19" fill="${accent}"/>
       </g>`
   } else if (scene === 'leaf') {
-    drawing = `<circle cx="${sun}" cy="191" r="142" fill="${paper}"/>
+    drawing = `<circle cx="${sun}" cy="191" r="142" fill="${sunTone}" opacity="${dark ? 1 : 0.26}"/>
       <path d="M200 500Q136 308 222 75" fill="none" stroke="${ink}" stroke-width="5"/>
       ${repeat(5, i => `<g transform="translate(${[200, 185, 177, 176, 182][i]} ${144 + i * 65}) scale(${(i % 2 ? -1 : 1) * (.72 + .07 * i)} 1)">
         <path d="M0 0Q30 -91 187 -108Q149 16 0 0" fill="${i % 2 ? ink : accent}"/>
@@ -112,12 +120,20 @@ export function illustrationSvg(spec: DeckSpec, index: number): string {
   } else {
     drawing = landscape + repeat(3, i => `<path d="M${60 + 28 * i} ${92 + i % 2 * 19}q8 -3 12 5q4 -8 12 -5" stroke="${ink}" stroke-width="2" fill="none"/>`)
   }
+  const skyBottom = dark ? blendHex(bg, accent, 0.24) : blendHex(paper, accent, profile.key === 'minimal' ? 0.2 : 0.34)
+  const themedOverlay = profile.key === 'tech'
+    ? `<g opacity=".2">${repeat(6, i => `<path d="M0 ${80 + i * 70}H400" stroke="${paper}" stroke-width="1" stroke-dasharray="4 8"/>`)}</g>`
+    : profile.key === 'warm'
+      ? `<g opacity=".28"><circle cx="${60 + seed % 40}" cy="${74 + seed % 28}" r="64" fill="${accent}"/><circle cx="${330 - seed % 30}" cy="${432 - seed % 25}" r="88" fill="${paper}"/></g>`
+      : profile.key === 'minimal'
+        ? `<g opacity=".2"><rect x="0" y="${360 + seed % 30}" width="400" height="2" fill="${ink}"/></g>`
+        : ''
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 ${isPortrait(item) ? 0 : 50} 400 ${isPortrait(item) ? 500 : 400}" width="640" height="${isPortrait(item) ? 800 : 640}">
     <defs>
-      <linearGradient id="sky" x2="0" y2="1"><stop stop-color="${accent}"/><stop offset=".68" stop-color="${paper}"/></linearGradient>
+      <linearGradient id="sky" x2="0" y2="1"><stop stop-color="${accent}"/><stop offset=".68" stop-color="${skyBottom}"/></linearGradient>
     </defs>
     <rect width="400" height="500" fill="url(#sky)"/>
-    <g transform="${index % 2 ? 'translate(400 0) scale(-1 1)' : 'translate(0 0)'}">${drawing}</g>
+    <g transform="${index % 2 ? 'translate(400 0) scale(-1 1)' : 'translate(0 0)'}">${drawing}${themedOverlay}</g>
   </svg>`
 }
 

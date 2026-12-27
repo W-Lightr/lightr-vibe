@@ -21,6 +21,7 @@ mod mcp;
 mod office;
 mod ooxml;
 mod skills;
+mod slide_cache;
 mod storage;
 mod task;
 mod terminal;
@@ -200,6 +201,9 @@ pub fn run() {
             office::office_doc_redo,
             office::slide_deck_undo,
             office::sheet_undo,
+            slide_cache::slide_cache_write,
+            slide_cache::slide_cache_read,
+            slide_cache::slide_cache_remove,
             fs::fs_list_dir,
             worktree::changes::git_changes,
             worktree::changes::git_comparison,

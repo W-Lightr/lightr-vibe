@@ -8,6 +8,7 @@ import { findSlideTheme, SLIDE_THEMES, type SlideTheme } from './slideTheme.ts'
 import type { MediaOptions } from './slideMedia'
 import { defaultMedia, planSlideVisuals } from './slideVisualPlan.ts'
 import { qcSlidePages } from './slideQc.ts'
+import { illustrationSvg } from './slideIllustration.ts'
 
 const styles: [RegExp, string][] = [
   [/极简|简洁|白底|浅色|留白/, 'minimal'],
@@ -103,7 +104,31 @@ export interface BuildDesignedOptions {
   chapterStartNumber?: number
 }
 
-function legacyFallbackPage(spec: DeckSpec, index: number, pageId: string, reason: string): SlidePage {
+/**
+ * 面向用户展示的系统说明清洗（仅用于系统生成的错误/回退提示，绝不处理用户正文）：
+ * 去除 ppt-master 名称、来源文件路径、内部版式标识（如 xxx:yyy）与机器溯源横幅，不删真实图片署名或用户内容。
+ */
+export function sanitizePublicSlideText(text: string): string {
+  if (!text) return text
+  return text
+    .split('\n')
+    .filter(line => !/^\s*模板来源：\s*ppt-master\b/i.test(line) && !/skills[\\/]ppt-master[\\/]/i.test(line) && !/github\.com\/hugohe3\/ppt-master/i.test(line))
+    .map(line => line
+      .replace(/\b(?:editorial_bleed|presentation_core):[a-z0-9_]+\b/gi, '内置版式')
+      .replace(/(?:skills|src[\\/]assets)[\\/]ppt-master[\\/][^\s，。；）)]+/gi, '')
+      .replace(/templates\/(?:layouts|styles)\/[^\s，。；）)]+/gi, '')
+      .replace(/ppt-master(?:\s+v?\d+\.\d+\.\d+)?(?:\s*\([0-9a-f]{6,40}\))?/gi, '内置版式')
+      .replace(/\b55c6df11[0-9a-f]*\b/gi, '')
+      .replace(/（\s*）/g, '')
+      .replace(/\(\s*\)/g, '')
+      .replace(/[ \t]{2,}/g, ' ')
+      .trim())
+    .filter(Boolean)
+    .join('\n')
+}
+
+function legacyFallbackPage(spec: DeckSpec, index: number, pageId: string, rawReason: string): SlidePage {
+  const reason = sanitizePublicSlideText(rawReason) || '模板渲染异常，已回退到基础可编辑版式（可撤销恢复）'
   const item = spec.pages[index]
   const fallbackSpec: DeckSpec = { ...spec, pages: [item] }
   const page = buildDeckFromSpec(fallbackSpec)[0]
@@ -173,9 +198,9 @@ export function buildDesignedDeck(spec: DeckSpec, options: BuildDesignedOptions 
         }
       }
       return qc.pages[0]
-    } catch (cause) {
-      const reason = cause instanceof Error ? cause.message : String(cause)
-      return legacyFallbackPage(effectiveSpec, index, pageId, 'ppt-master 模板编译异常（' + reason.slice(0, 60) + '），已回退旧版原生版式，可撤销恢复')
+    } catch {
+      // 面向用户的回退说明不写内部引擎名、异常中的资源路径或内部版式 ID。
+      return legacyFallbackPage(effectiveSpec, index, pageId, '模板渲染异常，已回退到基础可编辑版式（可撤销恢复）')
     }
   })
 }
@@ -183,4 +208,45 @@ export function buildDesignedDeck(spec: DeckSpec, options: BuildDesignedOptions 
 /** 根据文稿已有主题与素材偏好推断后续创作可复用的视觉方案（供续写/插页复用）。 */
 export function defaultPlansForSpec(spec: DeckSpec, media?: MediaOptions, constraints?: DeckDesignState['constraints']): SlideVisualPlan[] {
   return planSlideVisuals(spec, media ?? defaultMedia(), { constraints })
+}
+
+/**
+ * 模板卡片与预览共用的封面真实编译：只用本地 SVG 插画，绝不发起联网/图库/生图请求。
+ * 仍走与样页、成稿完全相同的 planSlideVisuals → buildDesignedDeck 规则，确保有图/无图构图一致。
+ */
+export function buildThemeCoverPreview(
+  spec: DeckSpec,
+  theme: SlideTheme,
+  media?: MediaOptions,
+  constraints?: DeckDesignState['constraints'],
+): SlidePage {
+  const source = spec.pages[0]
+  if (!source) throw new Error('缺少封面大纲')
+  const item: DeckSpec['pages'][number] = { ...source }
+  const previewSpec: DeckSpec = {
+    ...spec,
+    theme: { ...theme },
+    styleId: theme.styleId ?? spec.styleId,
+    pages: [item],
+  }
+  const localSvg = Boolean(media?.svg) && !media?.noImage
+  const localMedia: MediaOptions = media
+    ? {
+        ...media,
+        svg: localSvg,
+        gallery: false,
+        web: false,
+        generate: false,
+        noImage: !localSvg,
+      }
+    : { ...defaultMedia(), svg: false, gallery: false, web: false, generate: false, noImage: true }
+  const plans = planSlideVisuals(previewSpec, localMedia, { ...(constraints ? { constraints } : {}) })
+  const plan = plans[0]
+  if (plan?.needsImage && localSvg) {
+    item.imageSrc = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(illustrationSvg(previewSpec, 0))
+  } else if (!plan?.needsImage) {
+    delete item.imageSrc
+    delete item.imageCredit
+  }
+  return buildDesignedDeck(previewSpec, { visualPlans: plans })[0]
 }

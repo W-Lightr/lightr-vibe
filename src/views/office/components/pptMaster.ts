@@ -6,7 +6,7 @@ import type { DeckSpec, SlideSpec } from './deckTemplates.ts'
 import { PPT_MASTER_FILES, PPT_MASTER_LICENSE, PPT_MASTER_MANIFEST } from './pptMasterBundle.ts'
 import { blendHex, compositeOver, contrastRatioHex, ensureContrast, isDarkColor, relativeLuminance } from './slideColor.ts'
 import { convertSvgToSlide, convertSvgToSlideSync, escapeXmlText, parseConstrainedSvg, type SvgNode, type SvgConvertOptions, type SvgConvertResult, type ChartBindingInput, type TableBindingInput, type SmartArtBindingInput, type SvgAssetBinding } from './slideSvg.ts'
-import { slideFontFace, type SlideTheme } from './slideTheme.ts'
+import { slideFontFace, themeDesignProfile, type SlideTheme, type ThemeDesignProfile } from './slideTheme.ts'
 
 export const PPT_MASTER_INFO = {
   name: PPT_MASTER_MANIFEST.upstream.name,
@@ -443,7 +443,7 @@ export function slotContentFor(assetId: string, group: SvgNode, ctx: LayoutFillC
     } else if (token === 'LEFT_CAPTION') text = points[0] || item.subtitle || ''
     else if (token === 'RIGHT_CAPTION') text = points[1] || points[0] || item.subtitle || ''
     else if (token === 'ANNOTATION') text = bulletLines(points.slice(0, 5), true) || item.subtitle || ''
-    else if (layoutKey === 'picture_caption') text = bulletLines(points.slice(0, 4), true) || item.subtitle || ''
+    else if (layoutKey === 'picture_caption') text = bulletLines(points.slice(0, 4), item.kind !== 'cover' && item.kind !== 'closing' && item.kind !== 'section') || item.subtitle || ''
     if (!text.trim()) return null
     const inverse = assetId.startsWith('editorial_bleed')
     return { kind: 'body', text, fontSize: inverse ? 20 : 21, colorRole: 'secondary' }
@@ -456,7 +456,7 @@ export function slotContentFor(assetId: string, group: SvgNode, ctx: LayoutFillC
   }
 
   // CONTENT_AREA / BODY_TEXT / object / body 通用正文
-  const body = item.kind === 'quote' && item.quote ? item.quote : bulletLines(points, item.kind !== 'quote')
+  const body = item.kind === 'quote' && item.quote ? item.quote : bulletLines(points, !['quote', 'cover', 'closing', 'section'].includes(item.kind))
   if (!body.trim()) return null
   return { kind: 'body', text: body, colorRole: 'secondary' }
 }
@@ -525,6 +525,11 @@ function centeredTopLogical(bySvg: number, bhSvg: number, fontSizeSvg: number, l
 }
 
 function makeSlotTextNodes(group: SvgNode, plan: SlotContentPlan, theme: SlideTheme, panelBg: string, inverseBackdrop: string, onDarkField: boolean): SvgNode[] {
+  const profile = themeDesignProfile(theme)
+  const scale = (value: number, factor: number) => Math.max(12, Math.round(value * factor * 10) / 10)
+  const bodyScale = (value: number) => scale(value, profile.bodyScale)
+  const subtitleScale = (value: number) => scale(value, profile.subtitleScale)
+  const titleScale = (value: number) => scale(value, profile.titleScale)
   const bounds = parseBounds(group.attrs['data-pptx-bounds']) ?? [64, 160, 1152, 400]
   const [bx, by, bw, bh] = bounds
   const carrier = group.children.find(c => c.tag === 'text')
@@ -550,12 +555,12 @@ function makeSlotTextNodes(group: SvgNode, plan: SlotContentPlan, theme: SlideTh
     const [value, label] = plan.items
     const valueColor = ensureContrast(theme.accent, panelBg, 4.5)
     const nodes: SvgNode[] = []
-    const vFit = fitSingleBlock(value, 28, 18, bw, bh * 0.52, 1.2)
+    const vFit = fitSingleBlock(value, titleScale(28), Math.max(16, Math.round(18 * profile.bodyScale)), bw, bh * 0.52, 1.2)
     const vLines = vFit.lines.slice(0, 2)
     const vTopLogical = centeredTopLogical(by, bh * 0.52, vFit.fontSize, vLines.length)
     nodes.push(makeTextNode({ x: bx, topLogical: vTopLogical, widthSvg: bw, fontSizeSvg: vFit.fontSize, color: valueColor, bold: true, align: 'middle', lineHeight: 1.2, lines: vLines }))
     if (label) {
-      const lFit = fitSingleBlock(label, 16, 13, bw, bh * 0.4, 1.3)
+      const lFit = fitSingleBlock(label, bodyScale(16), Math.max(12, Math.round(13 * profile.bodyScale)), bw, bh * 0.4, 1.3)
       const lLines = lFit.lines.slice(0, 2)
       const vBottomLogical = vTopLogical + logicalBlockHeight(vFit.fontSize, vLines.length)
       const minLTopLogical = vBottomLogical + 8
@@ -572,11 +577,11 @@ function makeSlotTextNodes(group: SvgNode, plan: SlotContentPlan, theme: SlideTh
     const [topText, bottomText] = plan.items.length > 1 ? plan.items : ['', plan.items[0]]
     const nodes: SvgNode[] = []
     if (topText) {
-      const t = fitSingleBlock(topText, 18, 14, bw, 36, 1.2)
+      const t = fitSingleBlock(topText, subtitleScale(18), Math.max(12, Math.round(14 * profile.bodyScale)), bw, 36, 1.2)
       const tLines = t.lines.slice(0, 2)
-      nodes.push(makeTextNode({ x: bx, topLogical: centeredTopLogical(182, 44, t.fontSize, tLines.length), widthSvg: bw, fontSizeSvg: t.fontSize, color: ensureContrast(theme.accent, theme.background, 4.5), bold: true, align: 'middle', lineHeight: 1.2, lines: tLines }))
+      nodes.push(makeTextNode({ x: bx, topLogical: centeredTopLogical(182, 44, t.fontSize, tLines.length), widthSvg: bw, fontSizeSvg: t.fontSize, color: ensureContrast(theme.accent, panelBg, 4.5), bold: true, align: 'middle', lineHeight: 1.2, lines: tLines }))
     }
-    const b = fitSingleBlock(bottomText, 20, 14, bw - 8, 180, 1.35)
+    const b = fitSingleBlock(bottomText, bodyScale(20), Math.max(12, Math.round(14 * profile.bodyScale)), bw - 8, 180, 1.35)
     nodes.push(makeTextNode({ x: bx + 4, topLogical: 292 * 0.75, widthSvg: bw - 8, fontSizeSvg: b.fontSize, color, bold: true, align: 'middle', lineHeight: 1.35, lines: b.lines }))
     return nodes
   }
@@ -587,20 +592,25 @@ function makeSlotTextNodes(group: SvgNode, plan: SlotContentPlan, theme: SlideTh
     let cursorLogical = (by + 14) * 0.75
     const bottomLogical = (by + bh - 12) * 0.75
     if (head) {
-      const h = fitSingleBlock(head, rest.length ? 24 : 21, 17, bw, bh * 0.3, 1.25)
-      nodes.push(makeTextNode({ x: bx, topLogical: cursorLogical, widthSvg: bw, fontSizeSvg: h.fontSize, color: ensureContrast(theme.text, panelBg, 4.6), bold: true, align: align === 'middle' ? 'middle' : 'start', lineHeight: 1.25, lines: h.lines }))
+      const h = fitSingleBlock(head, titleScale(rest.length ? 24 : 21), Math.max(15, Math.round(17 * profile.bodyScale)), bw, bh * 0.3, 1.25)
+      nodes.push(makeTextNode({ x: bx, topLogical: cursorLogical, widthSvg: bw, fontSizeSvg: h.fontSize, color: onDarkField ? ensureContrast(inverseTitle, inverseBackdrop, 4.6) : ensureContrast(theme.text, panelBg, 4.6), bold: true, align: align === 'middle' ? 'middle' : 'start', lineHeight: 1.25, lines: h.lines }))
       cursorLogical += logicalBlockHeight(h.fontSize, h.lines.length) + 12
     }
     if (rest.length && cursorLogical < bottomLogical - 16) {
       const remainSvg = (bottomLogical - cursorLogical) / 0.75
-      const b = fitSingleBlock(rest.join('\n'), 19, 15, bw, remainSvg, 1.4)
+      const b = fitSingleBlock(rest.join('\n'), bodyScale(19), Math.max(13, Math.round(15 * profile.bodyScale)), bw, remainSvg, 1.4)
       nodes.push(makeTextNode({ x: bx, topLogical: cursorLogical, widthSvg: bw, fontSizeSvg: b.fontSize, color, bold: false, align: align === 'middle' ? 'middle' : 'start', lineHeight: 1.4, lines: b.lines }))
     }
     return nodes
   }
 
   const defaultFloor = plan.kind === 'title' ? 26 : plan.kind === 'source' ? 12 : 16
-  const baseFont = plan.fontSize ?? findCarrierFont(group, plan.kind === 'title' ? 36 : 21)
+  const rawBaseFont = plan.fontSize ?? findCarrierFont(group, plan.kind === 'title' ? 36 : 21)
+  const baseFont = plan.kind === 'title' || plan.kind === 'number'
+    ? titleScale(rawBaseFont)
+    : plan.kind === 'subtitle'
+      ? subtitleScale(rawBaseFont)
+      : bodyScale(rawBaseFont)
   const fitted = fitSingleBlock(plan.text ?? '', baseFont, defaultFloor, bw, bh, plan.kind === 'title' ? 1.24 : 1.4)
   const topLogical = centeredTopLogical(by, bh, fitted.fontSize, fitted.lines.length)
   return [makeTextNode({
@@ -621,8 +631,7 @@ function isAccentSmallRect(n: SvgNode): boolean {
   return id.includes('accent') && Math.max(w, h) <= 220 && Math.min(w, h) <= 12
 }
 
-function panelFillForSlot(group: SvgNode, layoutPanels: { box: [number, number, number, number]; fill: string }[], theme: SlideTheme, masterBg: string, onDarkField: boolean): string {
-  if (onDarkField) return '#0F172A'
+function panelFillForSlot(group: SvgNode, layoutPanels: { box: [number, number, number, number]; fill: string }[], _theme: SlideTheme, masterBg: string, _onDarkField: boolean): string {
   const b = parseBounds(group.attrs['data-pptx-bounds'])
   if (!b) return masterBg
   const cx = b[0] + b[2] / 2
@@ -631,7 +640,6 @@ function panelFillForSlot(group: SvgNode, layoutPanels: { box: [number, number, 
     const [px, py, pw, ph] = p.box
     if (cx >= px && cx <= px + pw && cy >= py && cy <= py + ph) return p.fill
   }
-  void theme
   return masterBg
 }
 
@@ -722,14 +730,407 @@ export function plannedPictureSize(assetId: string, pictureAspect?: number): { w
   return { width: sw * 0.75, height: sh * 0.75 }
 }
 
+/** 主题原生可编辑装饰符号：全部位于安全页边/上边留白，不侵入标题、正文或图片槽位。 */
+function themeDecorationNodes(profile: ThemeDesignProfile, theme: SlideTheme, masterBg: string): SvgNode[] {
+  const accent = theme.accent
+  const soft = blendHex(masterBg, accent, 0.58)
+  const faint = blendHex(masterBg, accent, 0.3)
+  const rect = (id: string, x: number, y: number, w: number, h: number, fill: string, rx = 2, opacity = 1) => node('rect', {
+    id: `theme-decostyle-${id}`, x, y, width: w, height: h, rx, fill, opacity,
+  })
+  const dot = (id: string, cx: number, cy: number, r: number, fill: string, opacity = 1) => node('circle', {
+    id: `theme-decostyle-${id}`, cx, cy, r, fill, opacity,
+  })
+  switch (profile.decoration) {
+    case 'bar-rule':
+      return [rect('bar', 24, 48, 6, 84, accent, 3), rect('rule', 44, 24, 88, 4, soft, 2), rect('rule2', 44, 33, 38, 2, faint, 1, 0.8)]
+    case 'double-bar':
+      return [rect('bar-a', 24, 44, 5, 40, accent, 2), rect('bar-b', 24, 92, 5, 58, soft, 2), rect('rule', 40, 24, 112, 3, accent, 1.5, 0.9), dot('node', 39, 163, 5, soft, 0.9)]
+    case 'hairline':
+      return [rect('rule', 64, 24, 72, 2, accent, 1), rect('rule-tail', 144, 24, 24, 2, soft, 1, 0.65), dot('dot', 32, 52, 4, accent, 0.85)]
+    case 'pill':
+      return [rect('pill', 24, 48, 8, 64, accent, 4), dot('dot', 28, 126, 6, soft, 0.9), rect('rule', 48, 24, 64, 4, soft, 2)]
+    case 'corner':
+      return [rect('corner-h', 24, 24, 24, 4, accent, 2), rect('corner-v', 24, 24, 4, 32, accent, 2), dot('dot', 36, 48, 4, soft, 0.9)]
+    case 'ticks':
+      return [rect('tick-1', 24, 48, 16, 4, accent, 2), rect('tick-2', 24, 60, 10, 4, soft, 2, 0.9), rect('tick-3', 24, 72, 20, 4, faint, 2, 0.9), dot('dot', 38, 96, 4, accent, 0.9)]
+    case 'blocks':
+      return [rect('block-a', 24, 48, 12, 12, accent, 2), rect('block-b', 24, 66, 12, 12, soft, 2), rect('block-c', 42, 48, 6, 30, faint, 3, 0.75), rect('rule', 44, 24, 56, 3, soft, 1.5, 0.9)]
+    case 'dots':
+      return [dot('dot-1', 30, 52, 5, accent), dot('dot-2', 30, 68, 5, soft, 0.95), dot('dot-3', 30, 84, 5, faint, 0.9), rect('rule', 44, 24, 72, 3, soft, 1.5, 0.9)]
+    default:
+      return []
+  }
+}
+
+// ---------- 无图封面设计变体：按主题在 960×540 逻辑画布上生成原生可编辑构图 ----------
+
+const COVER_COORD_SCALE = 4 / 3
+const COVER_LINE_WIDTH_RATIO = 0.99
+const COVER_DESIGN_THEMES = new Set(['tech', 'business', 'minimal', 'warm'])
+
+function coverCoord(value: number): number {
+  return Math.round(value * COVER_COORD_SCALE * 100) / 100
+}
+
+interface CoverTextPart {
+  fontSize: number
+  lines: string[]
+  x: number
+  top: number
+  width: number
+  height: number
+}
+
+interface CoverTextBlock {
+  title: CoverTextPart
+  subtitle: CoverTextPart | null
+  top: number
+  totalHeight: number
+}
+
+interface CoverTextLayoutOptions {
+  title: string
+  subtitle: string
+  x: number
+  width: number
+  topMin: number
+  bottomMax: number
+  titlePreferred: number
+  titleMin: number
+  titleMaxLines: number
+  subtitlePreferred: number
+  subtitleMin: number
+  subtitleMaxLines: number
+  gap: number
+  vertical: 'middle' | 'bottom'
+  reserveTop?: number
+}
+
+function wrapCoverLines(text: string, fontSize: number, width: number): string[] {
+  return wrapTextLines(text, fontSize, Math.max(fontSize * 2, width * COVER_LINE_WIDTH_RATIO))
+}
+
+function coverTextHeight(fontSize: number, lineCount: number): number {
+  return Math.max(fontSize * 1.2, lineCount * fontSize * 1.22)
+}
+
+/** 在安全区内同时约束标题字号/换行与副标题位置，短标题优先适度缩号保持一行，长标题自动缩号换行且不与副标题重叠。 */
+function layoutCoverTextBlock(options: CoverTextLayoutOptions): CoverTextBlock {
+  const reserveTop = options.reserveTop ?? 0
+  const available = options.bottomMax - options.topMin
+  let titleSize = options.titlePreferred
+  let titleLines = wrapCoverLines(options.title, titleSize, options.width)
+  let subSize = options.subtitlePreferred
+  let subLines = options.subtitle ? wrapCoverLines(options.subtitle, subSize, options.width) : []
+  let fitted = false
+  // 短标题优先单行：在可读字号范围内适度缩号，避免把“产品”等词拆到两行。
+  for (let ts = options.titlePreferred; ts >= options.titleMin && !fitted; ts -= 1) {
+    const tLines = wrapCoverLines(options.title, ts, options.width)
+    if (tLines.length !== 1) continue
+    const tHeight = coverTextHeight(ts, 1)
+    if (reserveTop + tHeight > available) continue
+    if (!options.subtitle) {
+      titleSize = ts
+      titleLines = tLines
+      fitted = true
+      break
+    }
+    for (let ss = options.subtitlePreferred; ss >= options.subtitleMin; ss -= 1) {
+      const sLines = wrapCoverLines(options.subtitle, ss, options.width)
+      if (sLines.length > options.subtitleMaxLines) continue
+      const sHeight = coverTextHeight(ss, sLines.length)
+      if (reserveTop + tHeight + options.gap + sHeight > available) continue
+      titleSize = ts
+      titleLines = tLines
+      subSize = ss
+      subLines = sLines
+      fitted = true
+      break
+    }
+  }
+  // 长标题：保留多行换行，从首选字号起寻找能完整容纳的版式。
+  for (let ts = options.titlePreferred; ts >= options.titleMin && !fitted; ts -= 1) {
+    const tLines = wrapCoverLines(options.title, ts, options.width)
+    if (tLines.length > options.titleMaxLines) continue
+    const tHeight = coverTextHeight(ts, tLines.length)
+    if (reserveTop + tHeight > available) continue
+    if (!options.subtitle) {
+      titleSize = ts
+      titleLines = tLines
+      fitted = true
+      break
+    }
+    for (let ss = options.subtitlePreferred; ss >= options.subtitleMin; ss -= 1) {
+      const sLines = wrapCoverLines(options.subtitle, ss, options.width)
+      if (sLines.length > options.subtitleMaxLines) continue
+      const sHeight = coverTextHeight(ss, sLines.length)
+      if (reserveTop + tHeight + options.gap + sHeight > available) continue
+      titleSize = ts
+      titleLines = tLines
+      subSize = ss
+      subLines = sLines
+      fitted = true
+      break
+    }
+  }
+  if (!fitted) {
+    for (let ts = Math.max(16, options.titleMin - 2); ts >= 16; ts -= 1) {
+      const tLines = wrapCoverLines(options.title, ts, options.width)
+      const tHeight = coverTextHeight(ts, tLines.length)
+      if (options.subtitle) {
+        const fallbackSubSize = Math.max(12, options.subtitleMin - 2)
+        const sLines = wrapCoverLines(options.subtitle, fallbackSubSize, options.width)
+        const sHeight = coverTextHeight(fallbackSubSize, sLines.length)
+        if (reserveTop + tHeight + options.gap + sHeight <= available || ts === 16) {
+          titleSize = ts
+          titleLines = tLines
+          subSize = fallbackSubSize
+          subLines = sLines
+          break
+        }
+      } else if (reserveTop + tHeight <= available || ts === 16) {
+        titleSize = ts
+        titleLines = tLines
+        subLines = []
+        break
+      }
+    }
+  }
+  const titleHeight = coverTextHeight(titleSize, titleLines.length)
+  const subHeight = options.subtitle ? coverTextHeight(subSize, subLines.length) : 0
+  const totalHeight = reserveTop + titleHeight + (options.subtitle ? options.gap + subHeight : 0)
+  const top = options.vertical === 'bottom'
+    ? options.bottomMax - totalHeight
+    : options.topMin + Math.max(0, (available - totalHeight) / 2)
+  return {
+    title: {
+      fontSize: titleSize, lines: titleLines, x: options.x, top: top + reserveTop, width: options.width, height: titleHeight,
+    },
+    subtitle: options.subtitle
+      ? {
+          fontSize: subSize, lines: subLines, x: options.x, top: top + reserveTop + titleHeight + options.gap,
+          width: options.width, height: subHeight,
+        }
+      : null,
+    top,
+    totalHeight,
+  }
+}
+
+function coverTextNode(part: CoverTextPart, color: string, bold: boolean, align: 'start' | 'middle'): SvgNode {
+  // part 使用 960×540 逻辑坐标；makeTextNode 的 x/widthSvg/fontSizeSvg 需为 SVG(1280×720) 坐标，topLogical 保持逻辑坐标不缩放。
+  const svgX = part.x * COVER_COORD_SCALE
+  const svgTop = part.top * COVER_COORD_SCALE
+  // 单行左对齐标题为文本框预留少量内边距，避免下游按字符数估算宽度时把整行误判为折行而回缩字号。
+  const boxWidth = bold && align === 'start' && part.lines.length === 1
+    ? Math.max(part.width, measureTextWidthUnits(part.lines[0]) * part.fontSize * 1.08)
+    : part.width
+  const svgWidth = boxWidth * COVER_COORD_SCALE
+  const svgHeight = part.height * COVER_COORD_SCALE
+  const textNode = makeTextNode({
+    x: svgX,
+    topLogical: part.top,
+    widthSvg: svgWidth,
+    fontSizeSvg: part.fontSize * COVER_COORD_SCALE,
+    color,
+    bold,
+    align,
+    lineHeight: 1.22,
+    lines: part.lines,
+  })
+  // data-pptx-bounds 与 SVG 元素同坐标系（1280×720），供转换器换算回逻辑框并保留完整可编辑框宽与居中锚点。
+  textNode.attrs['data-pptx-bounds'] = formatBounds([svgX, svgTop, svgWidth, svgHeight])
+  return textNode
+}
+
+function coverCircle(id: string, cx: number, cy: number, r: number, fill: string, opacity = 1): SvgNode {
+  return node('circle', {
+    id,
+    cx: coverCoord(cx),
+    cy: coverCoord(cy),
+    r: coverCoord(r),
+    fill,
+    ...(opacity < 1 ? { opacity } : {}),
+  })
+}
+
+function coverEllipseRing(id: string, cx: number, cy: number, rx: number, ry: number, stroke: string, strokeWidth: number, opacity: number): SvgNode {
+  return node('ellipse', {
+    id,
+    cx: coverCoord(cx),
+    cy: coverCoord(cy),
+    rx: coverCoord(rx),
+    ry: coverCoord(ry),
+    fill: 'none',
+    stroke,
+    'stroke-width': coverCoord(strokeWidth),
+    opacity,
+  })
+}
+
+function coverRectNode(id: string, x: number, y: number, w: number, h: number, fill: string, rx = 0, opacity = 1): SvgNode {
+  return node('rect', {
+    id,
+    x: coverCoord(x),
+    y: coverCoord(y),
+    width: coverCoord(w),
+    height: coverCoord(h),
+    ...(rx > 0 ? { rx: coverCoord(rx) } : {}),
+    fill,
+    ...(opacity < 1 ? { opacity } : {}),
+  })
+}
+
+/** 无图封面四套主题原生构图：只使用画布内矩形/圆/椭圆环/直线与独立标题、副标题文本框（无外链、无路径降级）。 */
+function noImageCoverDesignSvg(item: SlideSpec, theme: SlideTheme): string | null {
+  if (!COVER_DESIGN_THEMES.has(theme.key)) return null
+  const title = (item.title ?? '').trim()
+  if (!title) return null
+  const points = (item.points ?? []).map(p => p.trim()).filter(Boolean)
+  const subtitle = (item.subtitle ?? '').trim() || points.slice(0, 3).join(' · ')
+  const background = theme.background
+  const shapes: SvgNode[] = []
+  const texts: SvgNode[] = []
+  let titleColor = ensureContrast('#FFFFFF', background, 6)
+  let subtitleColor = ensureContrast(theme.muted, background, 4.6)
+
+  if (theme.key === 'tech') {
+    // 科技蓝：左侧白色大标题，右侧青蓝渐变点阵 + 多层轨道环与几何星球。
+    const block = layoutCoverTextBlock({
+      title, subtitle, x: 64, width: 470, topMin: 96, bottomMax: 478,
+      titlePreferred: 56, titleMin: 40, titleMaxLines: 3,
+      subtitlePreferred: 21, subtitleMin: 16, subtitleMaxLines: 3,
+      gap: 22, vertical: 'middle',
+    })
+    titleColor = ensureContrast('#FFFFFF', background, 6)
+    subtitleColor = ensureContrast(theme.muted, background, 4.6)
+    const cyan = blendHex(theme.accent, '#67E8F9', 0.55)
+    const deepBlue = blendHex(theme.accent, '#1D4ED8', 0.62)
+    for (let row = 0; row < 4; row += 1) {
+      for (let col = 0; col < 6; col += 1) {
+        const t = Math.min(1, Math.max(0, (col / 5) * 0.7 + ((3 - row) / 3) * 0.3))
+        const radius = Math.round((3.4 + col * 0.78 + (3 - row) * 0.45) * 100) / 100
+        const opacity = Math.round(Math.min(0.95, 0.22 + (col / 5) * 0.45 + ((3 - row) / 3) * 0.28) * 100) / 100
+        shapes.push(coverCircle(
+          `cover-tech-dot-${row}-${col}`, 580 + col * 56, 88 + row * 54, radius,
+          blendHex(deepBlue, cyan, t), opacity,
+        ))
+      }
+    }
+    const orbitCx = 728
+    const orbitCy = 388
+    shapes.push(coverEllipseRing('cover-tech-orbit-1', orbitCx, orbitCy, 171, 57, cyan, 2.6, 0.75))
+    shapes.push(coverEllipseRing('cover-tech-orbit-2', orbitCx, orbitCy, 121, 96, theme.accent, 2, 0.5))
+    shapes.push(coverEllipseRing('cover-tech-orbit-3', orbitCx, orbitCy, 86, 68, blendHex(cyan, '#FFFFFF', 0.35), 2.2, 0.65))
+    shapes.push(coverCircle('cover-tech-planet', orbitCx, orbitCy, 48, blendHex(deepBlue, cyan, 0.48)))
+    shapes.push(coverCircle('cover-tech-planet-highlight', 713, 373, 26, blendHex(cyan, '#FFFFFF', 0.45), 0.85))
+    shapes.push(coverCircle('cover-tech-satellite-1', 878, 360.6, 8, cyan))
+    shapes.push(coverCircle('cover-tech-satellite-2', 614.3, 420.8, 5, '#FFFFFF', 0.9))
+    texts.push(coverTextNode(block.title, titleColor, true, 'start'))
+    if (block.subtitle) texts.push(coverTextNode(block.subtitle, subtitleColor, false, 'start'))
+  } else if (theme.key === 'business') {
+    // 商务深蓝：深靛蓝层次背景，对称居中标题，金色短线与上下细线。
+    const block = layoutCoverTextBlock({
+      title, subtitle, x: 120, width: 720, topMin: 100, bottomMax: 440,
+      titlePreferred: 54, titleMin: 36, titleMaxLines: 3,
+      subtitlePreferred: 21, subtitleMin: 16, subtitleMaxLines: 3,
+      gap: 20, vertical: 'middle', reserveTop: 34,
+    })
+    titleColor = ensureContrast('#FFFFFF', background, 6)
+    subtitleColor = ensureContrast(theme.muted, background, 4.6)
+    shapes.push(node('ellipse', {
+      id: 'cover-business-layer-1', cx: coverCoord(480), cy: coverCoord(270), rx: coverCoord(330), ry: coverCoord(228),
+      fill: theme.surface, opacity: 0.55,
+    }))
+    shapes.push(node('ellipse', {
+      id: 'cover-business-layer-2', cx: coverCoord(480), cy: coverCoord(270), rx: coverCoord(235), ry: coverCoord(170),
+      fill: blendHex(theme.surface, theme.muted, 0.18), opacity: 0.55,
+    }))
+    shapes.push(node('line', {
+      id: 'cover-business-rule-top', x1: coverCoord(150), y1: coverCoord(64), x2: coverCoord(810), y2: coverCoord(64),
+      stroke: theme.accent, 'stroke-width': coverCoord(1.6), opacity: 0.5,
+    }))
+    shapes.push(node('line', {
+      id: 'cover-business-rule-bottom', x1: coverCoord(150), y1: coverCoord(476), x2: coverCoord(810), y2: coverCoord(476),
+      stroke: theme.accent, 'stroke-width': coverCoord(1.6), opacity: 0.5,
+    }))
+    shapes.push(coverRectNode('cover-business-accent-line', 434, block.top + 4, 92, 5, ensureContrast(theme.accent, background, 3), 2.5))
+    texts.push(coverTextNode(block.title, titleColor, true, 'middle'))
+    if (block.subtitle) texts.push(coverTextNode(block.subtitle, subtitleColor, false, 'middle'))
+  } else if (theme.key === 'minimal') {
+    // 极简白：纯白留白，左下大号黑字与副标题，右上蓝色几何切割图形。
+    const block = layoutCoverTextBlock({
+      title, subtitle, x: 72, width: 560, topMin: 72, bottomMax: 474,
+      titlePreferred: 58, titleMin: 40, titleMaxLines: 3,
+      subtitlePreferred: 21, subtitleMin: 16, subtitleMaxLines: 3,
+      gap: 22, vertical: 'bottom',
+    })
+    titleColor = ensureContrast(theme.text, background, 6)
+    subtitleColor = ensureContrast(theme.muted, background, 4.6)
+    const blue = theme.accent
+    shapes.push(coverCircle('cover-minimal-circle', 786, 150, 102, blue))
+    shapes.push(coverCircle('cover-minimal-overlap', 704, 220, 46, blendHex(blue, '#FFFFFF', 0.42)))
+    shapes.push(coverRectNode('cover-minimal-cut-h', 652, 143, 252, 10, background))
+    shapes.push(coverRectNode('cover-minimal-cut-v', 781, 44, 10, 216, background))
+    shapes.push(coverRectNode('cover-minimal-block', 854, 228, 30, 30, blue, 4))
+    texts.push(coverTextNode(block.title, titleColor, true, 'start'))
+    if (block.subtitle) texts.push(coverTextNode(block.subtitle, subtitleColor, false, 'start'))
+  } else {
+    // 暖色活力：浅米底，左侧深棕大标题，右侧橙红/杏色圆形与半圆几何海报。
+    const block = layoutCoverTextBlock({
+      title, subtitle, x: 68, width: 420, topMin: 96, bottomMax: 476,
+      titlePreferred: 56, titleMin: 38, titleMaxLines: 3,
+      subtitlePreferred: 21, subtitleMin: 16, subtitleMaxLines: 3,
+      gap: 22, vertical: 'middle',
+    })
+    titleColor = ensureContrast(theme.text, background, 6)
+    subtitleColor = ensureContrast(theme.muted, background, 4.6)
+    const accent = theme.accent
+    const red = blendHex(accent, '#C62828', 0.42)
+    const apricot = blendHex(accent, '#FFFFFF', 0.72)
+    const peach = blendHex(accent, '#FFFFFF', 0.5)
+    shapes.push(coverCircle('cover-warm-base', 724, 270, 206, apricot))
+    shapes.push(coverCircle('cover-warm-red', 626, 286, 68, red))
+    shapes.push(coverCircle('cover-warm-dome', 766, 350, 76, peach))
+    // 以同色底覆盖圆的下半部形成半圆，覆盖矩形完全落在杏色大圆内部。
+    shapes.push(coverRectNode('cover-warm-dome-cut', 690, 350, 152, 78, apricot))
+    shapes.push(coverCircle('cover-warm-orange', 818, 186, 102, accent))
+    texts.push(coverTextNode(block.title, titleColor, true, 'start'))
+    if (block.subtitle) texts.push(coverTextNode(block.subtitle, subtitleColor, false, 'start'))
+  }
+
+  const root = node('svg', {
+    xmlns: 'http://www.w3.org/2000/svg',
+    viewBox: '0 0 1280 720',
+    width: '1280',
+    height: '720',
+    'font-family': 'Microsoft YaHei, Arial',
+  }, [
+    node('rect', {
+      id: 'cover-design-background', x: 0, y: 0, width: 1280, height: 720, fill: background,
+      'data-pptx-layer': 'master', 'data-pptx-editable': 'false',
+    }),
+    ...shapes,
+    ...texts,
+  ])
+  return serializeSvg(root)
+}
+
 /** 将真实模板 AST 按内容与视觉方案组合成受限 SVG（viewBox 0 0 1280 720）。 */
 export function composeTemplateSvg(options: ComposeTemplateOptions): { svg: string; layoutRef: string; layoutFamily: string } {
   const info = LAYOUT_ASSET_MAP[options.assetId] ?? LAYOUT_ASSETS[0]
   const root = templateRoot(info.id)
   const theme = options.theme
+  const themeProfile = themeDesignProfile(theme)
   const item = options.item
-  const darkTheme = isDarkColor(theme.background)
-  const masterBg = info.polarity === 'dark' ? (darkTheme ? theme.background : '#0F172A') : theme.background
+  // 无图封面：基于已解析的真实模板信息与主题色/原文绑定，在 compose 阶段生成专属可编辑构图；有图封面与自定义 SVG 不走此分支。
+  if (item.kind === 'cover' && options.pictureAssetKeys.length === 0) {
+    const coverSvg = noImageCoverDesignSvg(item, theme)
+    if (coverSvg) return { svg: coverSvg, layoutRef: info.id, layoutFamily: info.family }
+  }
+  // 模板极性只决定模板自身的明暗设计意图；背景始终服从用户所选主题，禁止把浅色主题强制成黑底。
+  const masterBg = theme.background
   const onDarkField = info.polarity === 'dark'
   const scrimOpacity = Math.min(0.78, Math.max(0.55, options.plan?.image?.scrimOpacity ?? 0.74))
 
@@ -740,6 +1141,12 @@ export function composeTemplateSvg(options: ComposeTemplateOptions): { svg: stri
   const scrimBoxes: [number, number, number, number][] = []
   // 最坏情况（纯白照片）下蒙版合成后的背景色，确保压图文字在明亮天空下也满足对比度。
   const worstScrimBg = compositeOver('#0B1120', scrimOpacity, '#FFFFFF')
+  const mapPanelFill = (fill: string): string | null => {
+    if (fill === '#F4F6F8' || fill === '#EEF2F6') return theme.surface
+    if (fill === '#E2E8F0') return blendHex(theme.surface, theme.muted, 0.16)
+    if (fill === '#F8FAFC') return blendHex(theme.background, theme.surface, 0.45)
+    return null
+  }
   // 先转换装饰形状和面板，记录映射后的面板填充供文字对比色计算。
   for (const child of root.children) {
     if (child.tag === 'g') continue
@@ -762,21 +1169,41 @@ export function composeTemplateSvg(options: ComposeTemplateOptions): { svg: stri
         if (isAccentSmallRect(child) || (child.attrs.id ?? '').includes('-rule') && Number(child.attrs.width) < 200) {
           child.attrs.fill = theme.accent
           child.attrs.stroke = 'none'
-        } else if (fill === '#F4F6F8' || fill === '#EEF2F6') {
-          const mapped = info.polarity === 'light' ? theme.surface : blendHex('#0F172A', theme.surface, 0.18)
-          child.attrs.fill = mapped
-          child.attrs.stroke = info.polarity === 'light' ? blendHex(theme.surface, theme.muted, 0.28) : 'none'
-          child.attrs['stroke-width'] = '1'
-          layoutPanels.push({ box, fill: mapped })
-        } else if (fill === '#CBD5E1' || fill === '#D6DCE3') {
-          child.attrs.fill = blendHex(masterBg, theme.muted, 0.45)
+        } else {
+          const mappedPanel = mapPanelFill(fill)
+          if (mappedPanel) {
+            child.attrs.fill = mappedPanel
+            child.attrs.stroke = blendHex(mappedPanel, theme.muted, 0.28)
+            child.attrs['stroke-width'] = '1'
+            layoutPanels.push({ box, fill: mappedPanel })
+          } else if (fill === '#CBD5E1' || fill === '#D6DCE3') {
+            child.attrs.fill = blendHex(masterBg, theme.muted, 0.42)
+          } else if (fill === '#94A3B8' || fill === '#64748B') {
+            child.attrs.fill = blendHex(masterBg, theme.muted, 0.62)
+          }
         }
       }
     } else if (child.tag === 'circle') {
-      child.attrs.fill = masterBg
-      if (child.attrs.stroke) child.attrs.stroke = theme.accent
+      const cid = child.attrs.id ?? ''
+      if (cid.includes('browser-dot')) {
+        child.attrs.fill = theme.accent
+      } else if (cid.includes('node')) {
+        child.attrs.fill = blendHex(masterBg, theme.surface, 0.55)
+        child.attrs.stroke = theme.accent
+      } else if (cid.includes('anchor')) {
+        child.attrs.fill = blendHex(masterBg, theme.accent, 0.12)
+        child.attrs.stroke = blendHex(masterBg, theme.accent, 0.34)
+      } else {
+        child.attrs.fill = blendHex(masterBg, theme.accent, 0.22)
+        if (child.attrs.stroke) child.attrs.stroke = theme.accent
+      }
     } else if (child.tag === 'line') {
-      child.attrs.stroke = blendHex(masterBg, theme.accent, 0.65)
+      const lid = child.attrs.id ?? ''
+      const originalStroke = child.attrs.stroke ?? ''
+      if (lid.includes('axis')) child.attrs.stroke = blendHex(masterBg, theme.accent, 0.65)
+      else if (originalStroke === '#CBD5E1' || originalStroke === '#D6DCE3') child.attrs.stroke = blendHex(masterBg, theme.muted, 0.38)
+      else if (originalStroke === '#E2E8F0') child.attrs.stroke = blendHex(masterBg, theme.muted, 0.18)
+      else child.attrs.stroke = blendHex(masterBg, theme.muted, 0.5)
       child.attrs['stroke-width'] = String(child.attrs['stroke-width'] ?? 3)
     }
   }
@@ -860,12 +1287,16 @@ export function composeTemplateSvg(options: ComposeTemplateOptions): { svg: stri
     const coveredByScrim = cb ? scrimBoxes.some(sb =>
       cb[0] >= sb[0] - 2 && cb[1] >= sb[1] - 2 && cb[0] + cb[2] <= sb[0] + sb[2] + 2 && cb[1] + cb[3] <= sb[1] + sb[3] + 2,
     ) : false
-    const inverseBackdrop = coveredByScrim ? worstScrimBg : masterBg
+    const fieldBg = coveredByScrim ? worstScrimBg : panelBg
+    const darkField = coveredByScrim || isDarkColor(panelBg)
     const contentPlan = slotContentFor(info.id, child, { item, chapterNumber: options.chapterNumber })
     if (!contentPlan) continue
-    const textNodes = makeSlotTextNodes(child, contentPlan, theme, panelBg, inverseBackdrop, onDarkField)
+    const textNodes = makeSlotTextNodes(child, contentPlan, theme, fieldBg, fieldBg, darkField)
     nextChildren.push(node('g', { id: child.attrs.id ?? `slot-${nextChildren.length}`, 'data-pptx-bounds': child.attrs['data-pptx-bounds'] }, textNodes))
   }
+
+  // 追加主题装饰（原生矩形/圆点，可在成稿中单独编辑）。
+  nextChildren.push(...themeDecorationNodes(themeProfile, theme, masterBg))
 
   // 无额外证据文字的 KPI 证据面板一并移除，避免留下大面积空壳卡片（top_heavy_box_content）。
   if (info.layoutKey === 'kpi_dashboard') {
@@ -942,14 +1373,14 @@ export function smartartBindingFromItem(item: SlideSpec, theme: SlideTheme): Rec
   return { main: sa }
 }
 
-function buildNotes(item: SlideSpec, info: LayoutAssetInfo, provenance: TemplateProvenance, imageCredits: string[], extraNotes: string[]): string {
+/** 生成用户可见的演讲者备注：只写用户内容、真实资料来源、真实图片署名和必要的版式说明；内部溯源保留在 page.design，不进备注。 */
+function buildNotes(item: SlideSpec, imageCredits: string[], extraNotes: string[]): string {
   const credits = [...new Set(imageCredits.filter(Boolean))]
   const parts: string[] = []
   if (item.note) parts.push(item.note)
   if (item.source) parts.push('来源：' + item.source)
   for (const c of credits) parts.push('图片来源：' + c)
   parts.push(...extraNotes)
-  parts.push(`模板来源：ppt-master ${info.sourcePath} @ ${provenance.version} (${provenance.shortCommit}) · ${provenance.license}`)
   return parts.filter(Boolean).join('\n')
 }
 
@@ -982,9 +1413,23 @@ export interface CompileTemplateResult extends SvgConvertResult {
 }
 
 /** 无图时选择同角色非图片版式（重新构图，不留空图框/黑框/1×1 占位）。 */
-export function noPictureAlternative(assetId: string, item: SlideSpec): string {
+export function noPictureAlternative(assetId: string, item: SlideSpec, theme?: SlideTheme): string {
   const info = LAYOUT_ASSET_MAP[assetId]
   const key = info?.layoutKey ?? assetId
+  const noImage = (id: string | undefined): id is string => Boolean(id && LAYOUT_ASSET_MAP[id] && LAYOUT_ASSET_MAP[id].pictureSlots === 0)
+  if (theme) {
+    const profile = themeDesignProfile(theme)
+    const themed = item.kind === 'cover' || key === 'title_slide' ? profile.coverNoImage
+      : item.kind === 'section' ? profile.sectionNoImage
+        : item.kind === 'quote' ? profile.quoteNoImage
+          : item.kind === 'closing' ? profile.closingNoImage
+            : item.kind === 'content' || key === 'hero_side_scrim' || key === 'split_bleed' || key === 'split_bleed_reverse' ||
+                key === 'picture_caption' || key === 'editorial_split' || key === 'title_picture' || key === 'screenshot_focus'
+              ? profile.contentNoImage
+              : profile.coverNoImage
+    const picked = themed.find(noImage)
+    if (picked) return picked
+  }
   if (key === 'title_slide') return 'presentation_core:title_slide'
   if (item.kind === 'cover') return 'presentation_core:title_slide'
   if (item.kind === 'section') return 'presentation_core:section_header'
@@ -1056,7 +1501,7 @@ function prepareTemplateConversion(options: CompileTemplateOptions, pictureBoxOv
 
   const availablePictureCount = Object.keys(imageAssets).length
   if (info.pictureSlots > 0 && availablePictureCount === 0) {
-    const altId = noPictureAlternative(info.id, item)
+    const altId = noPictureAlternative(info.id, item, theme)
     extraWarnings.push(`第「${item.title}」页图片未就绪，已改用无图原生版式`)
     assetId = altId
     info = mustLayoutInfo(assetId)
@@ -1067,7 +1512,7 @@ function prepareTemplateConversion(options: CompileTemplateOptions, pictureBoxOv
       info = mustLayoutInfo(assetId)
       extraWarnings.push(`「${item.title}」多图素材不足，已改为单图版式`)
     } else {
-      assetId = noPictureAlternative(info.id, item)
+      assetId = noPictureAlternative(info.id, item, theme)
       info = mustLayoutInfo(assetId)
       recomposedWithoutImage = true
       extraWarnings.push(`「${item.title}」图片未就绪，已改为无图版式`)
@@ -1097,7 +1542,7 @@ function prepareTemplateConversion(options: CompileTemplateOptions, pictureBoxOv
           svgSource: 'agent-svg',
           fallbacks: [],
         },
-        notes: buildNotes(item, info, provenance, imageCredits, ['页面构图：Agent 受约束 SVG（经安全校验与原生转换）']),
+        notes: buildNotes(item, imageCredits, ['页面构图：Agent 受约束 SVG（经安全校验与原生转换）']),
       },
       layoutRef: info.id,
       layoutFamily: info.family,
@@ -1150,7 +1595,7 @@ function prepareTemplateConversion(options: CompileTemplateOptions, pictureBoxOv
         svgSource: options.svgSource ?? 'ppt-master-template',
         fallbacks: [],
       },
-      notes: buildNotes(item, info, provenance, imageCredits, extraWarnings),
+      notes: buildNotes(item, imageCredits, extraWarnings),
     },
     layoutRef: composed.layoutRef,
     layoutFamily: composed.layoutFamily,
@@ -1239,15 +1684,82 @@ export interface ChooseLayoutContext {
   respectLegacyLayout?: boolean
 }
 
+function imageRoleOfLayout(layoutRef: string): 'left' | 'right' | 'banner' | 'full' | 'none' {
+  const key = LAYOUT_ASSET_MAP[layoutRef]?.layoutKey ?? ''
+  if (key === 'picture_caption' || key === 'split_bleed' || key === 'screenshot_focus' || key === 'two_picture_caption') return 'left'
+  if (key === 'editorial_split' || key === 'split_bleed_reverse') return 'right'
+  if (key === 'title_picture') return 'banner'
+  if (key === 'hero_full' || key === 'hero_side_scrim' || key === 'chapter_full' || key === 'quote_over_image' ||
+    key === 'closing_full' || key === 'triptych' || key === 'image_grid_four') return 'full'
+  return 'none'
+}
+
+const layoutBodySlotCache = new Map<string, boolean>()
+
+/** 模板是否真实含有可承载正文的文本槽（排除仅标题/图片/来源署名的版式）。 */
+function layoutHasBodySlot(layoutRef: string): boolean {
+  const cached = layoutBodySlotCache.get(layoutRef)
+  if (cached !== undefined) return cached
+  let has = false
+  try {
+    const raw = getLayoutSvg(layoutRef)
+    for (const match of raw.matchAll(/<g\b[^>]*data-pptx-placeholder="([^"]+)"[^>]*>[\s\S]*?<\/g>/g)) {
+      const placeholder = match[1]
+      if (placeholder !== 'body' && placeholder !== 'subtitle' && placeholder !== 'object') continue
+      const token = match[0].match(/\{\{([A-Z0-9_]+)\}\}/)?.[1] ?? ''
+      if (token === 'CHAPTER_NUM' || token === 'SOURCE' || token === 'ATTRIBUTION' || token === 'CONTACT_LINE') continue
+      has = true
+      break
+    }
+  } catch {
+    has = false
+  }
+  layoutBodySlotCache.set(layoutRef, has)
+  return has
+}
+
+const BODY_CONTENT_IMAGE_FALLBACKS = [
+  'presentation_core:screenshot_focus',
+  'presentation_core:picture_caption',
+  'presentation_core:editorial_split',
+  'editorial_bleed:hero_side_scrim',
+  'editorial_bleed:split_bleed',
+  'editorial_bleed:split_bleed_reverse',
+]
+
+/** 有正文的配图内容页只保留真实带正文槽的版式；无正文槽的候选（如 title_picture）原位替换为同极性单图正文版式。 */
+function bodySafeContentImageCandidates(themed: string[]): string[] {
+  const used = new Set(themed)
+  const out: string[] = []
+  for (const id of themed) {
+    if (layoutHasBodySlot(id)) {
+      out.push(id)
+      continue
+    }
+    const removed = LAYOUT_ASSET_MAP[id]
+    const replacement = BODY_CONTENT_IMAGE_FALLBACKS.find(ref => {
+      const candidate = LAYOUT_ASSET_MAP[ref]
+      return candidate && candidate.pictureSlots === 1 && layoutHasBodySlot(ref) && !used.has(ref) &&
+        (!removed || candidate.polarity === removed.polarity)
+    })
+    if (replacement) {
+      used.add(replacement)
+      out.push(replacement)
+    }
+  }
+  return out
+}
+
 /** 纯本地的内容驱动版式选择（结合信息模型、素材可用性、阅读模式与相邻页节奏）。 */
 export function chooseDefaultLayout(spec: DeckSpec, item: SlideSpec, ctx: ChooseLayoutContext): { layoutRef: string; reason: string } {
   const styleId = ctx.styleId ?? spec.styleId ?? recommendedStyleId(spec)
+  const profile = themeDesignProfile(spec.theme)
   const avoid = new Set(ctx.avoidRefs ?? [])
   const avoidFamilies = new Set(ctx.avoidFamilies ?? [])
   const pick = (candidates: string[], reason: string): { layoutRef: string; reason: string } => {
-    const valid = candidates.filter(id => LAYOUT_ASSET_MAP[id])
+    const valid = [...new Set(candidates)].filter(id => LAYOUT_ASSET_MAP[id])
     const fresh = valid.find(id => !avoid.has(id) && !avoidFamilies.has(LAYOUT_ASSET_MAP[id].family)) ?? valid.find(id => !avoid.has(id)) ?? valid[0]
-    return { layoutRef: fresh ?? 'presentation_core:title_content', reason }
+    return { layoutRef: fresh ?? 'presentation_core:title_content', reason: `${profile.label}主题：${reason}` }
   }
 
   if (item.kind === 'cover') {
@@ -1257,40 +1769,39 @@ export function chooseDefaultLayout(spec: DeckSpec, item: SlideSpec, ctx: Choose
     if (ctx.hasImage && ctx.respectLegacyLayout && item.layout === 'image-right') {
       return pick(['presentation_core:editorial_split'], '按指定的右图左文版式排布封面主视觉')
     }
-    if (ctx.hasImage) return pick(['editorial_bleed:hero_full', 'editorial_bleed:hero_side_scrim'], '封面使用真实全幅视觉与宽蒙版建立第一印象')
-    if (styleId === 'narrative-keynote' || styleId === 'creative-pitch') return pick(['presentation_core:hero_statement', 'presentation_core:title_slide'], '封面以大标题与留白形成主张钩子')
-    return pick(['presentation_core:title_slide', 'presentation_core:hero_statement'], '封面采用安全框与清晰标题层级')
+    if (ctx.hasImage) return pick(profile.coverImage, '封面主视觉按主题构图并保留真实图片槽')
+    return pick(profile.coverNoImage, '封面无图时使用主题对应的纯文字主张版式')
   }
   if (item.kind === 'section') {
-    if (ctx.hasImage) return pick(['editorial_bleed:chapter_full'], '章节页重置视觉节奏并全幅过场')
-    return pick(['presentation_core:section_header', 'presentation_core:title_slide'], '章节导航页使用清晰结构标识')
+    if (ctx.hasImage) return pick(profile.sectionImage, '章节页重置视觉节奏并保留主题图片槽')
+    return pick(profile.sectionNoImage, '章节导航页使用清晰结构标识')
   }
   if (item.kind === 'closing') {
     if (ctx.hasImage && ctx.respectLegacyLayout && item.layout === 'image-left') {
       return pick(['presentation_core:picture_caption'], '按左图右文排布结尾要点与主视觉')
     }
     if (ctx.hasImage && ctx.respectLegacyLayout) return pick(['presentation_core:editorial_split'], '按右图左文排布结尾要点与主视觉')
-    if (ctx.hasImage) return pick(['editorial_bleed:closing_full'], '结尾页以全幅视觉收束核心结论')
-    return pick(['presentation_core:hero_statement', 'editorial_bleed:full_statement'], '结尾给出明确结论或行动号召而非空泛致谢')
+    if (ctx.hasImage) return pick(profile.closingImage, '结尾页以主题主视觉收束核心结论')
+    return pick(profile.closingNoImage, '结尾给出明确结论或行动号召而非空泛致谢')
   }
   if (item.kind === 'quote' || item.quote) {
-    if (ctx.hasImage) return pick(['editorial_bleed:quote_over_image'], '引述叠加全幅场景与暗角蒙版')
-    return pick(['presentation_core:hero_statement', 'presentation_core:title_content'], '引述以留白和大字号突出观点')
+    if (ctx.hasImage) return pick(profile.quoteImage, '引述与主视觉按主题层级组合')
+    return pick(profile.quoteNoImage, '引述以留白和大字号突出观点')
   }
   if (item.chart) {
-    return pick(['presentation_core:chart_insight', 'presentation_core:data_story'], '数值对比采用原生图表与洞察分栏，保持数据可读')
+    return pick(profile.chart, '数值对比采用原生图表与洞察分栏，保持数据可读')
   }
   if (item.table) {
-    return pick(['presentation_core:table_summary', 'presentation_core:data_story'], '行列矩阵采用原生可编辑表格与摘要栏')
+    return pick(profile.table, '行列矩阵采用原生可编辑表格与摘要栏')
   }
   if (item.kind === 'comparison' || (item.columns && item.columns.length >= 2)) {
-    return pick(['presentation_core:comparison', 'presentation_core:two_content'], '对比关系用对称双栏对齐呈现，不用装饰图遮挡数据')
+    return pick(profile.comparison, '对比关系用双栏对齐呈现，不用装饰图遮挡数据')
   }
   if (item.kind === 'kpi' || (item.cards && item.cards.length)) {
-    return pick(['presentation_core:kpi_dashboard', 'presentation_core:three_card'], '关键指标采用指标卡与证据区层级')
+    return pick(profile.kpi, '关键指标采用指标卡与证据区层级')
   }
   if (item.kind === 'timeline' || (item.milestones && item.milestones.length <= 4 && item.milestones.length > 0)) {
-    return pick(['presentation_core:process_timeline'], '时间顺序或里程碑用横向流程节点')
+    return pick(profile.timeline, '时间顺序或里程碑用横向流程节点')
   }
   if (item.kind === 'smartart' && item.smartart) {
     return pick(['presentation_core:title_content', 'presentation_core:data_story'], '流程/层级关系绑定原生可编辑 SmartArt')
@@ -1299,30 +1810,42 @@ export function chooseDefaultLayout(spec: DeckSpec, item: SlideSpec, ctx: Choose
     return pick(['presentation_core:title_content', 'presentation_core:two_content'], '目录采用清晰序号列表或双栏导航')
   }
 
-  // 普通 content 页：依据内容、是否有图、文字容量、风格方法与相邻构图选择。
-  const charCount = pointsOf(item).join('').length
+  // 普通 content 页：依据主题编排节奏、是否有图、文字容量、布局方向与相邻构图选择。
   const pts = pointsOf(item)
+  const charCount = pts.join('').length
   if (ctx.hasImage) {
+    const hasBody = pts.length > 0 || Boolean(item.note?.trim())
+    const bodySafe = hasBody ? bodySafeContentImageCandidates(profile.contentImage) : profile.contentImage
+    const themed = bodySafe.length ? bodySafe : hasBody
+      ? ['presentation_core:picture_caption', 'presentation_core:editorial_split']
+      : profile.contentImage
     if (planTreatmentWantsFullBleed(spec, item, charCount, styleId)) {
-      return pick(['editorial_bleed:hero_side_scrim', 'editorial_bleed:hero_full'], '重点视觉主张页使用全幅场景加蒙版，形成视觉高潮')
+      const wide = themed.filter(id => ['full', 'banner'].includes(imageRoleOfLayout(id)))
+      return pick(wide.length ? [...wide, ...themed] : themed, '重点视觉主张页使用全幅/横幅场景，形成视觉高潮')
     }
-    if (item.layout === 'image-left') return pick(['presentation_core:picture_caption', 'presentation_core:editorial_split'], '非对称图文分栏，图片居左建立视觉锚点')
-    if (item.layout === 'image-right') return pick(['presentation_core:editorial_split', 'presentation_core:picture_caption'], '非对称图文分栏，右图左文保持正文极性')
-    if (charCount <= 55 && (styleId === 'narrative-keynote' || item.layout === 'image-full')) {
-      return pick(['editorial_bleed:hero_side_scrim', 'presentation_core:title_picture'], '横幅或侧蒙版全幅大图突出场景')
+    if (item.layout === 'image-left') {
+      const left = themed.filter(id => imageRoleOfLayout(id) === 'left')
+      return pick(left.length ? [...left, ...themed] : ['presentation_core:picture_caption', 'presentation_core:editorial_split'], '非对称图文分栏，图片居左建立视觉锚点')
     }
-    if (item.layout === 'image-full') return pick(['presentation_core:title_picture', 'editorial_bleed:hero_side_scrim'], '宽幅主图配标题的画廊式版式')
-    return pick(['presentation_core:editorial_split', 'presentation_core:picture_caption', 'presentation_core:content_caption'], '图文分栏分离文字与照片，兼顾图片展示与阅读')
+    if (item.layout === 'image-right') {
+      const right = themed.filter(id => imageRoleOfLayout(id) === 'right')
+      return pick(right.length ? [...right, ...themed] : ['presentation_core:editorial_split', 'presentation_core:picture_caption'], '非对称图文分栏，右图左文保持正文极性')
+    }
+    if (item.layout === 'image-full') {
+      const wide = themed.filter(id => ['full', 'banner'].includes(imageRoleOfLayout(id)))
+      return pick(wide.length ? [...wide, ...themed] : themed, '宽幅主图配标题的画廊式版式')
+    }
+    return pick(themed, '图文分栏分离文字与照片，按主题节奏交替构图')
   }
 
-  if (charCount > 220) return pick(['presentation_core:title_content', 'presentation_core:content_caption'], '论证密度较高时用整幅正文区或侧栏注释版式保证字号下限')
-  if (pts.length === 3 && pts.every(p => p.length <= 34) && styleId !== 'consulting-decision') {
-    return pick(['presentation_core:three_card', 'presentation_core:two_content', 'presentation_core:title_content'], '三项并列要点用三栏卡片形成结构')
+  if (charCount > 220) return pick(profile.contentDense, '论证密度较高时用整幅正文区或侧栏注释版式保证字号下限')
+  if (pts.length === 3 && pts.every(p => p.length <= 34)) {
+    return pick(profile.contentShortThree, '三项并列要点按主题节奏组织卡片或分栏结构')
   }
   if (charCount <= 65 && pts.length <= 2) {
-    return pick(['presentation_core:hero_statement', 'presentation_core:title_content', 'presentation_core:two_content'], '单点聚焦页保留充足留白，形成呼吸节奏')
+    return pick(profile.contentSparse, '单点聚焦页保留充足留白，形成呼吸节奏')
   }
-  return pick(['presentation_core:title_content', 'presentation_core:two_content', 'presentation_core:content_caption'], '按论证顺序组织正文层级与留白')
+  return pick(profile.contentNoImage, '按论证顺序组织正文层级与留白，保持主题内页节奏')
 }
 
 function planTreatmentWantsFullBleed(spec: DeckSpec, item: SlideSpec, charCount: number, styleId: string): boolean {

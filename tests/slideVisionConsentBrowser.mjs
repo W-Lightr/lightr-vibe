@@ -216,8 +216,9 @@ try {
   })
 
   // A1: 旧持久 media.visionReview=true 在重开恢复时即被清理为 false
-  await page.evaluate(seed => {
+  await page.evaluate(async seed => {
     window.__mountCreation('vp-restore', seed, window.__cleanPages())
+    await window.__harnesses.get('vp-restore').api.ready
   }, seedBase())
   const restoreState = await page.evaluate(() => {
     const api = window.__harnesses.get('vp-restore').api
@@ -234,6 +235,7 @@ try {
   const liveChecks = await page.evaluate(async (liveSeed) => {
     window.__mountCreation('vp-live', liveSeed, window.__cleanPages())
     const api = window.__harnesses.get('vp-live').api
+    await api.ready
     const results = []
     const count = () => window.__visionSends.length
     const persistedVision = () => JSON.parse(localStorage.getItem('office:slide-creation:v1:vp-live') || 'null')?.media?.visionReview ?? null
@@ -323,10 +325,10 @@ try {
       ],
     }
   })
-  await page.evaluate(({ spec }) => {
+  await page.evaluate(async ({ spec }) => {
     window.__unmountCreation('vp-live')
     const seed = {
-      runId: 'op-batch-1', progress: 0, history: [], transcript: [], issues: [], usedMedia: {},
+      runId: 'op-batch-1', progress: 0, mediaConfirmed: true, history: [], transcript: [], issues: [], usedMedia: {},
       media: { svg: true, gallery: false, web: false, generate: false, density: 'medium', visionReview: false },
       design: null, handledRequestIds: [], reviewReport: null,
       spec,
@@ -337,6 +339,7 @@ try {
       stage: 'preview', note: '',
     }
     window.__mountCreation('vp-batch', seed, window.__cleanPages())
+    await window.__harnesses.get('vp-batch').api.ready
   }, { spec: previewSpec })
 
   const batchResult = await page.evaluate(async () => {
