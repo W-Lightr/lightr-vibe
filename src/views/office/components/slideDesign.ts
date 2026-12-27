@@ -1,6 +1,6 @@
 import type { SlidePage, SlideShapeElement } from '../../../types/office'
 import { createId } from '../../../utils/id'
-import { buildDeckFromSpec, type DeckSpec } from './deckTemplates'
+import { buildDeckFromSpec, type DeckSpec, type SlideSpec } from './deckTemplates'
 import { findSlideTheme, SLIDE_THEMES, type SlideTheme } from './slideTheme'
 
 const styles: [RegExp, string][] = [
@@ -61,6 +61,52 @@ function shape(x: number, y: number, width: number, height: number, fill: string
   return { id: createId('shape'), kind: 'rect', x, y, width, height, fill }
 }
 
+/** 图片与正文分栏。与 slideIllustration.ts 的等比裁切保持一致，完整来源保存在备注。 */
+function layoutArtwork(page: SlidePage, item: SlideSpec, theme: SlideTheme) {
+  const [title, body] = page.elements
+  if (!title || !body || !item.imageSrc) return
+  const content = item.kind === 'content'
+  const portrait = !content || item.layout === 'image-full'
+  const left = item.layout === 'image-left' || item.kind === 'closing'
+  const width = portrait ? 432 : 354
+  const height = portrait ? 540 : 354
+  const inset = portrait ? 0 : 50
+  const x = left ? inset : 960 - width - inset
+  const y = (540 - height) / 2
+  const textX = left ? x + width + 52 : 56
+  const textWidth = (left ? 906 : x - 52) - textX
+  const size = content ? 34 : title.text.length <= 14 ? 48 : 40
+  const lines = Math.ceil(title.text.length / Math.floor(textWidth / size))
+  const points = item.points ?? []
+  const compact = content && points.length >= 2 && points.length <= 5 &&
+    points.every(point => point.length <= 17 && !point.includes('\n')) && lines <= 2
+  const titleY = content ? compact ? 154 - (points.length - 2) * 20 - (lines - 1) * 22 : 78
+    : Math.max(84, 238 - Math.round(lines * size * .65))
+  Object.assign(title, { x: textX, y: titleY, width: textWidth, fontSize: size })
+  Object.assign(body, {
+    x: textX, y: titleY + Math.ceil(lines * size * 1.25) + (content ? 28 : 20),
+    width: textWidth, fontSize: content ? 21 : 18,
+  })
+  page.elements = [title, body]
+  page.shapes = [shape(textX, titleY - 30, 58, 5, theme.accent)]
+  if (compact) {
+    page.elements = [title]
+    points.forEach((point, i) => {
+      const y = body.y + 24 + i * 58
+      page.shapes!.push(shape(textX, y + 11, 8, 8, theme.accent))
+      page.elements.push({
+        ...body, id: createId('slide-text'), text: point, x: textX + 24, y,
+        width: textWidth - 24, fontSize: 23,
+      })
+    })
+  }
+  if (!portrait) page.shapes.push(shape(x + (left ? -12 : 12), y + 12, width, height, theme.surface))
+  page.images = [{ id: createId('slide-image'), src: item.imageSrc, credit: item.imageCredit, x, y, width, height }]
+  if (item.imageCredit && !page.notes?.includes(item.imageCredit)) {
+    page.notes = [page.notes, '图片来源：' + item.imageCredit].filter(Boolean).join('\n')
+  }
+}
+
 /** 缩略图、样页和成稿共用相同的可编辑图形与文本。带图页保留裁剪和署名。 */
 export function buildDesignedDeck(spec: DeckSpec): SlidePage[] {
   const pages = buildDeckFromSpec(spec)
@@ -68,8 +114,11 @@ export function buildDesignedDeck(spec: DeckSpec): SlidePage[] {
   const centered = ['minimal', 'cream', 'office', 'rose'].includes(theme.key)
   pages.forEach((page, index) => {
     page.title = spec.pages[index].title
-    if (page.images?.length) return
     const item = spec.pages[index]
+    if (item.imageSrc && ['cover', 'content', 'closing'].includes(item.kind)) {
+      layoutArtwork(page, item, theme)
+      return
+    }
     const [title, body] = page.elements
     if (!title || !body) return
     if (item.kind === 'content') {

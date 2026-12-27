@@ -1,0 +1,4 @@
+{"file":".trellis/spec/frontend/state-management.md","reason":"Review state-management for slide authoring and editor integration"}
+{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"Check source permissions, asset identity and editor integration"}
+{"file":".trellis/spec/frontend/component-guidelines.md","reason":"Review component-guidelines for slide authoring and editor integration"}
+{"file":".trellis/spec/frontend/ui-style.md","reason":"Review ui-style for slide authoring and editor integration"}

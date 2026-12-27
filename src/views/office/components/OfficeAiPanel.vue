@@ -28,6 +28,9 @@ import { selectionOutput, selectionPrompt, type SelectionEditRequest } from './s
 import ImitationWizard from './ImitationWizard.vue'
 import AppSelect from '../../../components/AppSelect.vue'
 import type { AppSelectOption } from '../../../components/appSelect'
+import SlideMediaPicker from './SlideMediaPicker.vue'
+import { useSlideImageEdit } from './useSlideImageEdit'
+import type { EditImage } from './slideVisualPlan'
 import SlideCreationCard from './SlideCreationCard.vue'
 import { useSlideCreation, type CommitPage } from './useSlideCreation'
 
@@ -38,6 +41,7 @@ const props = defineProps<{
   mode?: 'doc' | 'slide' | 'sheet'
   side?: 'left' | 'right'
   commitPage?: CommitPage
+  editImage?: EditImage
   hasContent?: boolean
   undoPages?: () => Promise<void>
 }>()
@@ -62,10 +66,16 @@ const {
   engine, engines, override, available, agentName, loadEngines, engineError,
 } = useOfficeAgent(props.resourceId, mode)
 const {
-  state: creation, visible: creationVisible, active: creatingDeck, busy: creating, error: creationError,
+  state: creation, setMedia, say, visible: creationVisible, active: creatingDeck, busy: creating, error: creationError,
   samples, live, submit: submitCreation, action: creationAction,
 } = useSlideCreation(props.resourceId, messages, props.commitPage)
-const busy = computed(() => agentBusy.value || creating.value)
+const {
+  request: imageEdit, options: imageOptions, loading: editingImage, failure: imageFailure,
+  propose: proposeImage, apply: applyImage, cancel: cancelImage,
+} = useSlideImageEdit(props.editImage, () => creation.spec?.theme, say)
+const busy = computed(() => agentBusy.value || creating.value || editingImage.value)
+const imageActionLabel = computed(() => imageEdit.value
+  ? { add: '插入图片', replace: '替换图片', delete: '删除图片' }[imageEdit.value.op] : '')
 const sources = ref<OfficeReference[]>([])
 let disposed = false
 onBeforeUnmount(() => {
@@ -309,6 +319,16 @@ async function submitPrompt(resume: boolean): Promise<void> {
     preparing.value = true
     prompt.value = ''
     try {
+      if (imageEdit.value) {
+        if (/^(?:取消|退出|算了)$/.test(text)) cancelImage()
+        else if (/^(确认|确定|继续)$/.test(text) || text === imageActionLabel.value) await applyImage()
+        else {
+          prompt.value = text
+          toast.info('请先确认或取消图片操作。')
+        }
+        return
+      }
+      if (!creatingDeck.value && proposeImage(text)) return
       if (await submitCreation(text, sources.value, !!props.hasContent)) {
         sources.value = []
         return
@@ -424,7 +444,7 @@ async function runPanelAction(instruction: string, display?: string | null): Pro
 
 const runSheetAction = runPanelAction
 async function runSlideAction(instruction: string) {
-  if (creatingDeck.value) {
+  if (creatingDeck.value || imageEdit.value) {
     focusPrompt()
     toast.info('请先完成或退出当前创作，再编辑画布。')
     return
@@ -459,7 +479,7 @@ function chooseDraftPill(pill: string): void {
 defineExpose({ sendSelectionEdit, runSheetAction, runSlideAction, focusPrompt })
 
 watch(
-  [messages, live, () => creation.stage, () => creation.progress, () => samples.value.length, creationError],
+  [messages, live, () => creation.stage, () => creation.progress, () => samples.value.length, creationError, imageEdit, imageFailure],
   async () => {
     await nextTick()
     const el = scrollEl.value
@@ -517,7 +537,7 @@ watch(
       <button
         class="flex h-[26px] w-[26px] shrink-0 cursor-pointer items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-surface-hover hover:text-neutral-900"
         title="撤销 AI 修改"
-        :disabled="busy || creatingDeck"
+        :disabled="busy || creatingDeck || !!imageEdit"
         @click="undoLast"
       >
         <Undo2 class="h-4 w-4" />
@@ -708,14 +728,37 @@ watch(
         <span>正在工作</span>
       </div>
 
+      <section v-if="imageEdit" class="card-surface shrink-0 space-y-3 p-3 text-body-sm text-neutral-700" data-slide-image-edit>
+        <header class="flex items-center justify-between">
+          <strong class="font-medium text-neutral-900">{{ imageActionLabel }}</strong>
+          <span class="text-caption">{{ imageEdit.index === null ? '当前页' : '第 ' + (imageEdit.index + 1) + ' 页' }}
+            {{ imageEdit.imageIndex !== undefined ? ' · 第 ' + (imageEdit.imageIndex + 1) + ' 张' : '' }}
+            {{ imageEdit.side === 'left' ? ' · 左侧' : imageEdit.side === 'right' ? ' · 右侧' : '' }}
+          </span>
+        </header>
+        <template v-if="imageEdit.op !== 'delete'">
+          <input v-model="imageEdit.query" :disabled="editingImage" aria-label="配图主题" placeholder="配图主题，留空使用页面标题"
+            maxlength="180" class="w-full rounded-lg border border-line px-2 py-1.5 text-caption" />
+          <SlideMediaPicker :options="imageOptions" :busy="editingImage" @change="imageOptions = $event" />
+        </template>
+        <p v-if="imageFailure" role="alert" class="text-caption text-amber-800">{{ imageFailure }}</p>
+        <div class="flex justify-end gap-2">
+          <button class="cursor-pointer rounded-lg border border-line px-3 py-1.5 text-caption" @click="cancelImage">取消</button>
+          <button class="cursor-pointer rounded-lg bg-neutral-900 px-3 py-1.5 text-caption text-white disabled:opacity-40"
+            :disabled="editingImage || (imageEdit.op !== 'delete' && !imageOptions.svg && !imageOptions.gallery && !imageOptions.web && !imageOptions.generate)"
+            @click="applyImage">{{ editingImage ? '正在处理…' : imageActionLabel }}</button>
+        </div>
+      </section>
       <SlideCreationCard
-        v-if="creationVisible"
+        v-else-if="creationVisible"
         :key="creation.runId"
         :spec="live ?? creation.spec"
         :stage="creation.stage"
         :busy="creating || agentBusy"
         :progress="creation.progress"
         :batch="creation.batch"
+        :media="creation.media"
+        @media="setMedia"
         @batch="creation.batch = $event"
         :note="creation.note"
         :samples="samples"
@@ -723,7 +766,7 @@ watch(
         @action="creationAction"
       />
 
-      <div v-if="messages.length > 0 && !creatingDeck">
+      <div v-if="messages.length > 0 && !creatingDeck && !imageEdit">
         <p class="text-caption font-medium text-neutral-500">快捷指令</p>
         <div class="mt-2 flex flex-wrap gap-1.5">
           <button
@@ -783,7 +826,7 @@ watch(
               block
               :model-value="override ?? ''"
               :options="engineSelectOptions"
-              :disabled="busy || creatingDeck"
+              :disabled="busy || creatingDeck || !!imageEdit"
               aria-label="当前文件 Agent"
               @update:model-value="onEnginePick"
             />

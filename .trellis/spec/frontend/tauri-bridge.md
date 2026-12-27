@@ -582,6 +582,36 @@ Document creation opens in its own Tauri window, mirroring the settings-window p
   harness mounts the panel and editor with mocked model replies and Tauri IPC. Test real desktop IPC
   separately, including switching documents and editing during generation.
 
+#### Slide artwork and scoped image edits
+
+- `SlideMediaPicker` controls local illustration, Studio gallery, public search,
+  generation and density. New decks enable only local illustration. Never treat
+  an outline, reference or model suggestion as permission to call a paid service.
+  Thumbnail illustrations are local. Samples may submit paid jobs once selected.
+- `resolveMedia(query, options, key, used, signal, localTitle?)` attempts only
+  enabled sources in generation, gallery, web order. The Studio gate checks
+  `agentToolsEnabled`, the enabled default model, endpoint and key. Keep the same
+  `ppt-${key}` across retries. Look up existing jobs before generation, including
+  interrupted or failed jobs. Abort prevents late insertion but cannot refund
+  a submission. Never send gallery data or localTitle to image search.
+- Generate SVG only from the controlled scene vocabulary and validated colors.
+  Raw model text and external SVG never enter the DOM. Page previews may use the
+  internal SVG; rasterize to a bounded PNG for the editable image element.
+  Preserve attribution and export through slide notes. Missing assets fall back
+  to permitted local artwork or a text layout.
+- For a new asset, `OfficeAiPanel` confirms image action, source and target.
+  `SlideEditor.editImage` checks the snapshot before committing via
+  `slide_deck_update(expectedSlides)`. Never use replace_deck to change one image.
+  For in-deck reuse, only one MCP op per request is allowed. All require
+  `slideIndex`, `slideId`, `expectedUpdatedAt`. `add_slide_image` needs a unique
+  `sourceImageId` plus a box inside 960×540. `replace_slide_image` needs source
+  and target IDs. `delete_slide_image` needs only the target `imageId`.
+  Reject stale targets and non-bitmap sources. Undo preserves other pages.
+- Test with `node tests/slideMediaBrowser.mjs <port>` (mocked Studio/search),
+  `node tests/slideIllustrationBrowser.mjs <port> [screenshot.png]` (scene safety
+  and geometry), `node tests/slideCreationBrowser.mjs <port>` (real Vue editor,
+  mocked IPC, exported PPTX package) and the Rust slide tests above.
+
 - **排版自检（QC）**：`slideQc.ts` 在生成后跑一遍：形状/图片拉回画布、文本宽度不
   超右边界、按「同列下一个元素之前 / 页面底部」的可用高度逐级缩字号（最小 11px）、
   文本重叠超过 22% 时继续缩下方文本；≥80px 或单标点的大字视为装饰直接跳过。
@@ -592,7 +622,7 @@ Document creation opens in its own Tauri window, mirroring the settings-window p
   `image_search.rs` 先试 Openverse（匿名 CC 图库），不可达/空结果时回退
   Wikimedia Commons，结果与图片都本地缓存。下载只允许 http(s)、拒绝内网地址
   （SSRF），限 8MB，统一压到 1280px / JPEG 82 后转 dataURL；作者/来源/授权
-  写进 `SlideSpec.imageCredit` → 页面小字署名 + 演讲者备注。对话中单独发送「联网配图」开启检索，关闭后不再检索。
+  写进 `SlideSpec.imageCredit` → 页面小字署名 + 演讲者备注。在素材卡片勾选联网配图，或对话中单独发送「联网配图」开启检索。
   检索失败时按无图版式排版。功能区「AI 配图」保留当前页的独立入口。
 - 演讲者备注在画布下方编辑，随草稿保存；pptx 导出写 `slide.addNotes()`，并导出
   背景色、字体、粗斜体下划线、对齐、图片与矩形/椭圆/直线形状。`SlideShow.vue`

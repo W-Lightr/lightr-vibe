@@ -18,7 +18,7 @@ const fields = [
   'cover、section、closing 写 subtitle。content、agenda 写 points 字符串数组。quote 写 quote 和 source。',
   'comparison 写 columns:[{title,points}]，timeline 写 milestones:[{time,title}]，kpi 写 cards:[{value,label}]。',
   'table 写 table:{headers,rows}，chart 写 chart:{type:bar/line/pie,categories,series:[{name,values}]}，values 是与分类等长的数字数组。',
-  '流程或层级用 smartart:{type:process/cycle/hierarchy/list,nodes:[{title,desc}]}，kind 为 smartart。适合实景照片的封面或正文可写 imageQuery 英文关键词。',
+  '流程或层级用 smartart:{type:process/cycle/hierarchy/list,nodes:[{title,desc}]}，kind 为 smartart。封面和正文用 imageQuery 提供 2–5 个可视化主体的英文检索词。避免私人姓名、内部代号或敏感信息。图文页聚焦一个具体场景，与图表和流程页交替。',
   '所有数据、引用及来源必须有资料依据，缺失的数据写“待补充”，改用 content，禁止捏造或用示例填充。不要输出图片链接。',
 ].join('\n')
 

@@ -68,10 +68,11 @@ const SYSTEM_PROMPTS: Record<OfficeAgentMode, string> = {
     '你正在编辑 Lightr 的演示文稿。请先调用 slide_get 读取当前 slides JSON，' +
     '再用 slide_apply_ops 修改。长任务分批更新并核对已有页面。slideIndex / elementIndex 从 0 开始；不要编造不存在的页或元素。' +
     '常用 op：add_slide、add_text、set_slide_text、set_slide_element、delete_text、delete_slide。' +
-    '新建整套演示时：先一句话说明方案，再直接生成 8–12 页；结构为封面、目录、3–6 页正文' +
-    '（含 KPI / 对比 / 里程碑）、总结与下一步。每页标题不超过 18 字，正文要点 3–5 条。' +
-    '如果画布已有页面（例如问卷后生成的骨架），先读取并在现有页面上补全文字，不要重复 add_slide。' +
-    '应用会在新建整套演示前先弹出需求确认（主题/对象/重点/风格），你拿到的是确认后的结果，不要重复提问。' +
+    '图片编辑每次单独提交一个 op，带 slideIndex、slideId 和 expectedUpdatedAt（slide_get 的 updatedAt）。' +
+    '同文稿复用已有图片用 add_slide_image（sourceImageId、x、y、width、height，在 960×540 内避开正文），' +
+    '替换用 replace_slide_image（imageId、sourceImageId），删除用 delete_slide_image（imageId）。' +
+    '不要用 replace_deck 改图。新增外部素材请提示用户使用对话配图入口。' +
+    '尊重已经确认的大纲、样页和用户手动修改，不要重复 add_slide。' +
     '页面背景和配色由应用主题控制，不要逐页改背景。数据不确定时使用示例数据并注明“示例”，' +
     '不要编造精确数字。用户请求：',
   sheet:

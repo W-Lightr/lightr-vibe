@@ -5,7 +5,8 @@ import { officeReferencePrompt, type OfficeReference } from '../../../services/o
 import type { SlidePage } from '../../../types/office'
 import { createId } from '../../../utils/id'
 import type { DeckSpec } from './deckTemplates'
-import { attachDeckImages } from './deckImages'
+import { resolveMedia, type MediaOptions } from './slideMedia'
+import { defaultMedia, visualPages } from './slideVisualPlan'
 import { batchCount, buildDesignedDeck, customTheme, templateChoices } from './slideDesign'
 import { planConversation, refinePage } from './slidePlanner'
 import { qcSlidePages } from './slideQc'
@@ -15,7 +16,8 @@ type Stage = 'conversation' | 'outlining' | 'outline' | 'template' | 'preview' |
 export type CommitPage = (page: SlidePage, index: number, runId: string, expected?: SlidePage, theme?: SlideTheme) => Promise<void>
 
 interface Draft {
-  searchImages: boolean
+  media: MediaOptions
+  usedMedia: Record<number, string>
   batch: number
   stage: Stage
   spec: DeckSpec | null
@@ -28,7 +30,7 @@ interface Draft {
 }
 
 function fresh(): Draft {
-  return { searchImages: false, batch: 0, stage: 'conversation', spec: null, runId: createId('author'), progress: 0,
+  return { media: defaultMedia(), usedMedia: {}, batch: 0, stage: 'conversation', spec: null, runId: createId('author'), progress: 0,
     history: [], transcript: [], issues: [], note: '' }
 }
 
@@ -36,6 +38,8 @@ function restore(key: string): Draft {
   try {
     const value = JSON.parse(localStorage.getItem(key) || 'null') as Draft | null
     if (!value?.runId || !Array.isArray(value.transcript)) return fresh()
+    value.media ??= { ...defaultMedia(), web: (value as Draft & { searchImages?: boolean }).searchImages === true }
+    value.usedMedia ??= {}
     if (value.stage === 'generating' || value.stage === 'review') value.stage = 'paused'
     if (value.stage === 'outlining') value.stage = value.spec ? 'outline' : 'conversation'
     return value
@@ -81,7 +85,10 @@ export function useSlideCreation(
   }
 
   function resetPages() {
+    // 更换设计或大纲会产生一批新的任务 ID，重新选择后才允许计费。
+    state.media.generate = false
     prepared.clear()
+    state.usedMedia = {}
     samples.value = []
     state.progress = 0
     state.issues = []
@@ -113,19 +120,71 @@ export function useSlideCreation(
     }
   }
 
+  function setMedia(next: MediaOptions) {
+    if (busy.value || state.stage !== 'preview') return
+    state.media = { ...next }
+    prepared.clear()
+    samples.value = []
+    state.issues = []
+    state.usedMedia = {}
+    state.note = '配图偏好已更新，可以先看样页。'
+    persist()
+  }
+
+  async function prepareVisual(spec: DeckSpec, index: number, position: number, signal: AbortSignal) {
+    const item = { ...spec.pages[index] }
+    const options = { ...state.media }
+    const used = new Set(Object.entries(state.usedMedia)
+      .filter(([key]) => Number(key) !== index).map(([, id]) => id))
+    state.note = '正在为第 ' + (index + 1) + ' 页准备配图…'
+    const query = item.imageQuery?.trim() || item.title
+    const asset = await resolveMedia(query, options, state.runId + '-' + index, used, signal, item.title)
+    check(signal)
+    const { fitSlideImage, illustrateSlide } = await import('./slideIllustration')
+    check(signal)
+    if (item.kind === 'content') item.layout = position % 2 ? 'image-right' : 'image-left'
+    if (asset) {
+      if (options.generate && asset.source !== 'generate') {
+        state.issues.push('第 ' + (index + 1) + ' 页 · 生图未成功，已选择其他来源')
+      }
+      try {
+        item.imageSrc = await fitSlideImage(asset.src, item)
+        item.imageCredit = asset.credit
+        state.usedMedia[index] = asset.id
+      } catch {
+        // 图片解码失败时按用户允许的来源回退。
+      }
+    }
+    if (!item.imageSrc && options.svg) {
+      try {
+        const pages = [...spec.pages]
+        pages[index] = item
+        item.imageSrc = await illustrateSlide({ ...spec, pages }, index)
+        item.imageCredit = '本地 SVG 插画'
+      } catch {
+        // 本机无法渲染时保留正文。
+      }
+    }
+    check(signal)
+    if (!item.imageSrc) state.issues.push('第 ' + (index + 1) + ' 页 · 没有合适素材，已使用无图版式')
+    else if (!state.usedMedia[index] && (options.generate || options.web || options.gallery)) {
+      state.issues.push('第 ' + (index + 1) + ' 页 · 未找到合适图片，使用本地插画')
+    }
+    persist()
+    return item
+  }
+
   async function pageAt(index: number, signal: AbortSignal) {
     const cached = prepared.get(index)
     if (cached) return cached
     const spec = state.spec!
     state.note = '正在设计第 ' + (index + 1) + ' 页 · ' + spec.pages[index].title
-    const refined = await refinePage(spec, index, signal)
+    const position = visualPages(spec, state.media).indexOf(index)
+    const item = position >= 0
+      ? await prepareVisual(spec, index, position, signal)
+      : (await refinePage(spec, index, signal)).pages[index]
     check(signal)
-    const item = { ...refined.pages[index] }
-    if (item.imageQuery && !item.imageSrc && state.searchImages) {
-      await attachDeckImages({ ...refined, pages: [item] })
-      check(signal)
-    }
-    const page = buildDesignedDeck({ ...refined, pages: [item] })[0]
+    const page = buildDesignedDeck({ ...spec, pages: [item] })[0]
     if (item.source && !page.notes?.includes(item.source)) {
       page.notes = [page.notes, '来源：' + item.source].filter(Boolean).join('\n')
     }
@@ -253,10 +312,11 @@ export function useSlideCreation(
     if (disposed) return true
     if (state.stage === 'done') await action('restart')
     const input = text.trim().replace(/[。！!]+$/, '')
+    const previousWeb = state.media.web
     if (/^(?:请|允许|开启|使用)?(?:联网配图|搜索图片|自动配图)$/.test(input)) {
-      state.searchImages = true
+      state.media.web = true
     } else if (/(?:不要|禁止|取消|关闭|不用|无需).*(?:联网|配图|图片)/.test(input)) {
-      state.searchImages = false
+      state.media.web = false
     }
     say('user', text)
     const stage = state.stage
@@ -265,8 +325,8 @@ export function useSlideCreation(
     } else if (stage === 'preview' && /^(?:换|更换|重选|返回)模板$/.test(input)) {
       await action('back')
     } else if (/^(?:请|允许|开启|使用|取消|不要|关闭)?(?:联网配图|搜索图片|自动配图)$/.test(input)) {
-      if (stage === 'preview') resetPages()
-      say('assistant', state.searchImages ? '已允许按页面内容联网检索配图。' : '已关闭联网配图。')
+      if (stage === 'preview' && previousWeb !== state.media.web) setMedia(state.media)
+      say('assistant', state.media.web ? '已允许按页面内容联网检索配图。' : '已关闭联网配图。')
       persist()
     } else if (stage === 'outline' && /^(确认(大纲)?|大纲确认|没问题|可以|继续|下一步|好的?|ok)$/i.test(input)) {
       await action('confirm')
@@ -313,5 +373,5 @@ export function useSlideCreation(
     pending?.abort()
     disposed = true
   })
-  return { state, visible, active, busy, error, samples, live, submit, action }
+  return { state, setMedia, say, visible, active, busy, error, samples, live, submit, action }
 }

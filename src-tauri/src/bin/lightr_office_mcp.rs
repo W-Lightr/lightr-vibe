@@ -255,7 +255,7 @@ fn tool_defs() -> Vec<serde_json::Value> {
         }),
         serde_json::json!({
             "name": "slide_apply_ops",
-            "description": "Apply structured edit operations to the current slide deck. Use slideIndex/elementIndex from slide_get (0-based). Ops: set_active_slide {index}, set_slide_text {slideIndex,elementIndex,text}, set_slide_element {slideIndex,elementIndex,patch:{text?,fontSize?,fill?,x?,y?,width?}}, add_text {slideIndex,text,x?,y?,width?,fontSize?,fill?}, delete_text {slideIndex,elementIndex}, add_slide {title?}, delete_slide {slideIndex}, replace_deck {slides,activeSlideId?}. Returns the updated deck JSON.",
+            "description": "Apply structured edit operations to the current slide deck. Use slideIndex/elementIndex from slide_get (0-based). Ops: set_active_slide {index}, set_slide_text {slideIndex,elementIndex,text}, set_slide_element {slideIndex,elementIndex,patch:{text?,fontSize?,fill?,x?,y?,width?}}, add_text {slideIndex,text,x?,y?,width?,fontSize?,fill?}, delete_text {slideIndex,elementIndex}, add_slide {title?}, delete_slide {slideIndex}, replace_deck {slides,activeSlideId?}. Image ops require a single op per call with slideIndex, slideId, expectedUpdatedAt from slide_get.updatedAt. Only reuse sourceImageId from the same deck. add_slide_image {sourceImageId,x,y,width,height} fits into a box on a 960x540 canvas, replace_slide_image {imageId,sourceImageId}, delete_slide_image {imageId}. Never use replace_deck for image edits. Returns the updated deck JSON.",
             "inputSchema": {
                 "type": "object",
                 "required": ["ops"],
@@ -266,7 +266,12 @@ fn tool_defs() -> Vec<serde_json::Value> {
                             "type": "object",
                             "required": ["op"],
                             "properties": {
-                                "op": { "type": "string", "enum": ["set_active_slide", "set_slide_text", "set_slide_element", "add_text", "delete_text", "add_slide", "delete_slide", "replace_deck"] },
+                                "op": { "type": "string", "enum": ["set_active_slide", "set_slide_text", "set_slide_element", "add_text", "delete_text", "add_slide", "delete_slide", "replace_deck", "add_slide_image", "replace_slide_image", "delete_slide_image"] },
+                                "slideId": { "type": "string" },
+                                "expectedUpdatedAt": { "type": "integer" },
+                                "imageId": { "type": "string" },
+                                "sourceImageId": { "type": "string" },
+                                "height": { "type": "number" },
                                 "index": { "type": "integer", "minimum": 0 },
                                 "slideIndex": { "type": "integer", "minimum": 0 },
                                 "elementIndex": { "type": "integer", "minimum": 0 },

@@ -4,6 +4,10 @@ import { ArrowRight, Check, ChevronRight, LoaderCircle, Pause, Play, Presentatio
 import type { SlidePage } from '../../../types/office'
 import type { DeckSpec, SlideSpec } from './deckTemplates'
 import { batchCount, buildDesignedDeck, recommendedDesign, templateChoices } from './slideDesign'
+import { illustrationSvg } from './slideIllustration'
+import SlideMediaPicker from './SlideMediaPicker.vue'
+import type { MediaOptions } from './slideMedia'
+import { visualPages } from './slideVisualPlan'
 import SlidePreview from './SlidePreview.vue'
 import type { SlideTheme } from './slideTheme'
 
@@ -16,8 +20,9 @@ const props = defineProps<{
   samples: SlidePage[]
   error: string
   batch?: number
+  media?: MediaOptions
 }>()
-const emit = defineEmits<{ action: [name: string, theme?: SlideTheme], batch: [batch: number] }>()
+const emit = defineEmits<{ action: [name: string, theme?: SlideTheme], batch: [batch: number], media: [options: MediaOptions] }>()
 
 const titles = {
   conversation: '演示需求', outlining: '正在编写大纲', outline: '确认大纲',
@@ -28,19 +33,29 @@ const localBatch = ref(0)
 const batch = computed(() => props.batch ?? localBatch.value)
 const count = computed(() => props.spec?.pages.length ?? 0)
 const recommendation = computed(() => props.spec && recommendedDesign(props.spec))
+// 缩略图只用本机插画，不触发联网和计费请求。
+function coverPreview(spec: DeckSpec, theme: SlideTheme) {
+  const item = { ...spec.pages[0] }
+  const preview = { ...spec, theme, pages: [item] }
+  if (props.media?.svg && visualPages(spec, props.media).includes(0)) {
+    item.imageSrc = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(illustrationSvg(preview, 0))
+  }
+  return buildDesignedDeck(preview)[0]
+}
+
 const previews = computed(() => {
   const spec = props.spec
   if (!spec?.pages.length || props.stage !== 'template') return []
   return templateChoices(spec, batch.value)
     .map((theme) => ({
       theme,
-      page: buildDesignedDeck({ ...spec, theme, pages: [spec.pages[0]] })[0],
+      page: coverPreview(spec, theme),
     }))
 })
 const samplesToShow = computed(() => {
   if (props.stage !== 'preview' || !props.spec?.pages.length) return []
   if (props.samples.length) return props.samples
-  return buildDesignedDeck({ ...props.spec, pages: [props.spec.pages[0]] })
+  return [coverPreview(props.spec, props.spec.theme)]
 })
 const progressVisible = computed(() => ['generating', 'paused', 'review', 'done'].includes(props.stage))
 const button = 'inline-flex cursor-pointer items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 text-caption font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40'
@@ -135,6 +150,8 @@ function details(page: SlideSpec): string[] {
         <span class="text-caption">{{ spec.theme.name }}</span>
         <button :disabled="busy" :class="button" @click="emit('action', 'back')">更换模板</button>
       </div>
+      <SlideMediaPicker v-if="media" :options="media" :busy="busy" :count="visualPages(spec, media).length"
+        @change="emit('media', $event)" />
       <div class="max-h-[44vh] space-y-2 overflow-y-auto">
         <svg v-for="sample in samplesToShow" :key="sample.id" viewBox="0 0 960 540"
           class="block w-full rounded-lg border border-line" role="img" :aria-label="sample.title">

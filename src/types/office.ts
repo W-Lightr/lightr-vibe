@@ -87,6 +87,8 @@ export interface SlideTextElement {
 export interface SlideImageElement {
   id: string
   src: string
+  /** 图片来源与授权说明，导出时写入演讲者备注。 */
+  credit?: string
   x: number
   y: number
   width: number

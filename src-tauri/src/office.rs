@@ -230,7 +230,95 @@ fn slide_id_at(state: &SlideDeckState, index: usize) -> Result<String, String> {
         .ok_or_else(|| format!("slideIndex 越界或缺少 id：{index}"))
 }
 
+fn slide_image_op(op: &Value) -> bool {
+    matches!(
+        op["op"].as_str(),
+        Some("add_slide_image" | "replace_slide_image" | "delete_slide_image")
+    )
+}
+
+/// MCP 只复用当前文稿中已有的图片。图库、网页、生成渠道由创作面板授权并解析。
+fn edit_slide_image(state: &mut SlideDeckState, op: &Value) -> Result<String, String> {
+    let index = op["slideIndex"].as_u64().ok_or("缺少 slideIndex")? as usize;
+    let id = slide_id_at(state, index)?;
+    if op["slideId"] != id || op["expectedUpdatedAt"] != state.updated_at {
+        return Err("页面或版本已变化，请重新调用 slide_get".into());
+    }
+    let add = op["op"] == "add_slide_image";
+    let delete = op["op"] == "delete_slide_image";
+    let mut page = state.slides[index].clone();
+    let mut images = page["images"].as_array().cloned().unwrap_or_default();
+    let target = if add {
+        images.len()
+    } else {
+        let target_id = op["imageId"].as_str().ok_or("缺少 imageId")?;
+        images.iter().position(|image| image["id"] == target_id).ok_or("找不到目标图片")?
+    };
+    if delete {
+        let removed = images.remove(target);
+        if let Some(order) = page["layerOrder"].as_array_mut() {
+            order.retain(|entry| *entry != removed["id"]);
+        }
+    } else {
+        let source_id = op["sourceImageId"].as_str().ok_or("缺少 sourceImageId")?;
+        let mut matches = state.slides.as_array().ok_or("缺少页面")?.iter()
+            .filter_map(|slide| slide["images"].as_array())
+            .flatten()
+            .filter(|image| image["id"] == source_id);
+        let source = matches.next().ok_or("找不到来源图片")?;
+        if matches.next().is_some() {
+            return Err("来源图片 ID 不唯一".into());
+        }
+        let src = source["src"].as_str().ok_or("来源图片无效")?;
+        if !["png", "jpeg", "jpg", "webp", "gif", "bmp"].iter()
+            .any(|kind| src.starts_with(&format!("data:image/{kind};base64,"))) {
+            return Err("只允许复用文稿内嵌位图".into());
+        }
+        let bounds = if add { op } else { &images[target] };
+        let x = bounds["x"].as_f64().ok_or("缺少 x")?;
+        let y = bounds["y"].as_f64().ok_or("缺少 y")?;
+        let w = bounds["width"].as_f64().ok_or("缺少 width")?;
+        let h = bounds["height"].as_f64().ok_or("缺少 height")?;
+        if x < 0. || y < 0. || w <= 0. || h <= 0. || x + w > 960. || y + h > 540. {
+            return Err("目标图片必须在 960×540 画布内".into());
+        }
+        let ratio = source["width"].as_f64().unwrap_or_default()
+            / source["height"].as_f64().unwrap_or_default();
+        if !ratio.is_finite() || ratio <= 0. {
+            return Err("来源图片比例无效".into());
+        }
+        let width = w.min(h * ratio);
+        let height = width / ratio;
+        if add {
+            let image_id = format!("slide-image-{id}-{}-{target}", state.updated_at);
+            if let Some(order) = page["layerOrder"].as_array_mut() {
+                order.push(json!(image_id));
+            }
+            images.push(json!({ "id": image_id }));
+        }
+        let image = &mut images[target];
+        image["src"] = source["src"].clone();
+        image["credit"] = source["credit"].clone();
+        image["width"] = json!(width);
+        image["height"] = json!(height);
+        image["x"] = json!(x + (w - width) / 2.);
+        image["y"] = json!(y + (h - height) / 2.);
+    }
+    page["images"] = Value::Array(images);
+    state.slides[index] = page;
+    state.active_slide_id = id;
+    Ok(format!("已更新第 {} 页图片", index + 1))
+}
+
 fn apply_slide_ops(state: &mut SlideDeckState, ops: &[Value]) -> Result<Vec<String>, String> {
+    if ops.iter().any(slide_image_op) {
+        if ops.len() != 1 {
+            return Err("图片操作需单独提交".into());
+        }
+        let summary = edit_slide_image(state, &ops[0])?;
+        state.updated_at = now_ms().max(state.updated_at.saturating_add(1));
+        return Ok(vec![summary]);
+    }
     let mut summaries = Vec::new();
     for op in ops {
         let kind = op
@@ -442,13 +530,20 @@ fn apply_slide_ops_and_emit(
     let mut state = slide_state_for(&deck_id).ok_or_else(|| format!("deck 不存在：{deck_id}"))?;
     let previous = state.clone();
     apply_slide_ops(&mut state, &ops)?;
-    if let Ok(value) = serde_json::to_value(previous) {
-        push_history(history_key("slide", &deck_id), value);
-    }
     {
         let mut map = slide_decks()
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let current = map.get(&deck_id).ok_or("演示文稿已关闭")?;
+        if current.updated_at != previous.updated_at || current.slides != previous.slides {
+            return Err("文稿已变化，请重新调用 slide_get".into());
+        }
+        let mut undo = serde_json::to_value(previous).map_err(|err| err.to_string())?;
+        if let Some(op) = ops.first().filter(|op| slide_image_op(op)) {
+            let index = op["slideIndex"].as_u64().ok_or("缺少 slideIndex")? as usize;
+            undo["generatedPage"] = state.slides[index].clone();
+        }
+        push_history(history_key("slide", &deck_id), undo);
         map.insert(deck_id.clone(), state.clone());
     }
     set_active_slide_deck(&deck_id);
@@ -1993,6 +2088,12 @@ pub fn slide_deck_undo(app: AppHandle, deck_id: Option<String>) -> Result<SlideD
     let deck_id = deck_id
         .or_else(active_slide_deck_id)
         .ok_or_else(|| "没有打开的演示文稿".to_string())?;
+    let state = undo_slide_state(deck_id)?;
+    let _ = app.emit("office://slides", &state);
+    Ok(state)
+}
+
+fn undo_slide_state(deck_id: String) -> Result<SlideDeckState, String> {
     let state = {
         let mut map = slide_decks()
             .lock()
@@ -2027,7 +2128,6 @@ pub fn slide_deck_undo(app: AppHandle, deck_id: Option<String>) -> Result<SlideD
         state
     };
     set_active_slide_deck(&deck_id);
-    let _ = app.emit("office://slides", &state);
     Ok(state)
 }
 
@@ -3927,6 +4027,78 @@ mod tests {
         ];
         apply_slide_ops(&mut state, &ops).expect("apply");
         assert_eq!(state.slides[0]["elements"][0]["text"], "新标题");
+    }
+
+    #[test]
+    fn slide_image_undo_preserves_edits_on_other_pages() {
+        let deck = "image-undo-test".to_string();
+        let before = json!([
+            {"id":"a", "elements":[]},
+            {"id":"b", "elements":[], "images":[]}
+        ]);
+        slide_deck_register(deck.clone(), before.clone(), "a".into()).unwrap();
+        let mut after = before.clone();
+        after[1]["images"] = json!([{"id":"picture", "src":"data:image/png;base64,AA=="}]);
+        slide_deck_update(deck.clone(), after.clone(), "b".into(), Some(before.clone())).unwrap();
+        after[0]["notes"] = json!("保留手工修改");
+        slide_deck_update(deck.clone(), after.clone(), "a".into(), None).unwrap();
+        let mut conflict = after.clone();
+        conflict[1]["notes"] = json!("本页已手改");
+        slide_deck_update(deck.clone(), conflict, "b".into(), None).unwrap();
+        assert!(undo_slide_state(deck.clone()).is_err());
+        slide_deck_update(deck.clone(), after, "b".into(), None).unwrap();
+        let restored = undo_slide_state(deck).unwrap();
+        assert_eq!(restored.slides[0]["notes"], "保留手工修改");
+        assert_eq!(restored.slides[1], before[1]);
+    }
+
+    #[test]
+    fn slide_image_ops_preserve_scope_geometry_and_revision() {
+        let mut state = SlideDeckState {
+            deck_id: "deck".into(),
+            active_slide_id: "a".into(),
+            updated_at: 1,
+            slides: json!([
+                {"id":"a","images":[{"id":"photo","width":160,"height":80,
+                    "src":"data:image/png;base64,AA==","credit":"作者"}]},
+                {"id":"b","notes":"备注","elements":[{"text":"正文"}],"layerOrder":["shape"]}
+            ]),
+        };
+        let before = state.slides.clone();
+        let add = json!({"op":"add_slide_image","slideIndex":1,"slideId":"b","expectedUpdatedAt":1,
+            "sourceImageId":"photo","x":600,"y":100,"width":300,"height":300});
+        for (field, invalid) in [
+            ("expectedUpdatedAt", json!(0)),
+            ("slideId", json!("a")),
+            ("width", json!(400)),
+            ("sourceImageId", json!("unknown")),
+        ] {
+            let mut op = add.clone();
+            op[field] = invalid;
+            assert!(apply_slide_ops(&mut state, &[op]).is_err());
+            assert_eq!(state.slides, before);
+        }
+        assert!(apply_slide_ops(&mut state, &[add.clone(), add.clone()]).is_err());
+        apply_slide_ops(&mut state, std::slice::from_ref(&add)).unwrap();
+        assert!(apply_slide_ops(&mut state, &[add]).is_err());
+        let photo = &state.slides[1]["images"][0];
+        assert_eq!(photo["height"], 150.);
+        assert_eq!(photo["y"], 175.);
+        assert_eq!(photo["credit"], "作者");
+        let id = photo["id"].clone();
+        assert_eq!(state.slides[1]["layerOrder"], json!(["shape", id]));
+        let replace = json!({"op":"replace_slide_image","slideIndex":1,"slideId":"b",
+            "expectedUpdatedAt":state.updated_at,"imageId":id,"sourceImageId":"photo"});
+        apply_slide_ops(&mut state, &[replace]).unwrap();
+        assert_eq!(state.slides[1]["images"][0]["id"], id);
+        let delete = json!({"op":"delete_slide_image","slideIndex":1,"slideId":"b",
+            "expectedUpdatedAt":state.updated_at,"imageId":id});
+        apply_slide_ops(&mut state, &[delete]).unwrap();
+        assert_eq!(state.slides[1]["images"], json!([]));
+        assert_eq!(state.slides[1]["layerOrder"], json!(["shape"]));
+        assert_eq!(state.slides[1]["notes"], "备注");
+        assert_eq!(state.slides[1]["elements"], before[1]["elements"]);
+        assert_eq!(state.slides[0], before[0]);
     }
 
     #[test]

@@ -40,6 +40,8 @@ import { imageCreditOf, pickBestImage, suggestImageQuery } from './deckImages'
 import { CHART_PALETTE } from './chartModel'
 import { smartartLayout } from './smartartModel'
 import { layerOrderOf, orderedAssets, type SlideAsset } from './slideAssets'
+import { measureTextHeight } from './slideQc'
+import type { EditImage, ImageRequest } from './slideVisualPlan'
 import type { SlideTheme } from './slideTheme'
 import { slideFontFace, slideFontStack } from './slideTheme'
 
@@ -1184,6 +1186,78 @@ function saveSmartArt(payload: {
   element.nodes = payload.nodes
 }
 
+/** 依次尝试大、中、小图，优先放在指定侧。背景装饰允许叠放，正文与数据不可被盖住。 */
+function imagePlacement(page: SlidePage, ratio: number, side?: ImageRequest['side']) {
+  const occupied = [
+    ...page.elements.filter(el => el.text.trim()).map(el => ({ ...el, height: measureTextHeight(el) })),
+    ...(page.images ?? []), ...(page.tables ?? []), ...(page.charts ?? []), ...(page.smartarts ?? []),
+  ]
+  for (const size of [360, 280, 210, 150, 108]) {
+    const width = Math.min(size, size * ratio)
+    const height = width / ratio
+    for (const edge of side ? [side] : ['right', 'left']) {
+      const x = edge === 'left' ? 36 : CANVAS_WIDTH - 36 - width
+      for (const y of [(CANVAS_HEIGHT - height) / 2, CANVAS_HEIGHT - height - 24, 24,
+        ...occupied.map(box => box.y + box.height + 14)]) {
+        if (y + height > CANVAS_HEIGHT - 12) continue
+        if (!occupied.some(box => x < box.x + box.width + 8 && x + width + 8 > box.x &&
+          y < box.y + box.height + 8 && y + height + 8 > box.y)) return { x, y, width, height }
+      }
+    }
+  }
+  throw new Error('页面没有足够留白，请先调整版式或指定替换已有图片。')
+}
+
+const editImage: EditImage = async (request) => {
+  const index = request.index ?? slides.value.findIndex(page => page.id === activeSlideId.value)
+  const page = slides.value[index]
+  if (!page || !props.active || disposed) throw new Error('找不到目标页，请核对页码')
+  if (isEditingPage()) throw new Error('请先完成当前编辑再配图')
+  const before = fileSnapshot()
+  const images = [...(page.images ?? [])]
+  const imageIndex = request.imageIndex ?? 0
+  const previous = request.op === 'add' ? undefined : images[imageIndex]
+  if (request.op !== 'add') {
+    if (!previous) throw new Error('目标页没有这张图片，请核对图片序号')
+    if (request.imageIndex == null && images.length > 1) throw new Error('该页有多张图片，请指定第几张。')
+  }
+  const order = layerOrderOf(page)
+  if (request.op === 'delete') {
+    const [removed] = images.splice(imageIndex, 1)
+    const layer = order.indexOf(removed.id)
+    if (layer >= 0) order.splice(layer, 1)
+  } else {
+    const asset = await request.load(page.elements[0]?.text || page.title)
+    if (!asset) throw new Error('没有找到合适的图片，已保留原页面。')
+    if (!/^data:image\/(png|jpe?g|webp|gif|bmp);base64,/i.test(asset.src)) throw new Error('不支持的图片格式')
+    const image = new window.Image()
+    image.src = asset.src
+    await image.decode()
+    const ratio = image.naturalWidth / image.naturalHeight
+    if (!Number.isFinite(ratio) || ratio <= 0) throw new Error('图片尺寸无效')
+    if (previous) {
+      const width = Math.min(previous.width, previous.height * ratio)
+      const height = width / ratio
+      images[imageIndex] = { ...previous, src: asset.src, credit: asset.credit, width, height,
+        x: previous.x + (previous.width - width) / 2, y: previous.y + (previous.height - height) / 2 }
+    } else {
+      const id = createId('slide-image')
+      images.push({ id, src: asset.src, credit: asset.credit, ...imagePlacement(page, ratio, request.side) })
+      order.push(id)
+    }
+  }
+  if (disposed || !props.active || before !== fileSnapshot() || isEditingPage() ||
+    (request.index == null && page.id !== activeSlideId.value)) {
+    throw new Error('等待配图时画布发生变化，已保留手工修改。')
+  }
+  const notes = previous?.credit && !images.some(image => image.credit === previous.credit)
+    ? page.notes?.split('\n').filter(line => line !== '图片来源：' + previous.credit)
+      .map(line => line.replace('；图片来源：' + previous.credit, '')).join('\n')
+    : page.notes
+  const next = { ...page, images, layerOrder: order, notes }
+  await submitPage(next, index, slides.value)
+}
+
 async function insertImage(): Promise<void> {
   const slide = activeSlide.value
   if (!slide) return
@@ -1524,7 +1598,17 @@ async function commitPage(
       throw new Error('目标页面已改变，已保留手工修改')
     }
   }
-  const pages = starting ? [] : current.slice()
+  await submitPage(page, index, current, { runId, starting, theme })
+}
+
+/** 单图编辑与逐页创作共用快照检查与单页撤销。图片操作不会重新开始生成。 */
+async function submitPage(
+  page: SlidePage,
+  index: number,
+  current: SlidePage[],
+  run?: { runId: string; starting: boolean; theme?: SlideTheme },
+): Promise<void> {
+  const pages = run?.starting ? [] : current.slice()
   pages[index] = JSON.parse(JSON.stringify(page)) as SlidePage
   const before = fileSnapshot()
   const submitted = JSON.stringify(pages)
@@ -1539,8 +1623,10 @@ async function commitPage(
     if (!disposed) scheduleSync()
     throw new Error('提交期间画布已改变，请核对后重试')
   }
-  generation = { runId, pageIds: pages.map(item => item.id) }
-  if (starting) deckTheme.value = theme ?? null
+  if (run) {
+    generation = { runId: run.runId, pageIds: pages.map(item => item.id) }
+    if (run.starting) deckTheme.value = run.theme ?? null
+  }
   acknowledged = submitted
   slides.value = pages
   selectSlide(page.id)
@@ -1763,7 +1849,10 @@ async function exportPptx(): Promise<boolean> {
           valign: 'top',
         })
       }
-      if (page.notes?.trim()) slide.addNotes(page.notes)
+      const credits = new Set(page.images?.map(image => image.credit).filter(Boolean))
+      const notes = [page.notes, ...Array.from(credits).filter(credit => credit && !page.notes?.includes(credit))
+        .map(credit => '图片来源：' + credit)].filter(Boolean).join('\n')
+      if (notes.trim()) slide.addNotes(notes)
     }
     const output = await pptx.write({ outputType: 'blob' })
     const blob =
@@ -1821,7 +1910,7 @@ async function exportPptx(): Promise<boolean> {
     />
 
     <div class="flex min-h-0 flex-1">
-      <OfficeAiPanel ref="aiPanelRef" :active="active" :resource-id="DECK_ID" mode="slide" side="left" :commit-page="commitPage" :has-content="hasContent" :undo-pages="undoPages" />
+      <OfficeAiPanel ref="aiPanelRef" :active="active" :resource-id="DECK_ID" mode="slide" side="left" :commit-page="commitPage" :has-content="hasContent" :undo-pages="undoPages" :edit-image="editImage" />
 
       <div class="flex min-h-0 min-w-0 flex-1 flex-col">
         <div class="flex min-h-0 flex-1">
