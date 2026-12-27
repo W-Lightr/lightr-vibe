@@ -595,3 +595,25 @@
 ### Status
 
 [OK] **Completed**
+
+
+## Session 25: PPT 自主视觉设计引擎与 ppt-master 集成
+<!-- trellis-session: v=2 fp=fa335257b1ba4a04 -->
+
+**Date**: 2026-12-27
+**Task**: PPT 自主视觉设计引擎与 ppt-master 集成
+**Branch**: `feature/ppt-agent-visual-engine`
+
+### Summary
+
+OpenCode 实施，独立复测统一续写、插页、重设计、截图授权、分栏与原生导出。真实模型、打包桌面端和 PowerPoint 实机编辑未验证。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `a506706` | feat(office): unify slide creation and continuation with ppt-master layouts and visual review |
+
+### Status
+
+[OK] **Completed**
