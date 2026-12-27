@@ -573,3 +573,25 @@
 ### Status
 
 [OK] **Completed**
+
+
+## Session 24: PPT 智能视觉设计与多源素材系统
+<!-- trellis-session: v=2 fp=7a168ada054c8dbb -->
+
+**Date**: 2026-12-27
+**Task**: PPT 智能视觉设计与多源素材系统
+**Branch**: `feature/ppt-visual-assets`
+
+### Summary
+
+对话选择图库、联网、AI 生图和本地 SVG。支持局部图片编辑、撤销和 PPTX 导出。通过浏览器、Rust、排版及构建验证，真实外部渠道未调用。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `b999c04` | feat(office): add illustrated slide layouts, media choices and scoped image editing |
+
+### Status
+
+[OK] **Completed**
