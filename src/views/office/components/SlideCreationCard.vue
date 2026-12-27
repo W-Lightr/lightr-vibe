@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { ArrowRight, Check, ChevronRight, LoaderCircle, Pause, Play, Presentation, RefreshCw } from 'lucide-vue-next'
-import type { SlidePage } from '../../../types/office'
+import type { SlideFallbackRecord, SlidePage } from '../../../types/office'
+import type { DeckDesignState, DeckReviewReport } from '../../../types/slideDesign'
 import type { DeckSpec, SlideSpec } from './deckTemplates'
 import { batchCount, buildDesignedDeck, recommendedDesign, templateChoices } from './slideDesign'
+import { PPT_MASTER_INFO, getLayoutAsset, pptMasterProvenance } from './pptMaster.ts'
 import { illustrationSvg } from './slideIllustration'
 import SlideMediaPicker from './SlideMediaPicker.vue'
 import type { MediaOptions } from './slideMedia'
@@ -21,8 +23,16 @@ const props = defineProps<{
   error: string
   batch?: number
   media?: MediaOptions
+  design?: DeckDesignState | null
+  reviewReport?: DeckReviewReport | null
+  fallbacks?: { pageId: string; pageNumber: number; record: SlideFallbackRecord }[]
 }>()
-const emit = defineEmits<{ action: [name: string, theme?: SlideTheme], batch: [batch: number], media: [options: MediaOptions] }>()
+const emit = defineEmits<{
+  action: [name: string, theme?: SlideTheme]
+  batch: [batch: number]
+  media: [options: MediaOptions]
+  revertFallback: [pageId: string, fallbackId: string]
+}>()
 
 const titles = {
   conversation: '演示需求', outlining: '正在编写大纲', outline: '确认大纲',
@@ -58,6 +68,27 @@ const samplesToShow = computed(() => {
   return [coverPreview(props.spec, props.spec.theme)]
 })
 const progressVisible = computed(() => ['generating', 'paused', 'review', 'done'].includes(props.stage))
+
+const provenance = computed(() => {
+  const styleId = props.spec?.styleId ?? props.spec?.theme.styleId ?? props.design?.style.styleId ?? 'consulting-decision'
+  return props.design && !props.design.inferred && props.design.provenance.styleId === styleId
+    ? props.design.provenance
+    : pptMasterProvenance(styleId)
+})
+
+function assetSummary(page: SlidePage): string {
+  const ref = page.design?.layoutRef
+  const asset = ref ? getLayoutAsset(ref) : null
+  if (!asset) return page.design?.layoutRef ?? 'ppt-master'
+  return `${asset.sourcePath} · sha256:${asset.sha256.slice(0, 12)}`
+}
+
+function toggleVisionReview(event: Event) {
+  if (!props.media) return
+  const checked = (event.target as HTMLInputElement).checked
+  emit('media', { ...props.media, visionReview: checked })
+}
+
 const button = 'inline-flex cursor-pointer items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 text-caption font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40'
 const primary = button + ' bg-neutral-900 text-white hover:bg-neutral-700'
 const secondary = button + ' border border-line hover:bg-surface-hover'
@@ -94,7 +125,7 @@ function details(page: SlideSpec): string[] {
       </span>
       <button v-if="!busy && stage !== 'done'" class="ml-auto cursor-pointer rounded-md px-1.5 py-1 text-caption font-normal text-neutral-500 hover:bg-surface-hover" @click="emit('action', 'restart')">退出创作</button>
     </header>
-    <p v-if="note && stage !== 'done'" class="whitespace-pre-wrap leading-relaxed">{{ note }}</p>
+    <p v-if="note" class="whitespace-pre-wrap leading-relaxed" data-creation-note>{{ note }}</p>
 
     <template v-if="spec && (stage === 'outlining' || stage === 'outline')">
       <ol class="max-h-[46vh] divide-y divide-line-subtle overflow-y-auto">
@@ -124,6 +155,8 @@ function details(page: SlideSpec): string[] {
       <div class="grid grid-cols-2 gap-2">
         <button v-for="{ theme, page } in previews" :key="theme.key" :disabled="busy"
           class="min-w-0 cursor-pointer overflow-hidden rounded-lg border border-line text-left hover:border-neutral-800 disabled:opacity-40"
+          :data-layout-ref="page.design?.layoutRef"
+          :data-template-sha256="page.design?.templateSha256"
           @click="emit('action', 'choose', theme)">
           <svg viewBox="0 0 960 540" class="pointer-events-none block w-full" aria-hidden="true">
             <foreignObject width="960" height="540">
@@ -137,6 +170,9 @@ function details(page: SlideSpec): string[] {
         </button>
       </div>
       <p class="text-caption text-neutral-500">点选模板，或在对话中指定配色与字体，如“米色背景，标题用宋体”。</p>
+      <p class="text-[11px] leading-relaxed text-neutral-500" data-provenance-caption>
+        版式与规范来源：ppt-master v{{ PPT_MASTER_INFO.version }}（{{ PPT_MASTER_INFO.shortCommit }}）· MIT · 按所选主题配色实时编译
+      </p>
       <div class="flex flex-wrap justify-between gap-2">
         <button :class="button" :disabled="busy" @click="emit('action', 'back')">修改大纲</button>
         <button :class="secondary" :disabled="busy" @click="changeBatch">
@@ -152,13 +188,21 @@ function details(page: SlideSpec): string[] {
       </div>
       <SlideMediaPicker v-if="media" :options="media" :busy="busy" :count="visualPages(spec, media).length"
         @change="emit('media', $event)" />
+      <label v-if="media" class="flex items-start gap-1.5 text-[11px] leading-relaxed text-neutral-600">
+        <input type="checkbox" class="mt-0.5 accent-neutral-900" aria-label="视觉模型审查截图" :checked="Boolean(media.visionReview)" @change="toggleVisionReview" />
+        <span>允许把本地截图发给视觉模型复核（默认关闭；仍需当前模型在设置中开启「支持图片」，否则只做本地规则检查）</span>
+      </label>
       <div class="max-h-[44vh] space-y-2 overflow-y-auto">
-        <svg v-for="sample in samplesToShow" :key="sample.id" viewBox="0 0 960 540"
-          class="block w-full rounded-lg border border-line" role="img" :aria-label="sample.title">
-          <foreignObject width="960" height="540">
-            <SlidePreview :slide="sample" :width="960" />
-          </foreignObject>
-        </svg>
+        <div v-for="sample in samplesToShow" :key="sample.id" class="space-y-1">
+          <svg viewBox="0 0 960 540"
+            class="block w-full rounded-lg border border-line" role="img" :aria-label="sample.title"
+            :data-layout-ref="sample.design?.layoutRef" :data-template-sha256="sample.design?.templateSha256">
+            <foreignObject width="960" height="540">
+              <SlidePreview :slide="sample" :width="960" />
+            </foreignObject>
+          </svg>
+          <p class="text-[11px] leading-snug text-neutral-500" data-sample-source>{{ assetSummary(sample) }} · ppt-master {{ provenance.version }} ({{ provenance.shortCommit }})</p>
+        </div>
       </div>
       <div class="flex flex-wrap gap-2">
         <button v-if="!samples.length" :disabled="busy" :class="secondary" @click="emit('action', 'preview')">先看样页</button>
@@ -177,6 +221,29 @@ function details(page: SlideSpec): string[] {
       <button v-if="stage === 'generating'" :class="secondary" @click="emit('action', 'pause')"><Pause class="size-3.5" /> 暂停</button>
       <button v-if="stage === 'paused' && !error" :class="primary" :disabled="busy" @click="emit('action', 'resume')"><Play class="size-3.5" /> 继续生成</button>
     </template>
+
+    <template v-if="stage === 'done'">
+      <div class="flex flex-wrap items-center gap-2 text-caption" data-review-scope :data-vision-used="reviewReport?.visualModelUsed ? '1' : '0'">
+        <span class="rounded-md px-1.5 py-0.5" :class="reviewReport?.visualModelUsed ? 'bg-emerald-50 text-emerald-800' : 'bg-surface-panel text-neutral-600'">
+          {{ reviewReport?.visualModelUsed ? '视觉模型已审查截图并复查' : '本地规则检查 · 未做视觉模型截图审查' }}
+        </span>
+        <button :class="button" class="border border-line" :disabled="busy" @click="emit('action', 'review')">重新规则审查</button>
+        <button :class="button" class="border border-line" :disabled="busy" @click="emit('action', 'vision-review')">视觉模型复核</button>
+      </div>
+      <p class="text-[11px] text-neutral-500" data-done-provenance>
+        模板规范：ppt-master v{{ provenance.version }} ({{ provenance.shortCommit }}) · {{ provenance.styleId }} · {{ provenance.license }}
+      </p>
+    </template>
+
+    <div v-if="fallbacks?.length" class="space-y-1.5 rounded-lg border border-amber-200 bg-amber-50/60 p-2 text-caption" data-fallback-list>
+      <p class="font-medium text-amber-900">局部降级记录（{{ fallbacks.length }}）· 可单独回退移除</p>
+      <div v-for="item in fallbacks" :key="item.record.id" class="flex items-start justify-between gap-2 text-[11px] text-amber-900/90" :data-fallback-id="item.record.id">
+        <span>第 {{ item.pageNumber }} 页：{{ item.record.reason }}</span>
+        <button class="shrink-0 cursor-pointer rounded border border-amber-300 px-1.5 py-0.5 hover:bg-amber-100 disabled:opacity-40" :disabled="busy"
+          @click="emit('revertFallback', item.pageId, item.record.id)">回退</button>
+      </div>
+    </div>
+
     <p v-if="error" role="alert" class="rounded-lg bg-amber-50 p-2 text-caption text-amber-900">{{ error }}</p>
     <div v-if="error || stage === 'done'" class="flex flex-wrap gap-2">
       <button v-if="error" :class="primary" :disabled="busy" @click="emit('action', 'retry')">重试</button>

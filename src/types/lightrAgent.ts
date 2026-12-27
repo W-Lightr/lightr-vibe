@@ -41,6 +41,10 @@ export interface LightrCompletionRequest {
   prompt: string
   maxTokens?: number
   temperature?: number
+  /** 可选本地渲染截图 dataURL（仅 PNG/JPEG）。只有显式 allowImages=true 且模型 supportsVision=true 才会外发 */
+  images?: string[]
+  /** 用户显式授权截图外发给当前视觉模型；默认 false */
+  allowImages?: boolean
 }
 
 /** 一次性补全结果。 */

@@ -84,6 +84,7 @@ const CATALOG: &[CatalogEntry] = &[
             "office_apply_ops",
             "slide_get",
             "slide_apply_ops",
+            "slide_apply_pages",
             "sheet_get_values",
             "sheet_apply_cells",
         ],

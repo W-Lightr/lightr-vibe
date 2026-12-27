@@ -5,7 +5,7 @@
 //! - 前端负责编辑器渲染与草稿；Agent 通过 lightr-office MCP 读写同一份 JSON；
 //! - 文档 ops 按顶层块定位，表格作为单个可编辑块插入。
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -40,6 +40,12 @@ pub struct SlideDeckState {
     pub slides: Value,
     pub active_slide_id: String,
     pub updated_at: u64,
+    /// 服务端单调递增的内容版本（不含纯 activeSlideId 切换），由服务端持有而非恢复旧快照值。
+    #[serde(default)]
+    pub revision: u64,
+    /// 文稿级已确认视觉设计规范（主题、ppt-master 版本/溯源、素材偏好、显式约束）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub design: Option<Value>,
 }
 
 /// 活动工作表快照：values 为二维 JSON 数组。
@@ -60,7 +66,19 @@ static SHEETS: OnceLock<Mutex<HashMap<String, SheetState>>> = OnceLock::new();
 static ACTIVE_SHEET: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 static HISTORY: OnceLock<Mutex<HashMap<String, Vec<Value>>>> = OnceLock::new();
 static REDO: OnceLock<Mutex<HashMap<String, Vec<Value>>>> = OnceLock::new();
+/// 原子页面提交的幂等操作记录（每个 deck 有界 FIFO）。锁顺序：slide_decks → slide_applied_ops → history。
+static SLIDE_APPLIED_OPS: OnceLock<Mutex<HashMap<String, Vec<AppliedSlideOp>>>> = OnceLock::new();
+/// MCP 普通 add_slide 委派给创作流程的待处理请求队列。
+static SLIDE_DESIGN_REQUESTS: OnceLock<Mutex<HashMap<String, Vec<Value>>>> = OnceLock::new();
 const HISTORY_LIMIT: usize = 20;
+const APPLIED_OPS_LIMIT: usize = 128;
+const DESIGN_REQUEST_LIMIT: usize = 50;
+
+#[derive(Clone, Debug)]
+struct AppliedSlideOp {
+    operation_id: String,
+    fingerprint: Value,
+}
 
 fn docs() -> &'static Mutex<HashMap<String, OfficeDocumentState>> {
     DOCS.get_or_init(|| Mutex::new(HashMap::new()))
@@ -88,6 +106,14 @@ fn active_sheet() -> &'static Mutex<Option<String>> {
 
 fn history() -> &'static Mutex<HashMap<String, Vec<Value>>> {
     HISTORY.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn slide_applied_ops() -> &'static Mutex<HashMap<String, Vec<AppliedSlideOp>>> {
+    SLIDE_APPLIED_OPS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn slide_design_requests() -> &'static Mutex<HashMap<String, Vec<Value>>> {
+    SLIDE_DESIGN_REQUESTS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 fn history_key(kind: &str, id: &str) -> String {
@@ -310,7 +336,76 @@ fn edit_slide_image(state: &mut SlideDeckState, op: &Value) -> Result<String, St
     Ok(format!("已更新第 {} 页图片", index + 1))
 }
 
+fn valid_finite_in(value: &Value, min: f64, max: f64) -> bool {
+    value.as_f64().map(|v| v.is_finite() && v >= min && v <= max).unwrap_or(false)
+}
+
+/// 整批执行前的输入预校验：保证非法 op 不会导致 apply_slide_ops 部分修改后抛错。
+fn validate_slide_ops_batch(ops: &[Value]) -> Result<(), String> {
+    for op in ops {
+        let kind = op.get("op").and_then(Value::as_str).ok_or_else(|| "slide op 缺少 op 字段".to_string())?;
+        match kind {
+            "set_active_slide" | "delete_slide" => {
+                if op.get(if kind == "delete_slide" { "slideIndex" } else { "index" }).and_then(Value::as_u64).is_none() {
+                    return Err(format!("{kind} 缺少有效整数下标"));
+                }
+            }
+            "set_slide_text" => {
+                if op["slideIndex"].as_u64().is_none() || op["elementIndex"].as_u64().is_none() || !op["text"].is_string() {
+                    return Err("set_slide_text 参数类型无效".into());
+                }
+            }
+            "set_slide_element" => {
+                if op["slideIndex"].as_u64().is_none() || op["elementIndex"].as_u64().is_none() {
+                    return Err("set_slide_element 缺少下标".into());
+                }
+                let patch = op.get("patch").and_then(Value::as_object).ok_or("set_slide_element 缺少 patch")?;
+                for (k, v) in patch {
+                    let ok = match k.as_str() {
+                        "text" | "fill" => v.is_string(),
+                        "fontSize" => valid_finite_in(v, 1.0, 300.0),
+                        "x" | "y" => valid_finite_in(v, -100.0, 10_000.0),
+                        "width" => valid_finite_in(v, 1.0, 9_600.0),
+                        _ => true,
+                    };
+                    if !ok {
+                        return Err(format!("set_slide_element.patch.{k} 数值或类型无效"));
+                    }
+                }
+            }
+            "add_text" => {
+                if op["slideIndex"].as_u64().is_none() || !op["text"].is_string() {
+                    return Err("add_text 缺少 slideIndex 或 text".into());
+                }
+                for k in ["x", "y", "width", "fontSize"] {
+                    if let Some(v) = op.get(k) {
+                        let range = if k == "fontSize" { (1.0, 300.0) } else if k == "width" { (1.0, 960.0) } else { (-100.0, 10_000.0) };
+                        if !valid_finite_in(v, range.0, range.1) {
+                            return Err(format!("add_text.{k} 数值无效"));
+                        }
+                    }
+                }
+            }
+            "add_slide" => {
+                if op.get("title").is_some_and(|t| !t.is_string()) {
+                    return Err("add_slide.title 必须是字符串".into());
+                }
+            }
+            "replace_deck" => {
+                let slides = op.get("slides").and_then(Value::as_array).ok_or("replace_deck.slides 必须是数组")?;
+                if slides.is_empty() || !slides.iter().all(|p| p.get("id").and_then(Value::as_str).is_some_and(|s| !s.is_empty()) && p.get("elements").and_then(Value::as_array).is_some()) {
+                    return Err("replace_deck.slides 至少包含一页且每页必须有非空 id 与 elements 数组".into());
+                }
+            }
+            k if matches!(k, "add_slide_image" | "replace_slide_image" | "delete_slide_image") => {}
+            other => return Err(format!("不支持的 slide op：{other}")),
+        }
+    }
+    Ok(())
+}
+
 fn apply_slide_ops(state: &mut SlideDeckState, ops: &[Value]) -> Result<Vec<String>, String> {
+    validate_slide_ops_batch(ops)?;
     if ops.iter().any(slide_image_op) {
         if ops.len() != 1 {
             return Err("图片操作需单独提交".into());
@@ -454,8 +549,24 @@ fn apply_slide_ops(state: &mut SlideDeckState, ops: &[Value]) -> Result<Vec<Stri
                     .slides
                     .as_array_mut()
                     .ok_or_else(|| "slides 必须是数组".to_string())?;
-                let id = format!("slide-{}-{}", now_ms(), slides.len());
-                slides.push(json!({ "id": id, "title": title, "elements": [] }));
+                let id = format!("slide-{}", uuid::Uuid::new_v4().simple());
+                let mut page = json!({ "id": id, "title": title, "elements": [] });
+                if let Some(bg) = op.get("background").and_then(Value::as_str) {
+                    if bg.starts_with('#') && bg.len() <= 9 {
+                        page["background"] = json!(bg);
+                    }
+                }
+                let pos = match op.get("index").and_then(Value::as_u64) {
+                    Some(i) => {
+                        let idx = usize::try_from(i).map_err(|_| "add_slide.index 越界")?;
+                        if idx > slides.len() {
+                            return Err(format!("slideIndex 越界：{idx}"));
+                        }
+                        idx
+                    }
+                    None => slides.len(),
+                };
+                slides.insert(pos, page);
                 state.active_slide_id = id;
                 summaries.push("已新增幻灯片".to_string());
             }
@@ -511,8 +622,48 @@ fn apply_slide_ops(state: &mut SlideDeckState, ops: &[Value]) -> Result<Vec<Stri
             other => return Err(format!("不支持的 slide op：{other}")),
         }
     }
-    state.updated_at = now_ms();
+    state.updated_at = now_ms().max(state.updated_at.saturating_add(1));
     Ok(summaries)
+}
+
+fn slide_ids_map(slides: &Value) -> HashMap<String, (usize, Value)> {
+    let mut out = HashMap::new();
+    if let Some(arr) = slides.as_array() {
+        for (i, page) in arr.iter().enumerate() {
+            if let Some(id) = page.get("id").and_then(Value::as_str) {
+                out.entry(id.to_string()).or_insert((i, page.clone()));
+            }
+        }
+    }
+    out
+}
+
+/// 计算一次 MCP ops 的按页差异撤销描述：只记录新增/删除/原地变更的页面 ID，撤销时不动其他页的手工修改。
+fn slide_diff_undo_scope(before: &Value, after: &Value) -> Value {
+    let old_map = slide_ids_map(before);
+    let new_map = slide_ids_map(after);
+    let mut changes = Vec::new();
+    let mut inserted = Vec::new();
+    let mut removed = Vec::new();
+    if let Some(arr) = after.as_array() {
+        for page in arr {
+            let id = page["id"].as_str().unwrap_or_default().to_string();
+            match old_map.get(&id) {
+                Some((_, old_page)) if old_page != page => changes.push(json!({ "id": id, "before": old_page, "after": page })),
+                None => inserted.push(json!({ "id": id, "page": page })),
+                _ => {}
+            }
+        }
+    }
+    if let Some(arr) = before.as_array() {
+        for (idx, page) in arr.iter().enumerate() {
+            let id = page["id"].as_str().unwrap_or_default().to_string();
+            if !new_map.contains_key(&id) {
+                removed.push(json!({ "id": id, "page": page, "index": idx }));
+            }
+        }
+    }
+    json!({ "undoMode": "diff", "changes": changes, "inserted": inserted, "removed": removed })
 }
 
 fn apply_slide_ops_and_emit(
@@ -530,6 +681,7 @@ fn apply_slide_ops_and_emit(
     let mut state = slide_state_for(&deck_id).ok_or_else(|| format!("deck 不存在：{deck_id}"))?;
     let previous = state.clone();
     apply_slide_ops(&mut state, &ops)?;
+    let slides_changed = state.slides != previous.slides;
     {
         let mut map = slide_decks()
             .lock()
@@ -538,12 +690,14 @@ fn apply_slide_ops_and_emit(
         if current.updated_at != previous.updated_at || current.slides != previous.slides {
             return Err("文稿已变化，请重新调用 slide_get".into());
         }
-        let mut undo = serde_json::to_value(previous).map_err(|err| err.to_string())?;
-        if let Some(op) = ops.first().filter(|op| slide_image_op(op)) {
-            let index = op["slideIndex"].as_u64().ok_or("缺少 slideIndex")? as usize;
-            undo["generatedPage"] = state.slides[index].clone();
+        state.revision = if slides_changed { previous.revision.saturating_add(1) } else { previous.revision };
+        if slides_changed {
+            let mut undo = serde_json::to_value(&previous).map_err(|err| err.to_string())?;
+            undo["undoKind"] = json!("slidePagesV1");
+            undo["undoScope"] = slide_diff_undo_scope(&previous.slides, &state.slides);
+            push_history(history_key("slide", &deck_id), undo);
+            clear_redo(&history_key("slide", &deck_id));
         }
-        push_history(history_key("slide", &deck_id), undo);
         map.insert(deck_id.clone(), state.clone());
     }
     set_active_slide_deck(&deck_id);
@@ -1902,18 +2056,35 @@ pub fn slide_deck_register(
     if !slides.is_array() {
         return Err("slides 必须是数组".to_string());
     }
-    let state = SlideDeckState {
-        deck_id: deck_id.clone(),
-        slides,
-        active_slide_id,
-        updated_at: now_ms(),
-    };
-    {
+    let state = {
         let mut map = slide_decks()
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        map.insert(deck_id.clone(), state.clone());
-    }
+        if let Some(existing) = map.get_mut(&deck_id) {
+            // 内容未变化的同步（如收到远端事件后的防抖回写）只同步激活页，不刷 revision/updatedAt，也不抢占其他可见标签的 ACTIVE_SLIDES。
+            if existing.slides == slides {
+                if !active_slide_id.is_empty() {
+                    existing.active_slide_id = active_slide_id;
+                }
+                return Ok(existing.clone());
+            }
+            existing.slides = slides;
+            existing.active_slide_id = active_slide_id;
+            existing.revision = existing.revision.saturating_add(1);
+            existing.updated_at = now_ms().max(existing.updated_at.saturating_add(1));
+            return Ok(existing.clone());
+        }
+        let created = SlideDeckState {
+            deck_id: deck_id.clone(),
+            slides,
+            active_slide_id,
+            updated_at: now_ms(),
+            revision: 1,
+            design: None,
+        };
+        map.insert(deck_id.clone(), created.clone());
+        created
+    };
     set_active_slide_deck(&deck_id);
     Ok(state)
 }
@@ -1958,7 +2129,8 @@ pub fn slide_deck_update(
     push_history(history_key("slide", &deck_id), undo);
     state.slides = slides;
     state.active_slide_id = active_slide_id;
-    state.updated_at = now_ms();
+    state.revision = state.revision.saturating_add(1);
+    state.updated_at = now_ms().max(state.updated_at.saturating_add(1));
     Ok(state.clone())
 }
 
@@ -1967,13 +2139,609 @@ pub fn slide_deck_active() -> Option<SlideDeckState> {
     active_slide_state()
 }
 
+// ---------- 统一原子页面契约：append / insert / replace / replace_placeholder ----------
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SlidePagesRequest {
+    pub operation_id: String,
+    pub mode: String,
+    pub pages: Vec<Value>,
+    #[serde(default)]
+    pub target_slide_id: Option<String>,
+    /// None = 未指定该校验；Some(None) = JSON 显式 null 断言边界（无前一页/后一页）；Some(Some(id)) = 指定邻接页 ID。
+    /// 必须用自定义 deserialize_with：serde 默认 Option 会把 JSON null 也吞成外层 None。
+    #[serde(default, deserialize_with = "deserialize_double_option_string")]
+    pub before_slide_id: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_double_option_string")]
+    pub after_slide_id: Option<Option<String>>,
+    #[serde(default)]
+    pub expected_revision: Option<u64>,
+    #[serde(default)]
+    pub expected_page: Option<Value>,
+    #[serde(default)]
+    pub expected_slide_ids: Option<Vec<String>>,
+    #[serde(default)]
+    pub design: Option<Value>,
+    #[serde(default)]
+    pub activate: Option<bool>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SlideMutationOutcome {
+    pub state: SlideDeckState,
+    pub applied: bool,
+    pub operation_id: String,
+    pub revision: u64,
+    pub affected_slide_ids: Vec<String>,
+}
+
+fn deserialize_double_option_string<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = Value::deserialize(deserializer)?;
+    if value.is_null() {
+        Ok(Some(None))
+    } else if let Some(s) = value.as_str() {
+        Ok(Some(Some(s.to_string())))
+    } else {
+        Err(serde::de::Error::custom("邻接页 ID 必须是字符串或 null"))
+    }
+}
+
+fn neighbor_matches(rule: &Option<Option<String>>, actual: &Option<String>) -> bool {
+    match rule {
+        None => true,
+        Some(None) => actual.is_none(),
+        Some(Some(expected)) => actual.as_deref() == Some(expected.as_str()),
+    }
+}
+
+fn unique_page_index(pages: &[Value], id: &str, label: &str) -> Result<usize, String> {
+    let matches: Vec<usize> = pages
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p.get("id").and_then(Value::as_str) == Some(id))
+        .map(|(i, _)| i)
+        .collect();
+    if matches.is_empty() {
+        return Err(format!("conflict:{label}_missing:找不到指定页面 {id}"));
+    }
+    if matches.len() > 1 {
+        return Err(format!("conflict:duplicate_id:页面 ID 不唯一 {id}"));
+    }
+    Ok(matches[0])
+}
+
+fn validate_new_slide_pages(pages: &[Value]) -> Result<(), String> {
+    if pages.is_empty() || pages.len() > 50 {
+        return Err("pages 必须包含 1–50 页".into());
+    }
+    for page in pages {
+        let obj = page.as_object().ok_or("页面必须是对象")?;
+        let id = obj.get("id").and_then(Value::as_str).unwrap_or("");
+        if id.is_empty() || id.len() > 128 {
+            return Err("页面缺少有效 id".into());
+        }
+        if !obj.get("title").is_some_and(Value::is_string) {
+            return Err("页面 title 必须是字符串".into());
+        }
+        let elements = obj.get("elements").and_then(Value::as_array).ok_or("页面 elements 必须是数组")?;
+        for el in elements {
+            let eo = el.as_object().ok_or("文本元素必须是对象")?;
+            if !eo.get("text").is_some_and(Value::is_string) || !valid_finite_in(&eo.get("fontSize").cloned().unwrap_or(Value::Null), 1.0, 300.0) {
+                return Err("页面包含非法文本内容或字号".into());
+            }
+            for k in ["x", "y", "width"] {
+                if !valid_finite_in(&eo.get(k).cloned().unwrap_or(Value::Null), -100.0, 10_000.0) {
+                    return Err(format!("页面文本元素 {k} 坐标非法"));
+                }
+            }
+        }
+        for key in ["shapes", "images", "tables", "charts", "smartarts"] {
+            if let Some(v) = obj.get(key) {
+                if !v.is_null() && !v.is_array() {
+                    return Err(format!("页面 {key} 必须是数组"));
+                }
+            }
+        }
+        if let Some(images) = obj.get("images").and_then(Value::as_array) {
+            for im in images {
+                let src = im.get("src").and_then(Value::as_str).unwrap_or("");
+                if !src.starts_with("data:image/") {
+                    return Err("页面图片必须是内嵌 data:image 数据，不允许外部 URL".into());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn resolve_insert_pos(pages: &[Value], req: &SlidePagesRequest) -> Result<usize, String> {
+    match &req.before_slide_id {
+        Some(None) => {
+            if let Some(after) = &req.after_slide_id {
+                match after {
+                    None => {
+                        if !pages.is_empty() {
+                            return Err("conflict:anchor:起始位置断言失败".into());
+                        }
+                    }
+                    Some(aid) => {
+                        let first_id = pages.first().and_then(|p| p.get("id")).and_then(Value::as_str);
+                        if first_id != Some(aid.as_str()) {
+                            return Err("conflict:anchor:起始页已变化，请重新确认插入位置".into());
+                        }
+                    }
+                }
+            }
+            Ok(0)
+        }
+        Some(Some(bid)) => {
+            let bi = unique_page_index(pages, bid, "anchor")?;
+            let pos = bi + 1;
+            match &req.after_slide_id {
+                None => Ok(pos),
+                Some(None) => {
+                    if pos != pages.len() {
+                        return Err("conflict:anchor:插入位置不在末尾，前后锚点不一致".into());
+                    }
+                    Ok(pos)
+                }
+                Some(Some(aid)) => {
+                    let actual_after = pages.get(pos).and_then(|p| p.get("id")).and_then(Value::as_str);
+                    if actual_after != Some(aid.as_str()) {
+                        return Err("conflict:anchor:前后页锚点不再相邻，请重新确认插入位置".into());
+                    }
+                    Ok(pos)
+                }
+            }
+        }
+        None => {
+            if let Some(after) = &req.after_slide_id {
+                if let Some(aid) = after {
+                    return unique_page_index(pages, aid, "anchor");
+                }
+            }
+            Ok(pages.len())
+        }
+    }
+}
+
+/// 纯状态迁移核心：在同一临界区内由外层完成加锁、入撤销栈与持久化。
+fn apply_pages_to_state(
+    state: &mut SlideDeckState,
+    req: &SlidePagesRequest,
+    applied_ops: &mut Vec<AppliedSlideOp>,
+) -> Result<(bool, Vec<String>, Value), String> {
+    if req.operation_id.trim().is_empty() || req.operation_id.len() > 128 {
+        return Err("operationId 无效".into());
+    }
+    let fingerprint = json!({
+        "mode": req.mode,
+        "pages": req.pages,
+        "targetSlideId": req.target_slide_id,
+        "beforeSlideId": req.before_slide_id,
+        "afterSlideId": req.after_slide_id,
+    });
+    // 幂等检查必须先于版本与锚点检查：重试时 revision 已推进是正常情况。
+    if let Some(record) = applied_ops.iter().find(|r| r.operation_id == req.operation_id) {
+        if record.fingerprint != fingerprint {
+            return Err("conflict:operation_id:操作 ID 已用于不同的页面内容".into());
+        }
+        let ids = match req.mode.as_str() {
+            "replace" => req.target_slide_id.clone().into_iter().collect(),
+            _ => req.pages.iter().filter_map(|p| p.get("id").and_then(Value::as_str).map(str::to_string)).collect(),
+        };
+        return Ok((false, ids, Value::Null));
+    }
+
+    validate_new_slide_pages(&req.pages)?;
+    if let Some(expected_rev) = req.expected_revision {
+        if state.revision != expected_rev {
+            return Err(format!("conflict:revision:expected={expected_rev},actual={}，请核对后重试", state.revision));
+        }
+    }
+
+    let current_pages = state.slides.as_array().cloned().ok_or("页面格式错误")?;
+    let current_ids: Vec<String> = current_pages
+        .iter()
+        .filter_map(|p| p.get("id").and_then(Value::as_str).map(str::to_string))
+        .collect();
+    let before_active = state.active_slide_id.clone();
+    let mut next_pages = current_pages.clone();
+    let affected_ids: Vec<String>;
+    let scope: Value;
+
+    match req.mode.as_str() {
+        "append" => {
+            for p in &req.pages {
+                let id = p["id"].as_str().unwrap_or_default();
+                if current_ids.iter().any(|cid| cid == id) {
+                    return Err(format!("conflict:duplicate_id:生成页 ID 已存在 {id}"));
+                }
+            }
+            let pos = if req.before_slide_id.is_none() && req.after_slide_id.is_none() {
+                next_pages.len()
+            } else {
+                resolve_insert_pos(&next_pages, req)?
+            };
+            for (offset, p) in req.pages.iter().enumerate() {
+                next_pages.insert(pos + offset, p.clone());
+            }
+            affected_ids = req.pages.iter().filter_map(|p| p["id"].as_str().map(str::to_string)).collect();
+            scope = json!({ "undoMode": "insert", "insertedIds": affected_ids, "insertedPages": req.pages });
+        }
+        "insert" => {
+            if req.pages.len() != 1 {
+                return Err("insert 模式每次提交 1 页".into());
+            }
+            let id = req.pages[0]["id"].as_str().unwrap_or_default();
+            if current_ids.iter().any(|cid| cid == id) {
+                return Err(format!("conflict:duplicate_id:生成页 ID 已存在 {id}"));
+            }
+            let pos = resolve_insert_pos(&next_pages, req)?;
+            next_pages.insert(pos, req.pages[0].clone());
+            affected_ids = vec![id.to_string()];
+            scope = json!({ "undoMode": "insert", "insertedIds": affected_ids, "insertedPages": req.pages });
+        }
+        "replace" => {
+            if req.pages.len() != 1 {
+                return Err("replace 模式每次只替换 1 页".into());
+            }
+            let target = req.target_slide_id.as_deref().ok_or("replace 缺少 targetSlideId")?;
+            if req.pages[0]["id"].as_str() != Some(target) {
+                return Err("replace 必须保留目标页稳定 ID".into());
+            }
+            let idx = unique_page_index(&next_pages, target, "target")?;
+            if let Some(expected) = &req.expected_page {
+                if &next_pages[idx] != expected {
+                    return Err("conflict:target_modified:目标页已被手工修改，未覆盖原修改".into());
+                }
+            }
+            let left_id = if idx == 0 { None } else { next_pages[idx - 1].get("id").and_then(Value::as_str).map(str::to_string) };
+            let right_id = if idx + 1 >= next_pages.len() { None } else { next_pages[idx + 1].get("id").and_then(Value::as_str).map(str::to_string) };
+            if !neighbor_matches(&req.before_slide_id, &left_id) || !neighbor_matches(&req.after_slide_id, &right_id) {
+                return Err("conflict:anchor:目标页邻接页已变化，请核对后重试".into());
+            }
+            let before_page = next_pages[idx].clone();
+            next_pages[idx] = req.pages[0].clone();
+            affected_ids = vec![target.to_string()];
+            scope = json!({ "undoMode": "replace", "targetSlideId": target, "beforePage": before_page, "afterPage": req.pages[0] });
+        }
+        "replace_placeholder" => {
+            if req.pages.len() != 1 {
+                return Err("replace_placeholder 每次替换 1 页".into());
+            }
+            let expected_ids = req.expected_slide_ids.as_ref().ok_or("replace_placeholder 需要 expectedSlideIds 基线校验")?;
+            if *expected_ids != current_ids {
+                return Err("conflict:baseline_ids:文稿页面结构已变化，未替换原稿".into());
+            }
+            for p in &req.pages {
+                let id = p["id"].as_str().unwrap_or_default();
+                if current_ids.iter().any(|cid| cid == id) {
+                    return Err(format!("conflict:duplicate_id:生成页 ID 与原稿冲突 {id}"));
+                }
+            }
+            next_pages = vec![req.pages[0].clone()];
+            affected_ids = vec![req.pages[0]["id"].as_str().unwrap_or_default().to_string()];
+            scope = json!({ "undoMode": "replace_placeholder", "beforeSlides": current_pages, "afterPages": req.pages });
+        }
+        other => return Err(format!("不支持的页面提交模式：{other}")),
+    }
+
+    // 全局 ID 唯一与至少一页约束
+    let final_ids: Vec<&str> = next_pages.iter().filter_map(|p| p.get("id").and_then(Value::as_str)).collect();
+    let unique_set: std::collections::HashSet<&str> = final_ids.iter().copied().collect();
+    if next_pages.is_empty() || unique_set.len() != final_ids.len() {
+        return Err("提交后页面为空或存在重复 ID".into());
+    }
+
+    state.slides = Value::Array(next_pages.clone());
+    if let Some(design) = &req.design {
+        if design.is_object() {
+            state.design = Some(design.clone());
+        }
+    }
+    let new_active = if req.activate == Some(false) && final_ids.contains(&state.active_slide_id.as_str()) {
+        state.active_slide_id.clone()
+    } else {
+        affected_ids.first().cloned().unwrap_or(before_active)
+    };
+    state.active_slide_id = if final_ids.contains(&new_active.as_str()) {
+        new_active
+    } else {
+        final_ids[0].to_string()
+    };
+    state.revision = state.revision.saturating_add(1);
+    state.updated_at = now_ms().max(state.updated_at.saturating_add(1));
+
+    applied_ops.push(AppliedSlideOp {
+        operation_id: req.operation_id.clone(),
+        fingerprint,
+    });
+    if applied_ops.len() > APPLIED_OPS_LIMIT {
+        applied_ops.remove(0);
+    }
+
+    Ok((true, affected_ids, scope))
+}
+
+fn commit_slide_pages_core(
+    deck_id: &str,
+    req: &SlidePagesRequest,
+) -> Result<SlideMutationOutcome, String> {
+    let mut map = slide_decks()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let state = map.get_mut(deck_id).ok_or("演示文稿已关闭")?;
+    let mut ops_map = slide_applied_ops()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let ops_vec = ops_map.entry(deck_id.to_string()).or_default();
+    let previous = state.clone();
+    let (applied, affected_ids, scope) = apply_pages_to_state(state, req, ops_vec)?;
+    if applied {
+        let mut undo = serde_json::to_value(&previous).map_err(|e| e.to_string())?;
+        undo["undoKind"] = json!("slidePagesV1");
+        undo["undoScope"] = scope;
+        undo["generatedPage"] = req.pages[0].clone();
+        undo["operationId"] = json!(req.operation_id);
+        push_history(history_key("slide", deck_id), undo);
+        clear_redo(&history_key("slide", deck_id));
+    }
+    let result = SlideMutationOutcome {
+        state: state.clone(),
+        applied,
+        operation_id: req.operation_id.clone(),
+        revision: state.revision,
+        affected_slide_ids: affected_ids,
+    };
+    Ok(result)
+}
+
+fn pending_requests_for(deck_id: &str) -> Vec<Value> {
+    let map = slide_design_requests()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    map.get(deck_id)
+        .map(|list| {
+            list.iter()
+                .filter(|r| r.get("status").and_then(Value::as_str) == Some("pending"))
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn is_nonblank_add_slide(op: &Value) -> bool {
+    op.get("op").and_then(Value::as_str) == Some("add_slide")
+        && op.get("blank").and_then(Value::as_bool) != Some(true)
+        && op.get("explicitBlank").and_then(Value::as_bool) != Some(true)
+}
+
+enum SlideOpRouting {
+    Direct,
+    Delegate,
+    RejectMixed,
+}
+
+fn route_slide_ops(ops: &[Value]) -> SlideOpRouting {
+    let nonblank_count = ops.iter().filter(|op| is_nonblank_add_slide(op)).count();
+    if nonblank_count == 0 {
+        SlideOpRouting::Direct
+    } else if nonblank_count == ops.len() {
+        SlideOpRouting::Delegate
+    } else {
+        SlideOpRouting::RejectMixed
+    }
+}
+
+/// MCP / apply_ops 统一入口：非空白 add_slide 委派到创作大纲流程；显式 blank:true 保留直接空白页。
+fn handle_slide_apply(
+    app: &AppHandle,
+    deck_id: Option<String>,
+    ops: &Value,
+) -> Result<Value, String> {
+    let ops_arr = ops.as_array().ok_or_else(|| "ops 必须是数组".to_string())?;
+    if ops_arr.is_empty() {
+        return Err("ops 不能为空数组".into());
+    }
+    let resolved_deck = deck_id
+        .or_else(active_slide_deck_id)
+        .ok_or_else(|| "没有打开的演示文稿".to_string())?;
+    match route_slide_ops(ops_arr) {
+        SlideOpRouting::RejectMixed => Err(
+            "add_slide 默认接入创作大纲流程，不能与 add_text 等其他 op 混在同一批次；只有用户明确要求空白页时才给 add_slide 传 blank: true".into(),
+        ),
+        SlideOpRouting::Delegate => {
+            let (summaries, new_events) = queue_slide_design_requests(&resolved_deck, ops_arr)?;
+            for ev in &new_events {
+                let _ = app.emit("office://slide-design-request", ev);
+            }
+            let current = slide_state_for(&resolved_deck).ok_or_else(|| format!("deck 不存在：{resolved_deck}"))?;
+            let mut value = serde_json::to_value(&current).map_err(|e| e.to_string())?;
+            value["delegated"] = json!(true);
+            value["status"] = json!("awaiting_outline_confirmation");
+            value["requests"] = Value::Array(summaries);
+            value["note"] = json!("新增页已交给演示创作流程：对话卡片将展示新增大纲并复用文稿已确认风格与素材偏好，用户确认后生成写入。当前尚未新增页面，请勿重复调用 add_slide 或对未生成页调用 add_text。");
+            Ok(value)
+        }
+        SlideOpRouting::Direct => {
+            let state = apply_slide_ops_and_emit(app, Some(resolved_deck), ops)?;
+            serde_json::to_value(state).map_err(|e| e.to_string())
+        }
+    }
+}
+
+fn queue_slide_design_requests(
+    resolved_deck: &str,
+    ops_arr: &[Value],
+) -> Result<(Vec<Value>, Vec<Value>), String> {
+    let current = slide_state_for(resolved_deck).ok_or_else(|| format!("deck 不存在：{resolved_deck}"))?;
+    let mut new_events: Vec<Value> = Vec::new();
+    let mut summaries: Vec<Value> = Vec::new();
+    {
+        let mut all_reqs = slide_design_requests()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let list = all_reqs.entry(resolved_deck.to_string()).or_default();
+        for (idx, op) in ops_arr.iter().enumerate() {
+            let title = op.get("title").and_then(Value::as_str).unwrap_or("新增页面").to_string();
+            let instruction = op.get("instruction").or_else(|| op.get("prompt")).and_then(Value::as_str).unwrap_or(&title).to_string();
+            let index_val = op.get("index").and_then(Value::as_u64);
+            let after_id = op.get("afterSlideId").and_then(Value::as_str).map(str::to_string);
+            let fingerprint = format!("{resolved_deck}|{title}|{instruction}|{index_val:?}|{after_id:?}|rev:{}", current.revision);
+            let explicit_op_id = op.get("operationId").and_then(Value::as_str).filter(|s| !s.is_empty() && s.len() <= 128).map(str::to_string);
+
+            let existing = list.iter().find(|r| {
+                let same_op = explicit_op_id.as_ref().is_some_and(|id| r.get("operationId").and_then(Value::as_str) == Some(id.as_str()));
+                let same_fp = r.get("fingerprint").and_then(Value::as_str) == Some(fingerprint.as_str()) && r.get("status").and_then(Value::as_str) != Some("completed");
+                same_op || same_fp
+            }).cloned();
+
+            let entry = if let Some(found) = existing {
+                found
+            } else {
+                let request_id = format!("sreq-{}", uuid::Uuid::new_v4().simple());
+                let operation_id = explicit_op_id.unwrap_or_else(|| format!("sop-{}", uuid::Uuid::new_v4().simple()));
+                let kind = if index_val.is_some() || after_id.is_some() { "insert" } else { "continue" };
+                let created = json!({
+                    "requestId": request_id,
+                    "operationId": operation_id,
+                    "deckId": resolved_deck,
+                    "kind": kind,
+                    "title": title,
+                    "instruction": instruction,
+                    "index": index_val,
+                    "afterPageId": after_id,
+                    "expectedUpdatedAt": current.updated_at,
+                    "revision": current.revision,
+                    "status": "pending",
+                    "createdAt": now_ms(),
+                    "fingerprint": fingerprint,
+                });
+                list.push(created.clone());
+                while list.len() > DESIGN_REQUEST_LIMIT {
+                    if let Some(pos) = list.iter().position(|r| r.get("status").and_then(Value::as_str) == Some("completed")) {
+                        list.remove(pos);
+                    } else {
+                        list.remove(0);
+                    }
+                }
+                new_events.push(created.clone());
+                created
+            };
+            summaries.push(json!({
+                "requestId": entry.get("requestId"),
+                "operationId": entry.get("operationId"),
+                "title": entry.get("title"),
+                "status": entry.get("status"),
+                "order": idx,
+            }));
+        }
+    }
+    Ok((summaries, new_events))
+}
+
 #[tauri::command]
 pub fn slide_deck_apply_ops(
     app: AppHandle,
     deck_id: Option<String>,
     ops: Value,
-) -> Result<SlideDeckState, String> {
-    apply_slide_ops_and_emit(&app, deck_id, &ops)
+) -> Result<Value, String> {
+    handle_slide_apply(&app, deck_id, &ops)
+}
+
+#[tauri::command]
+pub fn slide_deck_apply_pages(
+    app: AppHandle,
+    deck_id: String,
+    request: SlidePagesRequest,
+) -> Result<SlideMutationOutcome, String> {
+    let outcome = commit_slide_pages_core(&deck_id, &request)?;
+    if outcome.applied {
+        let _ = app.emit("office://slides", &outcome.state);
+    }
+    Ok(outcome)
+}
+
+#[tauri::command]
+pub fn slide_deck_get(deck_id: String) -> Option<SlideDeckState> {
+    slide_state_for(&deck_id)
+}
+
+#[tauri::command]
+pub fn slide_deck_save_design(deck_id: String, design: Value) -> Result<(), String> {
+    if !design.is_object() {
+        return Err("design 必须是对象".into());
+    }
+    let mut map = slide_decks()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let state = map.get_mut(&deck_id).ok_or("演示文稿未注册")?;
+    state.design = Some(design);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn slide_deck_activate(deck_id: String) -> Result<(), String> {
+    if slide_state_for(&deck_id).is_none() {
+        return Err(format!("deck 不存在：{deck_id}"));
+    }
+    set_active_slide_deck(&deck_id);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn slide_design_pending(deck_id: Option<String>) -> Vec<Value> {
+    match deck_id {
+        Some(id) => pending_requests_for(&id),
+        None => {
+            let map = slide_design_requests()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            map.values()
+                .flat_map(|list| list.iter())
+                .filter(|r| r.get("status").and_then(Value::as_str) == Some("pending"))
+                .cloned()
+                .collect()
+        }
+    }
+}
+
+#[tauri::command]
+pub fn slide_design_ack(deck_id: String, request_ids: Vec<String>) -> Result<(), String> {
+    let mut map = slide_design_requests()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(list) = map.get_mut(&deck_id) {
+        for item in list.iter_mut() {
+            let id_match = item.get("requestId").and_then(Value::as_str).is_some_and(|id| request_ids.contains(&id.to_string()));
+            if id_match {
+                item["status"] = json!("accepted");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn slide_design_complete(deck_id: String, operation_ids: Vec<String>) -> Result<(), String> {
+    let mut map = slide_design_requests()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(list) = map.get_mut(&deck_id) {
+        for item in list.iter_mut() {
+            let op_match = item.get("operationId").and_then(Value::as_str).is_some_and(|id| operation_ids.contains(&id.to_string()));
+            if op_match {
+                item["status"] = json!("completed");
+            }
+        }
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -2093,39 +2861,163 @@ pub fn slide_deck_undo(app: AppHandle, deck_id: Option<String>) -> Result<SlideD
     Ok(state)
 }
 
+const UNDO_CONFLICT_MSG: &str = "生成页已被修改或移动，未撤销以保留手工编辑";
+
+fn array_of<'a>(value: &'a Value, key: &str) -> Result<&'a Vec<Value>, String> {
+    value.get(key).and_then(Value::as_array).ok_or_else(|| format!("撤销记录缺少 {key}"))
+}
+
+/// 计算 slidePagesV1 逆操作后的新页面数组（只计算不改共享状态；任一步冲突立即返回 Err）。
+fn compute_scoped_undo(scope: &Value, current_pages: &[Value]) -> Result<Vec<Value>, String> {
+    let mode = scope.get("undoMode").and_then(Value::as_str).unwrap_or("");
+    let mut next = current_pages.to_vec();
+    match mode {
+        "insert" => {
+            let ids: Vec<&str> = array_of(scope, "insertedIds")?.iter().filter_map(Value::as_str).collect();
+            let pages = array_of(scope, "insertedPages")?;
+            if ids.len() != pages.len() || ids.is_empty() {
+                return Err("撤销记录 insertedIds 与 insertedPages 不匹配".into());
+            }
+            for (id, expected) in ids.iter().zip(pages.iter()) {
+                let idx = unique_page_index(&next, id, "undo").map_err(|_| UNDO_CONFLICT_MSG.to_string())?;
+                if &next[idx] != expected {
+                    return Err(UNDO_CONFLICT_MSG.into());
+                }
+            }
+            next.retain(|p| !p.get("id").and_then(Value::as_str).is_some_and(|id| ids.contains(&id)));
+        }
+        "replace" => {
+            let target = scope.get("targetSlideId").and_then(Value::as_str).ok_or("撤销记录缺少 targetSlideId")?;
+            let before = scope.get("beforePage").ok_or("撤销记录缺少 beforePage")?;
+            let after = scope.get("afterPage").ok_or("撤销记录缺少 afterPage")?;
+            let idx = unique_page_index(&next, target, "undo").map_err(|_| UNDO_CONFLICT_MSG.to_string())?;
+            if &next[idx] != after {
+                return Err(UNDO_CONFLICT_MSG.into());
+            }
+            next[idx] = before.clone();
+        }
+        "replace_placeholder" => {
+            let before_slides = array_of(scope, "beforeSlides")?;
+            let after_pages = array_of(scope, "afterPages")?;
+            if before_slides.is_empty() || after_pages.is_empty() {
+                return Err("撤销记录 replace_placeholder 为空".into());
+            }
+            let mut positions: Vec<usize> = Vec::new();
+            for expected in after_pages {
+                let id = expected.get("id").and_then(Value::as_str).unwrap_or("");
+                let idx = unique_page_index(&next, id, "undo").map_err(|_| UNDO_CONFLICT_MSG.to_string())?;
+                if &next[idx] != expected {
+                    return Err(UNDO_CONFLICT_MSG.into());
+                }
+                positions.push(idx);
+            }
+            positions.sort_unstable();
+            let insert_at = positions[0];
+            let remove_ids: Vec<String> = positions.iter().map(|i| next[*i]["id"].as_str().unwrap_or("").to_string()).collect();
+            next.retain(|p| !p.get("id").and_then(Value::as_str).is_some_and(|id| remove_ids.iter().any(|r| r == id)));
+            let clamped = insert_at.min(next.len());
+            for (off, p) in before_slides.iter().enumerate() {
+                next.insert(clamped + off, p.clone());
+            }
+        }
+        "diff" => {
+            for change in array_of(scope, "changes")? {
+                let id = change.get("id").and_then(Value::as_str).unwrap_or("");
+                let before = change.get("before").ok_or("diff change 缺少 before")?;
+                let after = change.get("after").ok_or("diff change 缺少 after")?;
+                let idx = unique_page_index(&next, id, "undo").map_err(|_| UNDO_CONFLICT_MSG.to_string())?;
+                if &next[idx] != after {
+                    return Err(UNDO_CONFLICT_MSG.into());
+                }
+                next[idx] = before.clone();
+            }
+            for ins in array_of(scope, "inserted")? {
+                let id = ins.get("id").and_then(Value::as_str).unwrap_or("");
+                let page = ins.get("page").ok_or("diff inserted 缺少 page")?;
+                let idx = unique_page_index(&next, id, "undo").map_err(|_| UNDO_CONFLICT_MSG.to_string())?;
+                if &next[idx] != page {
+                    return Err(UNDO_CONFLICT_MSG.into());
+                }
+                next.remove(idx);
+            }
+            for rem in array_of(scope, "removed")? {
+                let id = rem.get("id").and_then(Value::as_str).unwrap_or("");
+                if next.iter().any(|p| p.get("id").and_then(Value::as_str) == Some(id)) {
+                    return Err(UNDO_CONFLICT_MSG.into());
+                }
+                let page = rem.get("page").ok_or("diff removed 缺少 page")?;
+                let orig_idx = rem.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+                next.insert(orig_idx.min(next.len()), page.clone());
+            }
+        }
+        _ => return Err("不支持的撤销记录类型".into()),
+    }
+    if next.is_empty() {
+        return Err("撤销后将没有任何幻灯片，已保留当前文稿".into());
+    }
+    Ok(next)
+}
+
 fn undo_slide_state(deck_id: String) -> Result<SlideDeckState, String> {
     let state = {
         let mut map = slide_decks()
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let current = map.get(&deck_id).ok_or("演示文稿已关闭")?;
+        let current = map.get(&deck_id).cloned().ok_or("演示文稿已关闭")?;
         let key = history_key("slide", &deck_id);
-        let value = pop_history(&key).ok_or("没有可撤销的 AI 修改")?;
-        let mut state: SlideDeckState =
+        let mut hmap = history()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let stack = hmap.get_mut(&key).ok_or("没有可撤销的 AI 修改")?;
+        let value = stack.last().cloned().ok_or("没有可撤销的 AI 修改")?;
+        let previous_state: SlideDeckState =
             serde_json::from_value(value.clone()).map_err(|error| error.to_string())?;
-        if let Some(generated) = value.get("generatedPage") {
+
+        let (next_slides, before_active_fallback) = if value.get("undoKind").and_then(Value::as_str) == Some("slidePagesV1") {
+            let scope = value.get("undoScope").ok_or("撤销记录缺少 undoScope")?;
             let pages = current.slides.as_array().ok_or("页面格式错误")?;
-            let old = state.slides.as_array().ok_or("缺少原始页面")?;
+            (compute_scoped_undo(scope, pages)?, scope.get("beforeActiveSlideId").and_then(Value::as_str).map(str::to_string))
+        } else if let Some(generated) = value.get("generatedPage") {
+            let pages = current.slides.as_array().ok_or("页面格式错误")?;
+            let old = previous_state.slides.as_array().ok_or("缺少原始页面")?;
             let replace = old.iter().position(|page| page["id"] == generated["id"]);
             let index = replace.unwrap_or_else(|| if pages.len() == 1 { 0 } else { old.len() });
             if pages.get(index) != Some(generated)
                 || (replace.is_none() && pages.len() != index + 1)
             {
-                push_history(key, value);
-                return Err("生成页已被修改或移动，未撤销以保留手工编辑".into());
+                return Err(UNDO_CONFLICT_MSG.into());
             }
             // 仅撤销本页，保留用户在其他页面的手工编辑。
             if replace.is_some() {
                 let mut restored = pages.clone();
                 restored[index] = old[index].clone();
-                state.slides = Value::Array(restored);
+                (restored, Some(previous_state.active_slide_id.clone()))
             } else if index > 0 {
-                state.slides = Value::Array(pages[..index].to_vec());
+                (pages[..index].to_vec(), Some(previous_state.active_slide_id.clone()))
+            } else {
+                (old.clone(), Some(previous_state.active_slide_id.clone()))
             }
-        }
-        state.updated_at = now_ms();
-        map.insert(deck_id.clone(), state.clone());
-        state
+        } else {
+            (previous_state.slides.as_array().ok_or("缺少原始页面")?.clone(), Some(previous_state.active_slide_id.clone()))
+        };
+
+        let ids_now: Vec<&str> = next_slides.iter().filter_map(|p| p.get("id").and_then(Value::as_str)).collect();
+        let next_active = if ids_now.contains(&current.active_slide_id.as_str()) {
+            current.active_slide_id.clone()
+        } else if let Some(fb) = before_active_fallback.filter(|id| ids_now.contains(&id.as_str())) {
+            fb
+        } else {
+            ids_now.first().map(|s| s.to_string()).unwrap_or_default()
+        };
+
+        stack.pop();
+        let mut next_state = current.clone();
+        next_state.slides = Value::Array(next_slides);
+        next_state.active_slide_id = next_active;
+        next_state.revision = current.revision.saturating_add(1);
+        next_state.updated_at = now_ms().max(current.updated_at.saturating_add(1));
+        map.insert(deck_id.clone(), next_state.clone());
+        next_state
     };
     set_active_slide_deck(&deck_id);
     Ok(state)
@@ -3269,11 +4161,39 @@ pub fn call_tool(app: &AppHandle, conn_id: &str, tool: &str, arguments: &Value) 
                 .as_deref()
                 .map_or_else(active_slide_state, slide_state_for)
                 .ok_or_else(|| "没有打开的演示文稿".to_string())
-                .and_then(|state| serde_json::to_value(state).map_err(|error| error.to_string())),
+                .and_then(|state| {
+                    let pending = pending_requests_for(&state.deck_id).iter().map(|r| json!({
+                        "requestId": r.get("requestId"),
+                        "title": r.get("title"),
+                        "kind": r.get("kind"),
+                        "status": r.get("status"),
+                    })).collect::<Vec<_>>();
+                    let mut value = serde_json::to_value(&state).map_err(|error| error.to_string())?;
+                    value["pendingDesignRequests"] = Value::Array(pending);
+                    Ok(value)
+                }),
             "slide_apply_ops" => {
                 let ops = arguments.get("ops").cloned().unwrap_or(Value::Null);
-                apply_slide_ops_and_emit(app, target, &ops).and_then(|state| {
-                    serde_json::to_value(state).map_err(|error| error.to_string())
+                handle_slide_apply(app, target, &ops)
+            }
+            "slide_apply_pages" => {
+                let parsed = serde_json::from_value::<SlidePagesRequest>(arguments.clone())
+                    .map_err(|e| format!("slide_apply_pages 参数格式错误：{e}"));
+                parsed.and_then(|req| {
+                    let deck_id = target.clone().or_else(active_slide_deck_id).ok_or_else(|| "没有打开的演示文稿".to_string())?;
+                    let outcome = commit_slide_pages_core(&deck_id, &req)?;
+                    if outcome.applied {
+                        let _ = app.emit("office://slides", &outcome.state);
+                    }
+                    Ok(json!({
+                        "deckId": deck_id,
+                        "operationId": outcome.operation_id,
+                        "applied": outcome.applied,
+                        "revision": outcome.revision,
+                        "activeSlideId": outcome.state.active_slide_id,
+                        "slideCount": outcome.state.slides.as_array().map(Vec::len).unwrap_or(0),
+                        "affectedSlideIds": outcome.affected_slide_ids,
+                    }))
                 })
             }
             "sheet_get_values" => target
@@ -4016,6 +4936,8 @@ mod tests {
             ]),
             active_slide_id: "slide-1".into(),
             updated_at: 0,
+            revision: 1,
+            design: None,
         }
     }
 
@@ -4058,6 +4980,8 @@ mod tests {
             deck_id: "deck".into(),
             active_slide_id: "a".into(),
             updated_at: 1,
+            revision: 1,
+            design: None,
             slides: json!([
                 {"id":"a","images":[{"id":"photo","width":160,"height":80,
                     "src":"data:image/png;base64,AA==","credit":"作者"}]},
@@ -4172,5 +5096,280 @@ mod tests {
         .expect("apply");
         // set_range replaces row 1; append_row creates row 2, not row 3.
         assert_eq!(state.values, json!([["项目", "金额"], ["B", 300], ["C", 400]]));
+    }
+
+    fn slide_page_fixture(id: &str, text: &str) -> Value {
+        json!({
+            "id": id,
+            "title": text,
+            "background": "#0F172A",
+            "elements": [
+                { "id": format!("{id}-t"), "x": 64, "y": 60, "width": 600, "text": text, "fontSize": 32, "fill": "#FFFFFF" }
+            ],
+            "shapes": [{ "id": format!("{id}-s"), "kind": "rect", "x": 0, "y": 0, "width": 960, "height": 540, "fill": "#0F172A" }]
+        })
+    }
+
+    fn page_req(op_id: &str, mode: &str, page: Value) -> SlidePagesRequest {
+        SlidePagesRequest {
+            operation_id: op_id.into(),
+            mode: mode.into(),
+            pages: vec![page],
+            target_slide_id: None,
+            before_slide_id: None,
+            after_slide_id: None,
+            expected_revision: None,
+            expected_page: None,
+            expected_slide_ids: None,
+            design: None,
+            activate: None,
+        }
+    }
+
+    fn cleanup_slide_test_deck(deck_id: &str) {
+        slide_decks().lock().unwrap_or_else(|p| p.into_inner()).remove(deck_id);
+        history().lock().unwrap_or_else(|p| p.into_inner()).remove(&history_key("slide", deck_id));
+        slide_applied_ops().lock().unwrap_or_else(|p| p.into_inner()).remove(deck_id);
+        slide_design_requests().lock().unwrap_or_else(|p| p.into_inner()).remove(deck_id);
+    }
+
+    #[test]
+    fn slide_atomic_insert_append_replace_are_versioned_and_idempotent() {
+        let mut state = SlideDeckState {
+            deck_id: "pure".into(),
+            slides: json!([slide_page_fixture("a", "A"), slide_page_fixture("b", "B")]),
+            active_slide_id: "a".into(),
+            updated_at: 100,
+            revision: 10,
+            design: None,
+        };
+        let mut ops: Vec<AppliedSlideOp> = Vec::new();
+
+        // 三态反序列化验证：缺省 → None；显式 null → Some(None)；字符串 → Some(Some(id))
+        let missing: SlidePagesRequest = serde_json::from_value(json!({"operationId":"x1","mode":"insert","pages":[slide_page_fixture("n","n")]})).unwrap();
+        assert_eq!(missing.before_slide_id, None);
+        let explicit_null: SlidePagesRequest = serde_json::from_value(json!({"operationId":"x2","mode":"insert","pages":[slide_page_fixture("n","n")],"beforeSlideId":null})).unwrap();
+        assert_eq!(explicit_null.before_slide_id, Some(None));
+        let named: SlidePagesRequest = serde_json::from_value(json!({"operationId":"x3","mode":"insert","pages":[slide_page_fixture("n","n")],"beforeSlideId":"a"})).unwrap();
+        assert_eq!(named.before_slide_id, Some(Some("a".to_string())));
+
+        let mut ins = page_req("op-ins-1", "insert", slide_page_fixture("x", "插入页"));
+        ins.before_slide_id = Some(Some("a".into()));
+        ins.after_slide_id = Some(Some("b".into()));
+        ins.expected_revision = Some(10);
+        let (applied, affected, _) = apply_pages_to_state(&mut state, &ins, &mut ops).unwrap();
+        assert!(applied);
+        assert_eq!(affected, vec!["x"]);
+        assert_eq!(state.revision, 11);
+        assert!(state.updated_at >= 101);
+        assert_eq!(state.slides.as_array().unwrap().len(), 3);
+
+        // 同一 operationId + 相同内容重试：即使 expectedRevision 已是旧值也幂等返回，不重复插页。
+        let before_retry = state.clone();
+        let (applied_again, _, _) = apply_pages_to_state(&mut state, &ins, &mut ops).unwrap();
+        assert!(!applied_again);
+        assert_eq!(state.slides, before_retry.slides);
+        assert_eq!(state.revision, 11);
+
+        // 同 operationId 不同内容拒绝
+        let mut mismatch = ins.clone();
+        mismatch.pages = vec![slide_page_fixture("other", "别的内容")];
+        assert!(apply_pages_to_state(&mut state, &mismatch, &mut ops).is_err());
+        assert_eq!(state.slides, before_retry.slides);
+
+        // 前后锚点已不相邻 → 冲突拒绝
+        let mut non_adj = page_req("op-ins-nonadj", "insert", slide_page_fixture("y", "Y"));
+        non_adj.before_slide_id = Some(Some("a".into()));
+        non_adj.after_slide_id = Some(Some("b".into()));
+        assert!(apply_pages_to_state(&mut state, &non_adj, &mut ops).is_err());
+
+        // 开头插入 beforeSlideId: null, afterSlideId: "a"
+        let mut start_ins = page_req("op-ins-start", "insert", slide_page_fixture("z", "首页前插"));
+        start_ins.before_slide_id = Some(None);
+        start_ins.after_slide_id = Some(Some("a".into()));
+        apply_pages_to_state(&mut state, &start_ins, &mut ops).unwrap();
+        assert_eq!(state.slides[0]["id"], "z");
+
+        // 替换保留稳定 ID 与 expectedPage 检查；保留其他页内容与邻接 ID
+        let mut rep = page_req("op-rep-1", "replace", slide_page_fixture("x", "重设后的 X"));
+        rep.target_slide_id = Some("x".into());
+        rep.expected_page = Some(slide_page_fixture("x", "插入页"));
+        rep.before_slide_id = Some(Some("a".into()));
+        rep.after_slide_id = Some(Some("b".into()));
+        rep.design = Some(json!({ "provenance": { "version": "8.0.2" } }));
+        apply_pages_to_state(&mut state, &rep, &mut ops).unwrap();
+        let pos_x = state.slides.as_array().unwrap().iter().position(|p| p["id"] == "x").unwrap();
+        assert_eq!(state.slides[pos_x]["title"], "重设后的 X");
+        assert_eq!(state.design.as_ref().unwrap()["provenance"]["version"], "8.0.2");
+
+        let mut bad_rep = page_req("op-rep-bad", "replace", slide_page_fixture("x", "覆盖手工"));
+        bad_rep.target_slide_id = Some("x".into());
+        bad_rep.expected_page = Some(slide_page_fixture("x", "旧内容"));
+        let snapshot = state.slides.clone();
+        assert!(apply_pages_to_state(&mut state, &bad_rep, &mut ops).is_err());
+        assert_eq!(state.slides, snapshot);
+
+        // 外部 URL 图片或非法字号拒绝，状态不变
+        let mut evil = slide_page_fixture("evil", "外链图");
+        evil["images"] = json!([{ "id": "i", "src": "https://evil.test/a.png" }]);
+        assert!(apply_pages_to_state(&mut state, &page_req("op-evil", "append", evil), &mut ops).is_err());
+        assert_eq!(state.slides, snapshot);
+
+        let mut append = page_req("op-app-1", "append", slide_page_fixture("end", "结尾"));
+        append.expected_revision = Some(999);
+        assert!(apply_pages_to_state(&mut state, &append, &mut ops).is_err());
+        append.expected_revision = Some(state.revision);
+        apply_pages_to_state(&mut state, &append, &mut ops).unwrap();
+        assert_eq!(state.slides.as_array().unwrap().last().unwrap()["id"], "end");
+    }
+
+    #[test]
+    fn slide_scoped_undo_preserves_other_page_manual_edits_and_appended_slides() {
+        let deck = format!("slide-scoped-undo-{}", uuid::Uuid::new_v4().simple());
+        cleanup_slide_test_deck(&deck);
+        slide_deck_register(deck.clone(), json!([slide_page_fixture("a", "A"), slide_page_fixture("b", "B")]), "a".into()).unwrap();
+
+        let req = page_req("commit-ins-1", "insert", slide_page_fixture("mid", "AI 中间插页"));
+        let mut req = req;
+        req.before_slide_id = Some(Some("a".into()));
+        req.after_slide_id = Some(Some("b".into()));
+        req.expected_revision = Some(1);
+        let out = commit_slide_pages_core(&deck, &req).unwrap();
+        assert!(out.applied && out.revision == 2);
+        // 幂等重试不新增撤销记录、不改 revision
+        let out_dup = commit_slide_pages_core(&deck, &req).unwrap();
+        assert!(!out_dup.applied && out_dup.state.revision == 2);
+        let key = history_key("slide", &deck);
+        assert_eq!(history().lock().unwrap().get(&key).map(Vec::len), Some(1));
+
+        // 用户在生成后又手工改了 a，并在后面手动追加了一页（mid 不在末尾了）
+        let mut manual_slides = out.state.slides.clone();
+        manual_slides[0]["notes"] = json!("用户手工备注");
+        manual_slides.as_array_mut().unwrap().push(slide_page_fixture("manual-tail", "用户后加页"));
+        slide_deck_register(deck.clone(), manual_slides, "manual-tail".into()).unwrap();
+
+        let undone = undo_slide_state(deck.clone()).unwrap();
+        let ids: Vec<&str> = undone.slides.as_array().unwrap().iter().map(|p| p["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, vec!["a", "b", "manual-tail"]);
+        assert_eq!(undone.slides[0]["notes"], "用户手工备注");
+        assert_eq!(undone.active_slide_id, "manual-tail");
+
+        // 替换页被用户再次手工修改后：撤销拒绝且历史栈保留；恢复后撤销只还原该页
+        let cur = slide_state_for(&deck).unwrap();
+        let target_b = cur.slides.as_array().unwrap().iter().find(|p| p["id"] == "b").unwrap().clone();
+        let mut rrep = page_req("commit-rep-b", "replace", slide_page_fixture("b", "AI 重设 B"));
+        rrep.target_slide_id = Some("b".into());
+        rrep.expected_page = Some(target_b.clone());
+        rrep.expected_revision = Some(cur.revision);
+        let out_rep = commit_slide_pages_core(&deck, &rrep).unwrap();
+        assert!(out_rep.applied);
+
+        let mut edited_b = out_rep.state.slides.clone();
+        for p in edited_b.as_array_mut().unwrap() {
+            if p["id"] == "b" {
+                p["title"] = json!("用户又手改了 B");
+            }
+        }
+        slide_deck_register(deck.clone(), edited_b, "a".into()).unwrap();
+        let hist_before = history().lock().unwrap().get(&key).map(Vec::len).unwrap_or(0);
+        assert!(undo_slide_state(deck.clone()).is_err());
+        assert_eq!(history().lock().unwrap().get(&key).map(Vec::len).unwrap_or(0), hist_before, "冲突撤销不得弹出历史");
+
+        cleanup_slide_test_deck(&deck);
+    }
+
+    #[test]
+    fn slide_atomic_concurrent_same_revision_only_one_wins() {
+        let deck = format!("slide-concurrent-{}", uuid::Uuid::new_v4().simple());
+        cleanup_slide_test_deck(&deck);
+        slide_deck_register(deck.clone(), json!([slide_page_fixture("a", "A"), slide_page_fixture("b", "B")]), "a".into()).unwrap();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let mut handles = Vec::new();
+        for (op_id, pid) in [("conc-op-1", "c1"), ("conc-op-2", "c2")] {
+            let d = deck.clone();
+            let b = barrier.clone();
+            handles.push(std::thread::spawn(move || {
+                let mut req = page_req(op_id, "append", slide_page_fixture(pid, pid));
+                req.expected_revision = Some(1);
+                b.wait();
+                commit_slide_pages_core(&d, &req)
+            }));
+        }
+        let results: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+        assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
+        assert_eq!(results.iter().filter(|r| r.is_err()).count(), 1);
+        let final_state = slide_state_for(&deck).unwrap();
+        assert_eq!(final_state.slides.as_array().unwrap().len(), 3);
+        assert_eq!(final_state.revision, 2);
+        cleanup_slide_test_deck(&deck);
+    }
+
+    #[test]
+    fn slide_mcp_add_slide_routes_to_creation_unless_explicit_blank_and_queues_deduped() {
+        let normal = json!([{ "op": "add_slide", "title": "增长分析" }]);
+        assert!(matches!(route_slide_ops(normal.as_array().unwrap()), SlideOpRouting::Delegate));
+        let blank = json!([{ "op": "add_slide", "title": "空白", "blank": true }]);
+        assert!(matches!(route_slide_ops(blank.as_array().unwrap()), SlideOpRouting::Direct));
+        let explicit_blank = json!([{ "op": "add_slide", "explicitBlank": true }]);
+        assert!(matches!(route_slide_ops(explicit_blank.as_array().unwrap()), SlideOpRouting::Direct));
+        let mixed = json!([{ "op": "add_slide", "title": "增长" }, { "op": "add_text", "slideIndex": 0, "text": "文字" }]);
+        assert!(matches!(route_slide_ops(mixed.as_array().unwrap()), SlideOpRouting::RejectMixed));
+        let text_only = json!([{ "op": "set_slide_text", "slideIndex": 0, "elementIndex": 0, "text": "改标题" }]);
+        assert!(matches!(route_slide_ops(text_only.as_array().unwrap()), SlideOpRouting::Direct));
+        assert_eq!(tab_target("office-agent:office-slide-1:c", "slide_apply_pages").unwrap(), Some("office-slide-1"));
+        assert!(tab_target("office-agent:office-doc-1:c", "slide_apply_pages").is_err());
+
+        let deck = format!("slide-mcp-delegate-{}", uuid::Uuid::new_v4().simple());
+        cleanup_slide_test_deck(&deck);
+        let initial = json!([slide_page_fixture("orig", "已有设计页")]);
+        slide_deck_register(deck.clone(), initial.clone(), "orig".into()).unwrap();
+
+        let ops = json!([{ "op": "add_slide", "title": "市场增长", "instruction": "继续生成市场增长分析" }]);
+        let arr = ops.as_array().unwrap();
+        let (s1, ev1) = queue_slide_design_requests(&deck, arr).unwrap();
+        assert_eq!(ev1.len(), 1);
+        assert_eq!(s1.len(), 1);
+        // 没有立即写入空白页
+        assert_eq!(slide_state_for(&deck).unwrap().slides, initial);
+        assert_eq!(pending_requests_for(&deck).len(), 1);
+
+        // 相同重试入队幂等，不重复创建请求
+        let (s2, ev2) = queue_slide_design_requests(&deck, arr).unwrap();
+        assert_eq!(ev2.len(), 0);
+        assert_eq!(s1[0]["requestId"], s2[0]["requestId"]);
+        assert_eq!(pending_requests_for(&deck).len(), 1);
+
+        slide_design_ack(deck.clone(), vec![s1[0]["requestId"].as_str().unwrap().to_string()]).unwrap();
+        assert_eq!(pending_requests_for(&deck).len(), 0);
+
+        // 显式 blank:true 走直接路径创建空白页，支持 index 插入位置且 ID 唯一
+        let mut st = sample_slide_state();
+        let two_blanks = json!([
+            { "op": "add_slide", "title": "空1", "blank": true, "index": 0 },
+            { "op": "add_slide", "title": "空2", "blank": true }
+        ]);
+        apply_slide_ops(&mut st, two_blanks.as_array().unwrap()).unwrap();
+        assert_eq!(st.slides.as_array().unwrap().len(), 3);
+        assert_ne!(st.slides[0]["id"], st.slides[2]["id"]);
+        assert_eq!(st.slides[0]["title"], "空1");
+        assert_eq!(st.slides[0]["elements"], json!([]));
+
+        cleanup_slide_test_deck(&deck);
+    }
+
+    #[test]
+    fn slide_ops_batch_validation_is_all_or_nothing() {
+        let mut st = sample_slide_state();
+        let before = st.slides.clone();
+        let batch = json!([
+            { "op": "set_slide_text", "slideIndex": 0, "elementIndex": 0, "text": "先改第一页" },
+            { "op": "set_slide_element", "slideIndex": 0, "elementIndex": 0, "patch": { "fontSize": -50, "width": -10 } }
+        ]);
+        assert!(apply_slide_ops(&mut st, batch.as_array().unwrap()).is_err());
+        assert_eq!(st.slides, before, "非法批次不得部分写入");
+
+        let bad_deck = json!([{ "op": "replace_deck", "slides": [] }]);
+        assert!(apply_slide_ops(&mut st, bad_deck.as_array().unwrap()).is_err());
+        assert_eq!(st.slides, before);
     }
 }

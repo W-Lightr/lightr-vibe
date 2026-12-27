@@ -42,6 +42,8 @@ export const lightrAgentService = {
       prompt: request.prompt,
       maxTokens: request.maxTokens ?? null,
       temperature: request.temperature ?? null,
+      images: request.images ?? null,
+      allowImages: request.allowImages ?? null,
     })
   },
 

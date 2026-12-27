@@ -1,6 +1,6 @@
 // SmartArt 几何：流程 / 循环 / 层级 / 列表，Konva 与 SVG 共用。
 import type { SlideSmartArtElement } from '../../../types/office'
-import { CHART_PALETTE } from './chartModel'
+import { CHART_PALETTE } from './chartModel.ts'
 
 export interface SmartArtRect {
   x: number

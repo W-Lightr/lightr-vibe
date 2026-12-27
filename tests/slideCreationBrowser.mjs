@@ -117,13 +117,94 @@ try {
     lightrAgentService.complete = async () => ({ text: JSON.stringify({
       pages: [{ kind: 'cover', title: '产品发布', subtitle: '介绍' }, { kind: 'closing', title: '总结', subtitle: '结束' }],
     }) })
+    const server = { slides: [], activeSlideId: '', revision: 0, updatedAt: 0, design: null, history: [], appliedOps: new Map() }
+    const clone = v => (v === null || v === undefined ? v : JSON.parse(JSON.stringify(v)))
+    const snap = () => ({ deckId: 'office-slide-panel-test', slides: clone(server.slides), activeSlideId: server.activeSlideId, revision: server.revision, updatedAt: server.updatedAt, design: clone(server.design) })
+    const bump = () => { server.revision += 1; server.updatedAt = Math.max(Date.now(), server.updatedAt + 1) }
+    window.__mockServer = server
     window.__TAURI_INTERNALS__ = {
       invoke: async (command, args) => {
         if (command === 'plugin:dialog|save') return 'mock.pptx'
-        if (command === 'fs_write_binary') window.savedPptx = args.bytes
-        if (command === 'slide_deck_update' && args.expectedSlides) {
-          window.commits.push(args.slides.at(-1).title)
+        if (command === 'fs_write_binary') { window.savedPptx = args.bytes; return null }
+        if (command === 'slide_deck_register' || (command === 'slide_deck_update' && !args.expectedSlides)) {
+          if (JSON.stringify(server.slides) !== JSON.stringify(args.slides)) {
+            server.slides = clone(args.slides)
+            bump()
+          }
+          server.activeSlideId = args.activeSlideId
+          return snap()
         }
+        if (command === 'slide_deck_update' && args.expectedSlides) {
+          const pages = clone(args.slides)
+          const idx = pages.findIndex(p => p.id === args.activeSlideId)
+          if (JSON.stringify(server.slides) !== JSON.stringify(args.expectedSlides)) throw new Error('画布已变更，请核对后重试')
+          server.history.push({ kind: 'replace', targetId: pages[idx]?.id, before: clone(server.slides[idx]), after: clone(pages[idx]) })
+          server.slides = pages
+          server.activeSlideId = args.activeSlideId
+          bump()
+          window.commits.push(pages.at(-1).title)
+          return snap()
+        }
+        if (command === 'slide_deck_apply_pages') {
+          const req = args.request
+          if (server.appliedOps.has(req.operationId)) {
+            return { state: snap(), applied: false, operationId: req.operationId, revision: server.revision, affectedSlideIds: [] }
+          }
+          if (req.expectedRevision !== undefined && req.expectedRevision !== server.revision) {
+            throw new Error(`conflict:revision:expected=${req.expectedRevision},actual=${server.revision}`)
+          }
+          const cur = clone(server.slides)
+          const p = clone(req.pages[0])
+          if (req.mode === 'replace_placeholder') {
+            server.history.push({ kind: 'replace_placeholder', beforeSlides: cur, afterPages: [clone(p)] })
+            server.slides = [p]
+          } else if (req.mode === 'replace') {
+            const i = cur.findIndex(x => x.id === req.targetSlideId)
+            if (i < 0 || (req.expectedPage && JSON.stringify(cur[i]) !== JSON.stringify(req.expectedPage))) throw new Error('conflict:target_modified')
+            server.history.push({ kind: 'replace', targetId: req.targetSlideId, before: cur[i], after: clone(p) })
+            server.slides[i] = p
+          } else {
+            let pos = cur.length
+            if (req.beforeSlideId === null) pos = 0
+            else if (typeof req.beforeSlideId === 'string') pos = cur.findIndex(x => x.id === req.beforeSlideId) + 1
+            if (pos < 0) pos = cur.length
+            server.history.push({ kind: 'insert', ids: req.pages.map(x => x.id), pages: clone(req.pages) })
+            server.slides.splice(pos, 0, ...clone(req.pages))
+          }
+          if (req.design) server.design = clone(req.design)
+          server.appliedOps.set(req.operationId, p.id)
+          bump()
+          server.activeSlideId = p.id
+          if (req.mode !== 'replace') window.commits.push(p.title)
+          return { state: snap(), applied: true, operationId: req.operationId, revision: server.revision, affectedSlideIds: [p.id] }
+        }
+        if (command === 'slide_deck_undo') {
+          const entry = server.history.pop()
+          if (!entry) throw new Error('没有可撤销的 AI 修改')
+          if (entry.kind === 'replace' || entry.kind === 'replace_placeholder') {
+            const targets = entry.kind === 'replace_placeholder' ? [entry.afterPages[0]] : [entry.after]
+            for (const t of targets) {
+              const i = server.slides.findIndex(x => x.id === t.id)
+              if (i < 0 || JSON.stringify(server.slides[i]) !== JSON.stringify(t)) {
+                server.history.push(entry)
+                throw new Error('生成页已被修改或移动，未撤销以保留手工编辑')
+              }
+            }
+            if (entry.kind === 'replace_placeholder') server.slides = clone(entry.beforeSlides)
+            else server.slides[server.slides.findIndex(x => x.id === entry.targetId)] = clone(entry.before)
+          } else if (entry.kind === 'insert') {
+            const ids = new Set(entry.ids)
+            server.slides = server.slides.filter(p => !ids.has(p.id))
+          } else if (entry.kind === 'legacy') {
+            server.slides = clone(entry.slides)
+          }
+          bump()
+          return snap()
+        }
+        if (command === 'slide_deck_get') return snap()
+        if (command === 'slide_deck_save_design') { server.design = clone(args.design); return null }
+        if (command === 'slide_deck_activate' || command === 'slide_design_ack' || command === 'slide_design_complete') return null
+        if (command === 'slide_design_pending') return []
         return null
       },
       transformCallback: () => 1,
@@ -155,14 +236,20 @@ try {
   assert.equal(draft.slides[0].elements[0].text, '产品发布')
   assert.equal(draft.generation.pageIds.length, 2)
   assert.ok(draft.slides[0].images[0].src === sample)
-  assert.match(draft.slides[0].images[0].src, /^data:image\/png;base64,/)
+  assert.match(draft.slides[0].images[0].src, /^data:image\/(?:png|jpeg);base64,/)
+  assert.equal(draft.design?.provenance?.commit, '55c6df11c0f2655093904960d2f6692027ae124f')
   const chat = page.locator('textarea[placeholder*="演示内容"]')
   const imageCard = page.locator('[data-slide-image-edit]')
   async function edit(text, button) {
     await chat.fill(text)
     await chat.press('Enter')
     await imageCard.getByRole('button', { name: button, exact: true }).click()
-    await imageCard.waitFor({ state: 'hidden' })
+    try {
+      await imageCard.waitFor({ state: 'hidden', timeout: 6000 })
+    } catch (err) {
+      const dbg = await page.evaluate(() => JSON.parse(localStorage.getItem('lightr.office.slideDraft.v2.panel-test')).slides.map(s => ({ t: s.title, layout: s.design?.layoutRef, els: s.elements.map(e => [Math.round(e.x), Math.round(e.y), Math.round(e.width), e.fontSize, e.text.slice(0, 10)]) })))
+      throw new Error('image card did not close: ' + (await imageCard.innerText()) + ' | boxes=' + JSON.stringify(dbg) + ' | ' + String(err))
+    }
     const updated = await page.evaluate(() => JSON.parse(localStorage.getItem('lightr.office.slideDraft.v2.panel-test')))
     assert.ok(JSON.stringify(updated.slides[0]) === JSON.stringify(draft.slides[0]))
     return updated.slides[1]

@@ -122,6 +122,7 @@ function shapeStyle(shape: SlideShapeElement) {
           width: `${asImage(asset).width * scale}px`,
           height: `${asImage(asset).height * scale}px`,
           opacity: asImage(asset).opacity ?? 1,
+          objectFit: asImage(asset).fit === 'contain' ? 'contain' : 'cover',
         }"
       />
       <div v-else-if="asset.kind === 'table'" class="preview-table" :style="tableStyle(asTable(asset))">

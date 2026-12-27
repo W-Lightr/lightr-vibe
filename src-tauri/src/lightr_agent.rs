@@ -1061,18 +1061,129 @@ fn completion_text(parsed: &Value, anthropic: bool) -> Option<String> {
     (!text.trim().is_empty()).then_some(text)
 }
 
+const MAX_VISION_IMAGES_PER_CALL: usize = 8;
+const MAX_VISION_IMAGE_BYTES: usize = 2_000_000;
+
+/// 截图外发硬门禁：必须调用方显式 allowImages=true 且当前选中模型在设置中 supportsVision=true。
+fn vision_images_allowed(
+    settings: &LightrAgentSettings,
+    allow_images: Option<bool>,
+) -> Result<(), String> {
+    if allow_images != Some(true) {
+        return Err("未授权向视觉模型发送截图（需要显式 allowImages=true）".into());
+    }
+    let supports = settings.active_model().and_then(|m| m.supports_vision);
+    if supports != Some(true) {
+        return Err("当前模型未在设置中声明支持图片（supportsVision=true），已拒绝外发截图".into());
+    }
+    Ok(())
+}
+
+/// 校验图片确为真实 PNG/JPEG 位图字节（拒绝外链 URL、SVG、脚本或非 base64 内容）。
+fn validate_vision_images(images: &[String]) -> Result<(), String> {
+    if images.len() > MAX_VISION_IMAGES_PER_CALL {
+        return Err(format!("单次视觉审查图片最多 {MAX_VISION_IMAGES_PER_CALL} 张"));
+    }
+    use base64::Engine;
+    for img in images {
+        if img.len() > MAX_VISION_IMAGE_BYTES * 2 {
+            return Err("单张截图体积超限".into());
+        }
+        let (mime, encoded) = img
+            .split_once(',')
+            .ok_or_else(|| "截图必须是带 MIME 前缀的 base64 dataURL".to_string())?;
+        let expected_magic: &[u8] = match mime {
+            "data:image/png;base64" => b"\x89PNG",
+            "data:image/jpeg;base64" => b"\xff\xd8\xff",
+            _ => return Err("截图只允许 PNG 或 JPEG（拒绝 SVG/HTML/外链）".into()),
+        };
+        if !encoded.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/' || b == b'=') {
+            return Err("截图 base64 含非法字符".into());
+        }
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(encoded.as_bytes())
+            .map_err(|_| "截图 base64 解码失败".to_string())?;
+        if bytes.len() > MAX_VISION_IMAGE_BYTES || !bytes.starts_with(expected_magic) {
+            return Err("截图解码后不是有效的 PNG/JPEG 或超过大小上限".into());
+        }
+    }
+    Ok(())
+}
+
+fn completion_user_content(prompt: &str, images: &[String], anthropic: bool) -> Value {
+    if images.is_empty() {
+        return Value::String(prompt.to_string());
+    }
+    if anthropic {
+        let mut blocks = vec![json!({ "type": "text", "text": prompt })];
+        for img in images {
+            let (mime, data) = img.split_once(',').unwrap_or(("", ""));
+            let media_type = if mime.starts_with("data:image/jpeg") { "image/jpeg" } else { "image/png" };
+            blocks.push(json!({
+                "type": "image",
+                "source": { "type": "base64", "media_type": media_type, "data": data }
+            }));
+        }
+        Value::Array(blocks)
+    } else {
+        let mut parts = vec![json!({ "type": "text", "text": prompt })];
+        for img in images {
+            parts.push(json!({ "type": "image_url", "image_url": { "url": img } }));
+        }
+        Value::Array(parts)
+    }
+}
+
+fn completion_request_body(
+    model: &str,
+    max_tokens: u64,
+    temperature: f64,
+    system: &str,
+    prompt: &str,
+    images: &[String],
+    anthropic: bool,
+) -> Value {
+    let user_content = completion_user_content(prompt, images, anthropic);
+    if anthropic {
+        json!({
+            "model": model,
+            "max_tokens": max_tokens,
+            "temperature": temperature,
+            "system": system,
+            "messages": [{ "role": "user", "content": user_content }],
+        })
+    } else {
+        json!({
+            "model": model,
+            "max_tokens": max_tokens,
+            "temperature": temperature,
+            "messages": [
+                { "role": "system", "content": system },
+                { "role": "user", "content": user_content },
+            ],
+        })
+    }
+}
+
 /// 一次性补全（非流式）。用于 Office 生成 DeckSpec / 大纲等「要一段结构化文本」
-/// 的场景；失败时返回可展示的错误，调用方负责回退本地模板。
+/// 或经显式授权的视觉模型截图审查；失败时返回可展示的错误，调用方负责回退本地模板。
 #[tauri::command]
 pub async fn lightr_agent_complete(
     system: String,
     prompt: String,
     max_tokens: Option<u64>,
     temperature: Option<f64>,
+    images: Option<Vec<String>>,
+    allow_images: Option<bool>,
 ) -> Result<LightrCompletion, String> {
     let settings = read_settings();
     if !settings.is_configured() {
         return Err("尚未配置 Lightr Agent：请先在设置里选择模型".to_string());
+    }
+    let images = images.unwrap_or_default();
+    if !images.is_empty() {
+        vision_images_allowed(&settings, allow_images)?;
+        validate_vision_images(&images)?;
     }
     let provider = settings.provider.trim().to_string();
     let model = settings.model.trim().to_string();
@@ -1088,25 +1199,9 @@ pub async fn lightr_agent_complete(
     let max_tokens = max_tokens.unwrap_or(2048).clamp(64, 32_000);
     let temperature = temperature.unwrap_or(0.4);
 
-    let body = if anthropic {
-        json!({
-            "model": model,
-            "max_tokens": max_tokens,
-            "temperature": temperature,
-            "system": system,
-            "messages": [{ "role": "user", "content": prompt }],
-        })
-    } else {
-        json!({
-            "model": model,
-            "max_tokens": max_tokens,
-            "temperature": temperature,
-            "messages": [
-                { "role": "system", "content": system },
-                { "role": "user", "content": prompt },
-            ],
-        })
-    };
+    let body = completion_request_body(
+        &model, max_tokens, temperature, &system, &prompt, &images, anthropic,
+    );
 
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(120))
@@ -1164,6 +1259,65 @@ mod tests {
                 ))
             })
             .collect()
+    }
+
+    #[test]
+    fn vision_review_images_gate_requires_consent_and_explicit_vision_model() {
+        let mut settings = LightrAgentSettings {
+            provider: "openai".into(),
+            model: "custom-vl".into(),
+            models: vec![LightrModelSettings {
+                id: "custom-vl".into(),
+                supports_vision: Some(true),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        // 未显式 allowImages=true → 拒绝
+        assert!(vision_images_allowed(&settings, None).is_err());
+        assert!(vision_images_allowed(&settings, Some(false)).is_err());
+        assert!(vision_images_allowed(&settings, Some(true)).is_ok());
+
+        // 模型未勾选「支持图片」→ 即使 allowImages=true 也拒绝外发截图
+        settings.models[0].supports_vision = Some(false);
+        assert!(vision_images_allowed(&settings, Some(true)).is_err());
+        settings.models[0].supports_vision = None;
+        assert!(vision_images_allowed(&settings, Some(true)).is_err());
+        // 未登记模型 → 同样拒绝
+        settings.models.clear();
+        assert!(vision_images_allowed(&settings, Some(true)).is_err());
+    }
+
+    #[test]
+    fn vision_review_validates_bitmap_magic_and_builds_provider_blocks() {
+        use base64::Engine;
+        // 1×1 PNG 头（仅测试魔数与解码路径）
+        let png_b64 = base64::engine::general_purpose::STANDARD.encode(b"\x89PNG\r\n\x1a\n0000");
+        let jpg_b64 = base64::engine::general_purpose::STANDARD.encode(b"\xff\xd8\xff\xe0000");
+        let png_url = format!("data:image/png;base64,{png_b64}");
+        let jpg_url = format!("data:image/jpeg;base64,{jpg_b64}");
+        assert!(validate_vision_images(&[png_url.clone(), jpg_url.clone()]).is_ok());
+        assert!(validate_vision_images(&["https://evil.test/a.png".into()]).is_err());
+        assert!(validate_vision_images(&["data:image/svg+xml;base64,PHN2Zz4=".into()]).is_err());
+        // 声称 PNG 但魔数不符（伪造位图）拒绝
+        let fake_png = base64::engine::general_purpose::STANDARD.encode(b"not-a-png-at-all");
+        assert!(validate_vision_images(&[format!("data:image/png;base64,{fake_png}")]).is_err());
+        // 超限数量拒绝
+        assert!(validate_vision_images(&vec![png_url.clone(); 9]).is_err());
+
+        // 无图片时保持旧字符串 content 形状不变
+        let plain = completion_request_body("m", 100, 0.3, "sys", "hello", &[], false);
+        assert_eq!(plain["messages"][1]["content"], json!("hello"));
+
+        let openai = completion_request_body("m", 100, 0.3, "sys", "看截图", std::slice::from_ref(&png_url), false);
+        assert_eq!(openai["messages"][1]["content"][0]["type"], "text");
+        assert_eq!(openai["messages"][1]["content"][1]["image_url"]["url"], json!(png_url));
+
+        let anth = completion_request_body("m", 100, 0.3, "sys", "看截图", std::slice::from_ref(&jpg_url), true);
+        let block = &anth["messages"][0]["content"][1];
+        assert_eq!(block["type"], "image");
+        assert_eq!(block["source"]["media_type"], "image/jpeg");
+        assert_eq!(block["source"]["data"], json!(jpg_b64));
     }
 
     #[test]

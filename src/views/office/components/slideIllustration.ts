@@ -141,20 +141,48 @@ export async function illustrateSlide(spec: DeckSpec, index: number): Promise<st
   return canvas.toDataURL('image/png')
 }
 
-/** 裁切外部图片到版位比例，不把远程 URL 或外部 SVG 交给图片解码器。 */
-export async function fitSlideImage(src: string, item: SlideSpec): Promise<string> {
+/**
+ * 裁切图片到版位比例，不把远程 URL 或外部 SVG 交给图片解码器。
+ * 传入 targetLogical（与模板画框逻辑宽高一致）时输出整数 2*width × 2*height 画布，
+ * 使 naturalWidth/naturalHeight 与画框 width/height 浮点严格相等。
+ */
+export async function fitSlideImage(
+  src: string,
+  item: SlideSpec,
+  targetLogical?: { width: number; height: number },
+  cropMode: 'cover' | 'contain' = 'cover',
+): Promise<string> {
   if (!/^data:image\/(?:jpeg|png|webp|gif|bmp);base64,/i.test(src)) throw new Error('不支持的配图格式')
   const image = new Image()
   image.src = src
   await image.decode()
+  const canvas = document.createElement('canvas')
+  const ctx = canvas.getContext('2d')
+  if (!ctx) throw new Error('无法裁切图片')
+  if (targetLogical && targetLogical.width > 0 && targetLogical.height > 0) {
+    canvas.width = Math.round(targetLogical.width * 2)
+    canvas.height = Math.round(targetLogical.height * 2)
+    if (cropMode === 'contain') {
+      ctx.fillStyle = '#ffffff'
+      ctx.fillRect(0, 0, canvas.width, canvas.height)
+      const scale = Math.min(canvas.width / image.naturalWidth, canvas.height / image.naturalHeight)
+      const dw = image.naturalWidth * scale
+      const dh = image.naturalHeight * scale
+      ctx.drawImage(image, (canvas.width - dw) / 2, (canvas.height - dh) / 2, dw, dh)
+      return canvas.toDataURL('image/png')
+    }
+    const ratio = canvas.width / canvas.height
+    const width = Math.min(image.naturalWidth, image.naturalHeight * ratio)
+    const height = width / ratio
+    ctx.drawImage(image, (image.naturalWidth - width) / 2, (image.naturalHeight - height) / 2,
+      width, height, 0, 0, canvas.width, canvas.height)
+    return canvas.toDataURL('image/jpeg', 0.86)
+  }
   const ratio = isPortrait(item) ? .8 : 1
   const width = Math.min(image.naturalWidth, image.naturalHeight * ratio)
   const height = width / ratio
-  const canvas = document.createElement('canvas')
   canvas.width = Math.min(800, Math.round(width))
   canvas.height = Math.round(canvas.width / ratio)
-  const ctx = canvas.getContext('2d')
-  if (!ctx) throw new Error('无法裁切图片')
   ctx.fillStyle = '#ffffff'
   ctx.fillRect(0, 0, canvas.width, canvas.height)
   ctx.drawImage(image, (image.naturalWidth - width) / 2, (image.naturalHeight - height) / 2,

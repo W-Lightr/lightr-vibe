@@ -233,6 +233,7 @@ fn classify(wire_kind: &str) -> Option<(CompanionKind, Dispatch)> {
         | "office_apply_ops"
         | "slide_get"
         | "slide_apply_ops"
+        | "slide_apply_pages"
         | "sheet_get_values"
         | "sheet_apply_cells" => Some((CompanionKind::Office, Dispatch::Office)),
         _ => None,
@@ -550,6 +551,14 @@ mod tests {
             Ok(Dispatch::Office)
         );
         let knowledge = token_in(&map, "c1", CompanionKind::Knowledge).unwrap();
+        assert_eq!(
+            authorize(&map, "c1", "slide_apply_pages", &office),
+            Ok(Dispatch::Office)
+        );
+        assert_eq!(
+            authorize(&map, "c1", "slide_apply_pages", &knowledge),
+            Err(Rejection::Unauthorized)
+        );
         assert_eq!(
             authorize(&map, "c1", "office_get_document", &knowledge),
             Err(Rejection::Unauthorized)

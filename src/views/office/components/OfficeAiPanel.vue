@@ -32,7 +32,10 @@ import SlideMediaPicker from './SlideMediaPicker.vue'
 import { useSlideImageEdit } from './useSlideImageEdit'
 import type { EditImage } from './slideVisualPlan'
 import SlideCreationCard from './SlideCreationCard.vue'
-import { useSlideCreation, type CommitPage } from './useSlideCreation'
+import { useSlideCreation, type CommitPage, type SlideCreationHooks } from './useSlideCreation'
+import { revertSlideFallback } from './slideSvg.ts'
+import type { SlidePage } from '../../../types/office'
+import type { SlideFallbackRecord } from '../../../types/office'
 
 const props = defineProps<{
   resourceId: string
@@ -44,6 +47,7 @@ const props = defineProps<{
   editImage?: EditImage
   hasContent?: boolean
   undoPages?: () => Promise<void>
+  slideDeckHooks?: SlideCreationHooks
 }>()
 const mode = props.mode ?? 'doc'
 const side = props.side ?? 'right'
@@ -67,8 +71,41 @@ const {
 } = useOfficeAgent(props.resourceId, mode)
 const {
   state: creation, setMedia, say, visible: creationVisible, active: creatingDeck, busy: creating, error: creationError,
-  samples, live, submit: submitCreation, action: creationAction,
-} = useSlideCreation(props.resourceId, messages, props.commitPage)
+  samples, live, lastReview, submit: submitCreation, action: creationAction,
+} = useSlideCreation(props.resourceId, messages, props.commitPage, props.slideDeckHooks ?? {})
+
+/** 文稿上仍然存在的局部降级层（光栅化/近似/旧版式回退），在卡片中可见并可一键回退移除。 */
+const visibleFallbacks = computed(() => {
+  const pages = props.slideDeckHooks?.getSlides?.() ?? []
+  const items: { pageId: string; pageNumber: number; record: SlideFallbackRecord }[] = []
+  pages.forEach((page: SlidePage, idx: number) => {
+    for (const record of page.design?.fallbacks ?? []) {
+      items.push({ pageId: page.id, pageNumber: idx + 1, record })
+    }
+  })
+  return items.slice(0, 12)
+})
+
+async function revertFallback(pageId: string, fallbackId: string): Promise<void> {
+  const pages = props.slideDeckHooks?.getSlides?.() ?? []
+  const idx = pages.findIndex(p => p.id === pageId)
+  if (idx < 0 || !props.commitPage || busy.value) return
+  const current = pages[idx]
+  const next = revertSlideFallback(current, fallbackId)
+  try {
+    await props.commitPage(next, idx, `revert-${fallbackId}`, current, creation.design?.style.theme, {
+      mode: 'replace',
+      operationId: `revert-fallback-${fallbackId}-${Date.now().toString(36)}`,
+      targetIndex: idx,
+      beforeId: idx > 0 ? pages[idx - 1]?.id ?? null : null,
+      afterId: idx + 1 < pages.length ? pages[idx + 1]?.id ?? null : null,
+      expectedPage: current,
+    })
+    toast.success(`已回退第 ${idx + 1} 页的局部降级层（可撤销）`)
+  } catch (cause) {
+    toast.warning(`回退未完成：${cause instanceof Error ? cause.message : String(cause)}`)
+  }
+}
 const {
   request: imageEdit, options: imageOptions, loading: editingImage, failure: imageFailure,
   propose: proposeImage, apply: applyImage, cancel: cancelImage,
@@ -328,11 +365,13 @@ async function submitPrompt(resume: boolean): Promise<void> {
         }
         return
       }
-      if (!creatingDeck.value && proposeImage(text)) return
+      // 先走统一创作意图路由（续写/插页/重设计/新建/审查），避免“插入一页配图页”被单图卡片截获；
+      // 纯单图增删改 submitCreation 返回 false，再进入单图确认卡片。
       if (await submitCreation(text, sources.value, !!props.hasContent)) {
         sources.value = []
         return
       }
+      if (!creatingDeck.value && proposeImage(text)) return
     } catch (error) {
       prompt.value = text
       toast.error(String(error))
@@ -448,6 +487,21 @@ async function runSlideAction(instruction: string) {
     focusPrompt()
     toast.info('请先完成或退出当前创作，再编辑画布。')
     return
+  }
+  // 功能区按钮同样接入统一创作入口（如 AI 美化 → 局部重设计），未命中创作意图时再走普通 ACP。
+  if (canEdit.value) {
+    preparing.value = true
+    try {
+      if (await submitCreation(instruction, sources.value, !!props.hasContent)) {
+        sources.value = []
+        return
+      }
+    } catch (error) {
+      toast.error(String(error))
+      return
+    } finally {
+      preparing.value = false
+    }
   }
   return runPanelAction(instruction)
 }
@@ -763,6 +817,10 @@ watch(
         :note="creation.note"
         :samples="samples"
         :error="creationError"
+        :design="creation.design"
+        :review-report="creation.reviewReport ?? lastReview"
+        :fallbacks="visibleFallbacks"
+        @revert-fallback="revertFallback"
         @action="creationAction"
       />
 

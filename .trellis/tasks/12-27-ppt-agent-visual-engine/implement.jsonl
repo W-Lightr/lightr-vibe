@@ -1,0 +1,3 @@
+{"file":".trellis/tasks/12-27-ppt-agent-visual-engine/research/baseline.md","reason":"Verify actual ppt-master assets, provenance and baseline behavior"}
+{"file":".trellis/spec/frontend/state-management.md","reason":"Review state-management for multi-turn deck design and scoped page commits"}
+{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"Review tauri-bridge for multi-turn deck design and scoped page commits"}

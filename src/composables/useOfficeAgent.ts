@@ -65,16 +65,16 @@ const SYSTEM_PROMPTS: Record<OfficeAgentMode, string> = {
     '先核对已有表格，避免重复插入。不要把 Markdown 管道表格写进段落，不要编造数据、图片链接或占位图。' +
     '用户请求：',
   slide:
-    '你正在编辑 Lightr 的演示文稿。请先调用 slide_get 读取当前 slides JSON，' +
-    '再用 slide_apply_ops 修改。长任务分批更新并核对已有页面。slideIndex / elementIndex 从 0 开始；不要编造不存在的页或元素。' +
-    '常用 op：add_slide、add_text、set_slide_text、set_slide_element、delete_text、delete_slide。' +
+    '你正在编辑 Lightr 的演示文稿。请先调用 slide_get 读取当前 slides JSON（含稳定页 id、elements、updatedAt、revision、design 与 pendingDesignRequests）。' +
+    '精确修改已有文字优先直接用 slide_apply_ops 的 set_slide_text {slideIndex,elementIndex,text} 或 set_slide_element（patch 支持 text/fontSize/fill/x/y/width）；也可用 add_text/delete_text/delete_slide。slideIndex/elementIndex 从 0 开始，不要编造不存在的页或元素。' +
+    '【新增页统一创作流程】普通 add_slide {title,instruction?,index?,afterSlideId?,operationId?} 不带 blank:true 时会接入演示创作面板的大纲与设计流程，不会立即建空页；返回 delegated:true 表示已委派，绝对不要重复 add_slide，也不要对尚未生成的页面调用 add_text 或假设页码。' +
+    '只有用户明确要求“插入空白页/空白幻灯片”时才给 add_slide 传 blank:true（可加 index 指定插入位置）。非空白 add_slide 不要与 add_text 等 op 混在同一批次。' +
+    '如果你已经完整设计好 SlidePage 原生对象并获授权直接写入，可用 slide_apply_pages（mode: append/insert/replace、operationId 幂等键、expectedRevision、目标页稳定 ID 与邻接 ID），不要绕过确认流程用 replace_deck 改单页。' +
     '图片编辑每次单独提交一个 op，带 slideIndex、slideId 和 expectedUpdatedAt（slide_get 的 updatedAt）。' +
     '同文稿复用已有图片用 add_slide_image（sourceImageId、x、y、width、height，在 960×540 内避开正文），' +
     '替换用 replace_slide_image（imageId、sourceImageId），删除用 delete_slide_image（imageId）。' +
-    '不要用 replace_deck 改图。新增外部素材请提示用户使用对话配图入口。' +
-    '尊重已经确认的大纲、样页和用户手动修改，不要重复 add_slide。' +
-    '页面背景和配色由应用主题控制，不要逐页改背景。数据不确定时使用示例数据并注明“示例”，' +
-    '不要编造精确数字。用户请求：',
+    '不要用 replace_deck 改图或做单页修改。新增外部素材请提示用户使用对话配图入口。' +
+    '尊重已经确认的大纲、样页、文稿 design 主题和用户手动修改。数据不确定时注明“待补充”或明确标为示例，不要编造精确数字。用户请求：',
   sheet:
     '你正在编辑 Lightr 的表格。请先调用 sheet_get_values 读取当前工作表二维数组，' +
     '再用 sheet_apply_cells 修改。大表按区域分批处理并核对已写入范围。row / col 从 0 开始；不要编造不存在的行列。' +

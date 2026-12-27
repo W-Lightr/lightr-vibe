@@ -11,6 +11,8 @@ export interface SlideTheme {
   /** AI Style JSON 指定的标题/正文字体（单家族名，渲染时转成字体栈） */
   titleFont?: string
   bodyFont?: string
+  /** 关联的 ppt-master 风格规范 id（方法/版式节奏默认；颜色仍由本主题皮肤决定） */
+  styleId?: string
 }
 
 export const SLIDE_THEMES: SlideTheme[] = [

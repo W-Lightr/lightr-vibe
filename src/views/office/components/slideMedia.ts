@@ -10,6 +10,8 @@ export interface MediaOptions {
   web: boolean
   generate: boolean
   density: 'low' | 'medium' | 'high'
+  /** 用户显式允许视觉模型截图复核（外发截图仍需模型 supportsVision=true 并经服务端核验）；默认 false */
+  visionReview?: boolean
 }
 
 export interface SlideMedia {

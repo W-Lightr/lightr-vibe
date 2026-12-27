@@ -93,6 +93,7 @@ fn handle_line(message: &serde_json::Value, args: &Args) -> Option<serde_json::V
                     | "office_apply_ops"
                     | "slide_get"
                     | "slide_apply_ops"
+                    | "slide_apply_pages"
                     | "sheet_get_values"
                     | "sheet_apply_cells"
             ) {
@@ -250,12 +251,12 @@ fn tool_defs() -> Vec<serde_json::Value> {
         }),
         serde_json::json!({
             "name": "slide_get",
-            "description": "Read the current slide deck JSON: { deckId, slides: [{ id, title, elements: [{ id, x, y, width, text, fontSize, fill }] }], activeSlideId }. Call this before editing so you know slideIndex and elementIndex.",
+            "description": "Read the current slide deck JSON: { deckId, slides: [{ id, title, elements, design? }], activeSlideId, updatedAt, revision, design?, pendingDesignRequests? }. Call this before editing so you know slideIndex, stable slide id, elementIndex, revision and updatedAt.",
             "inputSchema": { "type": "object", "properties": {} }
         }),
         serde_json::json!({
             "name": "slide_apply_ops",
-            "description": "Apply structured edit operations to the current slide deck. Use slideIndex/elementIndex from slide_get (0-based). Ops: set_active_slide {index}, set_slide_text {slideIndex,elementIndex,text}, set_slide_element {slideIndex,elementIndex,patch:{text?,fontSize?,fill?,x?,y?,width?}}, add_text {slideIndex,text,x?,y?,width?,fontSize?,fill?}, delete_text {slideIndex,elementIndex}, add_slide {title?}, delete_slide {slideIndex}, replace_deck {slides,activeSlideId?}. Image ops require a single op per call with slideIndex, slideId, expectedUpdatedAt from slide_get.updatedAt. Only reuse sourceImageId from the same deck. add_slide_image {sourceImageId,x,y,width,height} fits into a box on a 960x540 canvas, replace_slide_image {imageId,sourceImageId}, delete_slide_image {imageId}. Never use replace_deck for image edits. Returns the updated deck JSON.",
+            "description": "Apply structured edit operations to the current slide deck. Use slideIndex/elementIndex from slide_get (0-based). Ops: set_active_slide {index}, set_slide_text {slideIndex,elementIndex,text}, set_slide_element {slideIndex,elementIndex,patch:{text?,fontSize?,fill?,x?,y?,width?}}, add_text {slideIndex,text,x?,y?,width?,fontSize?,fill?}, delete_text {slideIndex,elementIndex}, add_slide {title?,instruction?,index?,operationId?}, delete_slide {slideIndex}, replace_deck {slides,activeSlideId?}. add_slide WITHOUT blank:true delegates to the visual creation outline flow (does NOT create a page immediately; returns delegated:true with status awaiting_outline_confirmation — never repeat add_slide or add_text for those uncreated pages). Pass blank:true ONLY when the user explicitly asks for a blank slide. Do not mix non-blank add_slide with other ops. Precise text edits use set_slide_text/set_slide_element directly. Image ops require a single op per call with slideIndex, slideId, expectedUpdatedAt from slide_get.updatedAt. Only reuse sourceImageId from the same deck. add_slide_image {sourceImageId,x,y,width,height} fits into a box on a 960x540 canvas, replace_slide_image {imageId,sourceImageId}, delete_slide_image {imageId}. Never use replace_deck for image or single-page edits. Returns updated deck JSON or delegation status.",
             "inputSchema": {
                 "type": "object",
                 "required": ["ops"],
@@ -277,6 +278,11 @@ fn tool_defs() -> Vec<serde_json::Value> {
                                 "elementIndex": { "type": "integer", "minimum": 0 },
                                 "text": { "type": "string" },
                                 "title": { "type": "string" },
+                                "instruction": { "type": "string", "description": "add_slide: what the new page should communicate (passed to creation outline planner)." },
+                                "operationId": { "type": "string", "description": "Stable idempotency key for retries (full UUID recommended)." },
+                                "blank": { "type": "boolean", "description": "Set true ONLY when the user explicitly requests an empty blank slide." },
+                                "explicitBlank": { "type": "boolean" },
+                                "afterSlideId": { "type": "string", "description": "add_slide: optional anchor page ID after which the new page should be inserted." },
                                 "x": { "type": "number" },
                                 "y": { "type": "number" },
                                 "width": { "type": "number" },
@@ -288,6 +294,25 @@ fn tool_defs() -> Vec<serde_json::Value> {
                             }
                         }
                     }
+                }
+            }
+        }),
+        serde_json::json!({
+            "name": "slide_apply_pages",
+            "description": "Atomically append, insert or replace fully-authored slide pages with operationId idempotency, expectedRevision version check, stable neighbor IDs and conflict-preserving undo. Modes: append {mode:'append',pages,operationId,expectedRevision?,beforeSlideId?}, insert {mode:'insert',pages:[onePage],operationId,beforeSlideId?:string|null,afterSlideId?:string|null} (beforeSlideId=null means start of deck; explicit null boundary is checked), replace {mode:'replace',pages:[pageWithSameIdAsTarget],targetSlideId,operationId,expectedPage?}. Non-target pages and manual edits on them are preserved. Prefer delegating new-page creation via slide_apply_ops add_slide so the panel plans visual design.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["mode", "operationId", "pages"],
+                "properties": {
+                    "mode": { "type": "string", "enum": ["append", "insert", "replace"] },
+                    "operationId": { "type": "string", "minLength": 1, "maxLength": 128 },
+                    "pages": { "type": "array", "minItems": 1, "maxItems": 20, "items": { "type": "object" } },
+                    "targetSlideId": { "type": "string" },
+                    "beforeSlideId": { "type": ["string", "null"] },
+                    "afterSlideId": { "type": ["string", "null"] },
+                    "expectedRevision": { "type": "integer", "minimum": 0 },
+                    "expectedPage": { "type": "object" },
+                    "activate": { "type": "boolean" }
                 }
             }
         }),

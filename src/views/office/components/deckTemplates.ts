@@ -1,7 +1,7 @@
 // 本地版式模板：问卷 → DeckSpec → SlidePage 骨架。
 // 先用形状/文字/主题色做出接近 GenOffice 的结构，Agent 再基于骨架补全内容；
 // 没有图片时不放占位图，只留「配图 / 图表区」卡片。
-import { createId } from '../../../utils/id'
+import { createId } from '../../../utils/id.ts'
 import type {
   SlideChartElement,
   SlideImageElement,
@@ -11,8 +11,8 @@ import type {
   SlideTableElement,
   SlideTextElement,
 } from '../../../types/office'
-import type { SlideTheme } from './slideTheme'
-import { slideFontStack } from './slideTheme'
+import type { SlideTheme } from './slideTheme.ts'
+import { slideFontStack } from './slideTheme.ts'
 
 export interface DeckBrief {
   topic: string
@@ -108,6 +108,8 @@ export interface SlideSpec {
 
 export interface DeckSpec extends DeckBrief {
   pages: SlideSpec[]
+  /** ppt-master 风格规范 id（如 consulting-decision）；旧大纲可缺省 */
+  styleId?: string
 }
 
 const AGENDA_TITLES = ['项目概况', '目标与进展', '关键里程碑', '数据与增长', '风险与下一步']

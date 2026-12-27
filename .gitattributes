@@ -11,3 +11,6 @@
 # esbuild 生成物必须逐字节匹配（browser-agent/build.mjs --check）。
 # 强制 LF 存储与检出，避免 Windows 的 CRLF 让 Linux CI 校验失败。
 src-tauri/src/browser/js/agent.bundle.js text eol=lf
+
+# Vendored ppt-master assets are byte-for-byte upstream copies; never convert line endings.
+src/assets/ppt-master/** -text

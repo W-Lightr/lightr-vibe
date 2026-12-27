@@ -95,6 +95,8 @@ export interface SlideImageElement {
   height: number
   /** 0..1，缺省 1 */
   opacity?: number
+  /** 裁切策略：默认 cover；contain 对应 ppt-master 的 no-crop 完整展示 */
+  fit?: 'cover' | 'contain'
 }
 
 /** 幻灯片形状：矩形 / 圆角矩形 / 椭圆 / 直线 */
@@ -185,6 +187,45 @@ export interface SlideSmartArtElement {
   fontSize?: number
 }
 
+/** 模板与设计规范出处，随页面与文稿设计状态持久化，便于离线追溯版本 */
+export interface TemplateProvenance {
+  source: 'ppt-master' | 'inferred' | 'legacy'
+  styleId: string
+  repository: string
+  version: string
+  commit: string
+  shortCommit: string
+  license: string
+  licensePath: string
+}
+
+/** 局部降级记录：保留原因与原始片段，界面可见且可回退 */
+export interface SlideFallbackRecord {
+  id: string
+  kind: 'raster' | 'native-approx' | 'legacy-template' | 'local-illustration'
+  reason: string
+  x: number
+  y: number
+  width: number
+  height: number
+  /** 降级元素的受限 SVG 片段（不含脚本/外链），用于回退或重试 */
+  sourceSvg?: string
+  /** 回退时可恢复或移除的元素 ID */
+  replaceAssetIds: string[]
+}
+
+/** 页面级创作元数据：随 SlidePage JSON 在草稿与 Rust 快照中原样往返 */
+export interface SlidePageDesignMeta {
+  layoutRef: string
+  layoutFamily: string
+  styleId: string
+  provenance: TemplateProvenance
+  templateSha256?: string
+  svgSource: 'ppt-master-template' | 'agent-svg' | 'composed-svg' | 'legacy'
+  fallbacks: SlideFallbackRecord[]
+  visualSummary?: string
+}
+
 /** 单页幻灯片 */
 export interface SlidePage {
   id: string
@@ -206,6 +247,8 @@ export interface SlidePage {
   notes?: string
   /** 页面背景色；旧快照没有时白色 */
   background?: string
+  /** 视觉来源、模板版本与降级记录（旧页面可缺省） */
+  design?: SlidePageDesignMeta
 }
 
 /** 幻灯片 deck 快照：前端与 Lightr Agent 共享 */
@@ -214,6 +257,10 @@ export interface SlideDeckSnapshot {
   slides: SlidePage[]
   activeSlideId: string
   updatedAt: number
+  /** 服务端单调递增内容版本（旧快照可缺省为 0） */
+  revision?: number
+  /** 文稿级已确认设计规范（主题、模板版本、素材偏好、限制） */
+  design?: unknown
 }
 
 /** 活动工作表快照：values 为二维数组，行列从 0 开始 */

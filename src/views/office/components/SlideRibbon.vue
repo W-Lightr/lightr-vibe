@@ -318,9 +318,9 @@ onBeforeUnmount(() => {
             </button>
             <button
               class="big"
-              title="统一字体、配色和版式"
+              title="按文稿主题重设当前页版式（保留原有内容与数据）"
               @mousedown.prevent
-              @click="emit('ai-request', '美化当前演示文稿：统一字体/字号/配色，调整每页文字层级与间距，让版式更专业。')"
+              @click="emit('ai-request', '美化当前页版式：沿用文稿已确认主题统一字体、配色与层级，保留原有观点与数据。')"
             >
               <span class="big-icon"><WandSparkles class="h-6 w-6" /></span>
               <span class="big-label">AI 美化</span>

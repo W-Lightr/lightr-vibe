@@ -14,10 +14,15 @@ import { ChevronLeft, ChevronRight, Play, Plus, StickyNote, Trash2 } from 'lucid
 import pptxgen from 'pptxgenjs'
 import { createId } from '../../../utils/id'
 import {
+  activateSlideDeck,
+  commitSlidePages,
+  getSlideDeck,
   onSlideDeckUpdated,
   registerSlideDeck,
+  saveSlideDesign,
   undoSlideDeck,
   updateSlideDeck,
+  type SlidePagesRequestPayload,
 } from '../../../services/officeService'
 import { saveBlob } from '../../../services/fileSave'
 import type { ImportedSlides } from '../../../services/officeSlideImport'
@@ -42,6 +47,8 @@ import { smartartLayout } from './smartartModel'
 import { layerOrderOf, orderedAssets, type SlideAsset } from './slideAssets'
 import { measureTextHeight } from './slideQc'
 import type { EditImage, ImageRequest } from './slideVisualPlan'
+import type { CommitPageMeta, DeckDesignState } from '../../../types/slideDesign'
+import type { SlideCreationHooks } from './useSlideCreation'
 import type { SlideTheme } from './slideTheme'
 import { slideFontFace, slideFontStack } from './slideTheme'
 
@@ -59,6 +66,7 @@ interface SlideDeckDraft {
   activeSlideId: string
   updatedAt: number
   theme?: SlideTheme | null
+  design?: DeckDesignState | null
   generation?: { runId: string; pageIds: string[] }
 }
 
@@ -103,6 +111,7 @@ function persistDeckDraft(nextSlides: SlidePage[], nextActiveId: string, backupI
         activeSlideId: nextActiveId,
         updatedAt: Date.now(),
         theme: deckTheme.value,
+        design: designState.value,
         generation: backupId ? undefined : generation,
       } satisfies SlideDeckDraft),
     )
@@ -111,6 +120,12 @@ function persistDeckDraft(nextSlides: SlidePage[], nextActiveId: string, backupI
     return false
   }
 }
+
+const designState = ref<DeckDesignState | null>(null)
+/** 服务端单调版本与最近一次已知的服务端页面 JSON（用于判断本地是否有未同步手工修改）。 */
+let currentRevision = 0
+let lastServerSlidesJson = ''
+let deferredRemoteTimer: ReturnType<typeof setTimeout> | null = null
 
 const toast = useMessage()
 const exporting = ref(false)
@@ -244,7 +259,8 @@ if (restoredDeck) {
   stripScaffoldTexts(restoredDeck.slides)
   slides.value = restoredDeck.slides
   activeSlideId.value = restoredDeck.activeSlideId
-  deckTheme.value = restoredDeck.theme ?? null
+  designState.value = restoredDeck.design ?? null
+  deckTheme.value = designState.value?.style.theme ?? restoredDeck.theme ?? null
 }
 if (props.initialImport?.slides.length) {
   slides.value = props.initialImport.slides
@@ -609,22 +625,35 @@ function imageConfig(image: SlideImageElement): Record<string, unknown> {
   void imageVersion.value
   const cached = imageCache.get(image.src)
   let crop: Record<string, number> | undefined
+  let x = image.x
+  let y = image.y
+  let width = image.width
+  let height = image.height
   if (cached && cached.naturalWidth > 0 && cached.naturalHeight > 0) {
-    const cover = Math.max(image.width / cached.naturalWidth, image.height / cached.naturalHeight)
-    const cropWidth = image.width / cover
-    const cropHeight = image.height / cover
-    crop = {
-      x: (cached.naturalWidth - cropWidth) / 2,
-      y: (cached.naturalHeight - cropHeight) / 2,
-      width: cropWidth,
-      height: cropHeight,
+    if (image.fit === 'contain') {
+      // no-crop 完整展示：不裁像素，按原比例等比缩进画框居中
+      const s = Math.min(image.width / cached.naturalWidth, image.height / cached.naturalHeight)
+      width = cached.naturalWidth * s
+      height = cached.naturalHeight * s
+      x = image.x + (image.width - width) / 2
+      y = image.y + (image.height - height) / 2
+    } else {
+      const cover = Math.max(image.width / cached.naturalWidth, image.height / cached.naturalHeight)
+      const cropWidth = image.width / cover
+      const cropHeight = image.height / cover
+      crop = {
+        x: (cached.naturalWidth - cropWidth) / 2,
+        y: (cached.naturalHeight - cropHeight) / 2,
+        width: cropWidth,
+        height: cropHeight,
+      }
     }
   }
   return {
-    x: image.x,
-    y: image.y,
-    width: image.width,
-    height: image.height,
+    x,
+    y,
+    width,
+    height,
     image: cached,
     crop,
     opacity: image.opacity ?? 1,
@@ -718,7 +747,12 @@ defineExpose({ saveNow, hasChanges: () => props.initialImport ? !!fileBaseline &
 
 function syncDeck(): void {
   syncTimer = null
-  void updateSlideDeck(DECK_ID, slides.value, activeSlideId.value).catch(() => undefined)
+  void updateSlideDeck(DECK_ID, slides.value, activeSlideId.value).then(snap => {
+    if (snap) {
+      currentRevision = snap.revision ?? currentRevision
+      lastServerSlidesJson = JSON.stringify(snap.slides)
+    }
+  }).catch(() => undefined)
   persistDeckDraft(slides.value, activeSlideId.value)
   if (!props.initialImport) touchRecent('slide', DECK_TITLE, props.docId)
 }
@@ -732,7 +766,7 @@ function isEditingPage(): boolean {
   return !!(editingId.value || editingTableId.value || editingChartId.value || editingSmartArtId.value)
 }
 
-/** 撤销以主进程的页面为基准，必须先把防抖窗口里的手工编辑同步过去。 */
+/** 撤销以主进程的页面为基准，必须先把防抖窗口里的手工编辑同步过去；立即应用返回快照并防止覆盖目标页手工改动。 */
 async function undoPages(): Promise<void> {
   if (disposed || !props.active || isEditingPage()) throw new Error('请先完成当前编辑再撤销')
   const before = fileSnapshot()
@@ -743,37 +777,75 @@ async function undoPages(): Promise<void> {
   if (!props.initialImport && !persistDeckDraft(slides.value, activeSlideId.value)) {
     throw new Error('无法保存当前编辑，未撤销')
   }
-  await updateSlideDeck(DECK_ID, slides.value, activeSlideId.value)
+  const synced = await updateSlideDeck(DECK_ID, slides.value, activeSlideId.value)
+  if (synced) {
+    currentRevision = synced.revision ?? currentRevision
+    lastServerSlidesJson = JSON.stringify(synced.slides)
+  }
   if (disposed || !props.active || isEditingPage() || before !== fileSnapshot()) {
     throw new Error('页面已改变，请核对后重试')
   }
-  await undoSlideDeck(DECK_ID)
+  const undone = await undoSlideDeck(DECK_ID)
+  if (undone) applyRemoteDeck(undone)
+}
+
+function isDeckDesignState(value: unknown): value is DeckDesignState {
+  if (!value || typeof value !== 'object') return false
+  const v = value as Partial<DeckDesignState>
+  return Boolean(v.style && v.style.theme && typeof v.style.theme.background === 'string' && v.provenance)
+}
+
+function refreshUsedLayoutsFromPages(list: SlidePage[]): void {
+  if (!designState.value) return
+  const used = list.map(p => p.design?.layoutRef).filter((id): id is string => Boolean(id))
+  designState.value = { ...designState.value, usedCompositions: used, updatedAt: Date.now() }
 }
 
 function applyRemoteDeck(snapshot: SlideDeckSnapshot): void {
   if (snapshot.deckId !== DECK_ID) return
-  if (
-    JSON.stringify(snapshot.slides) === JSON.stringify(slides.value) &&
-    snapshot.activeSlideId === activeSlideId.value
-  ) {
+  currentRevision = Math.max(currentRevision, snapshot.revision ?? 0)
+  if (snapshot.design && isDeckDesignState(snapshot.design)) {
+    designState.value = snapshot.design
+  }
+  // 正在内联编辑文字/表格/图表时绝不覆盖未提交的手工输入，稍后重试应用远端快照。
+  if (isEditingPage()) {
+    if (deferredRemoteTimer) clearTimeout(deferredRemoteTimer)
+    deferredRemoteTimer = setTimeout(() => {
+      deferredRemoteTimer = null
+      if (!disposed && !isEditingPage()) applyRemoteDeck(snapshot)
+    }, 500)
+    return
+  }
+  const nextSlidesJson = JSON.stringify(snapshot.slides)
+  lastServerSlidesJson = nextSlidesJson
+  if (nextSlidesJson === JSON.stringify(slides.value) && snapshot.activeSlideId === activeSlideId.value) {
+    refreshUsedLayoutsFromPages(snapshot.slides)
     return
   }
   const knownIds = new Set(slides.value.map(page => page.id))
-  if (!generation || snapshot.slides.some(page => generation?.pageIds.includes(page.id))) {
-    applyThemeToRemote(snapshot.slides.filter(page => !knownIds.has(page.id)))
-  } else {
-    // 撤销第一张生成页会恢复原稿；保留原稿自身的配色。
-    generation = undefined
-    deckTheme.value = null
+  const themeToApply = designState.value?.style.theme ?? deckTheme.value
+  if (themeToApply) {
+    applyThemeToRemoteWithTheme(snapshot.slides.filter(page => !knownIds.has(page.id) && !page.design?.layoutRef), themeToApply)
   }
+  // 抑制本地深度 watcher 把远端回执再当作手工修改回写 Rust（消除 400ms 防抖回声）。
+  acknowledged = nextSlidesJson
   slides.value = snapshot.slides
-  activeSlideId.value = snapshot.activeSlideId
+  activeSlideId.value = snapshot.slides.some(p => p.id === snapshot.activeSlideId)
+    ? snapshot.activeSlideId
+    : (snapshot.slides[0]?.id ?? '')
   selectedId.value = null
   selectedImageId.value = null
   selectedShapeId.value = null
+  selectedTableId.value = null
+  selectedChartId.value = null
+  selectedSmartArtId.value = null
   editingId.value = null
+  editingTableId.value = null
+  editingChartId.value = null
+  editingSmartArtId.value = null
   ensureSlideImages(snapshot.slides)
-  persistDeckDraft(snapshot.slides, snapshot.activeSlideId)
+  refreshUsedLayoutsFromPages(snapshot.slides)
+  persistDeckDraft(snapshot.slides, activeSlideId.value)
   if (!props.initialImport) touchRecent('slide', DECK_TITLE, props.docId)
 }
 
@@ -792,14 +864,31 @@ watch([activeSlideId, () => slides.value.length], async () => {
 })
 
 onMounted(async () => {
-  await registerSlideDeck(DECK_ID, slides.value, activeSlideId.value).catch(() => undefined)
-  if (disposed) return
-  if (!props.initialImport) touchRecent('slide', DECK_TITLE, props.docId)
+  // 先订阅事件再注册快照，闭合挂载窗口内漏掉 MCP 事件的时间差。
   unlistenSlides = await onSlideDeckUpdated(applyRemoteDeck)
   if (disposed) return unlistenSlides?.()
+  const registered = await registerSlideDeck(DECK_ID, slides.value, activeSlideId.value).catch(() => null)
+  if (disposed) return unlistenSlides?.()
+  if (registered) {
+    currentRevision = registered.revision ?? 0
+    lastServerSlidesJson = JSON.stringify(registered.slides)
+    if (!designState.value && registered.design && isDeckDesignState(registered.design)) {
+      designState.value = registered.design
+      deckTheme.value = designState.value.style.theme
+    }
+  } else {
+    lastServerSlidesJson = JSON.stringify(slides.value)
+  }
+  if (designState.value) void saveSlideDesign(DECK_ID, designState.value).catch(() => undefined)
+  void activateSlideDeck(DECK_ID).catch(() => undefined)
+  if (!props.initialImport) touchRecent('slide', DECK_TITLE, props.docId)
   window.addEventListener('beforeunload', flushDeck)
   window.addEventListener('keydown', onKeydown)
   canvasEl.value?.addEventListener('wheel', onCanvasWheel, { passive: false })
+})
+
+watch(() => props.active, (activeNow, wasActive) => {
+  if (activeNow && !wasActive && !disposed) void activateSlideDeck(DECK_ID).catch(() => undefined)
 })
 
 function flushDeck() {
@@ -813,6 +902,10 @@ function flushDeck() {
 
 onBeforeUnmount(() => {
   disposed = true
+  if (deferredRemoteTimer) {
+    clearTimeout(deferredRemoteTimer)
+    deferredRemoteTimer = null
+  }
   window.removeEventListener('beforeunload', flushDeck)
   flushDeck()
   unlistenSlides?.()
@@ -1188,9 +1281,13 @@ function saveSmartArt(payload: {
 
 /** 依次尝试大、中、小图，优先放在指定侧。背景装饰允许叠放，正文与数据不可被盖住。 */
 function imagePlacement(page: SlidePage, ratio: number, side?: ImageRequest['side']) {
+  // 全幅背景照片允许新插图叠加在其上方（layerOrder 保证在背景图之上、文字之下），内容图与文字/数据仍不可遮挡。
+  const foregroundImages = (page.images ?? []).filter(im =>
+    im.width * im.height < 0.8 * CANVAS_WIDTH * CANVAS_HEIGHT || im.x > 20 || im.y > 20,
+  )
   const occupied = [
     ...page.elements.filter(el => el.text.trim()).map(el => ({ ...el, height: measureTextHeight(el) })),
-    ...(page.images ?? []), ...(page.tables ?? []), ...(page.charts ?? []), ...(page.smartarts ?? []),
+    ...foregroundImages, ...(page.tables ?? []), ...(page.charts ?? []), ...(page.smartarts ?? []),
   ]
   for (const size of [360, 280, 210, 150, 108]) {
     const width = Math.min(size, size * ratio)
@@ -1538,12 +1635,12 @@ function applyBackground(color: string, all: boolean): void {
   }
 }
 
-function applyThemeToRemote(list: SlidePage[]): void {
-  const theme = deckTheme.value
-  if (!theme) return
+function applyThemeToRemoteWithTheme(list: SlidePage[], theme: SlideTheme): void {
   const titleFont = theme.titleFont ? slideFontStack(theme.titleFont) : ''
   const bodyFont = theme.bodyFont ? slideFontStack(theme.bodyFont) : ''
   for (const slide of list) {
+    // 已由 ppt-master 编译器完整设计的新页自带配色与背景，不再做近似改色破坏版式。
+    if (slide.design?.layoutRef) continue
     if (!slide.background || slide.background === '#ffffff') slide.background = theme.background
     for (const element of slide.elements) {
       if (element.fill === '#171717' || element.fill === '#1f2328' || element.fill === '#ffffff') {
@@ -1557,6 +1654,211 @@ function applyThemeToRemote(list: SlidePage[]): void {
   }
 }
 
+const backedUpRunIds = new Set<string>()
+
+function buildScopedRequest(
+  page: SlidePage,
+  meta: CommitPageMeta,
+  current: SlidePage[],
+  expectedRevision?: number,
+): { payload: SlidePagesRequestPayload; optimistic: SlidePage[] } {
+  const deepPage = JSON.parse(JSON.stringify(page)) as SlidePage
+  const next = current.map(p => p)
+  const mode = meta.mode
+
+  if (mode === 'create') {
+    return {
+      optimistic: [deepPage],
+      payload: {
+        operationId: meta.operationId,
+        mode: 'replace_placeholder',
+        pages: [deepPage],
+        expectedSlideIds: current.map(p => p.id),
+        ...(expectedRevision !== undefined ? { expectedRevision } : {}),
+        ...(meta.design ? { design: meta.design } : {}),
+        activate: true,
+      },
+    }
+  }
+  if (mode === 'replace') {
+    const idx = current.findIndex(p => p.id === page.id)
+    if (idx < 0) throw new Error('目标页已被删除，未覆盖其他页面')
+    if (meta.expectedPage && JSON.stringify(current[idx]) !== JSON.stringify(meta.expectedPage)) {
+      throw new Error('目标页已被手工修改，已保留当前内容')
+    }
+    next[idx] = deepPage
+    return {
+      optimistic: next,
+      payload: {
+        operationId: meta.operationId,
+        mode: 'replace',
+        targetSlideId: page.id,
+        pages: [deepPage],
+        ...(meta.expectedPage ? { expectedPage: meta.expectedPage } : {}),
+        ...(expectedRevision !== undefined ? { expectedRevision } : {}),
+        ...(meta.design ? { design: meta.design } : {}),
+        activate: true,
+      },
+    }
+  }
+
+  // append / insert：锚点优先按稳定 beforeId / afterId 解析
+  let pos = Math.max(0, Math.min(current.length, meta.targetIndex))
+  const hasExplicitNeighbors = meta.beforeId !== undefined || meta.afterId !== undefined
+  if (meta.beforeId === null && meta.afterId !== undefined) {
+    pos = 0
+  } else if (typeof meta.beforeId === 'string') {
+    const bi = current.findIndex(p => p.id === meta.beforeId)
+    if (bi >= 0) {
+      pos = bi + 1
+      if (typeof meta.afterId === 'string' && current[bi + 1]?.id !== meta.afterId) {
+        throw new Error('conflict:anchor:前后页锚点不再相邻，请核对后重试')
+      }
+    }
+  }
+  next.splice(pos, 0, deepPage)
+  const leftId = pos > 0 ? current[pos - 1]?.id ?? null : null
+  const rightId = pos < current.length ? current[pos]?.id ?? null : null
+  return {
+    optimistic: next,
+    payload: {
+      operationId: meta.operationId,
+      mode: mode === 'insert' ? 'insert' : 'append',
+      pages: [deepPage],
+      ...(hasExplicitNeighbors ? { beforeSlideId: leftId, afterSlideId: rightId } : {}),
+      ...(expectedRevision !== undefined ? { expectedRevision } : {}),
+      ...(meta.design ? { design: meta.design } : {}),
+      activate: true,
+    },
+  }
+}
+
+function applyCommittedSnapshot(
+  list: SlidePage[],
+  activeId: string,
+  revision: number | undefined,
+  runId: string,
+  theme: SlideTheme | undefined,
+  meta: CommitPageMeta,
+): void {
+  if (revision !== undefined) currentRevision = revision
+  lastServerSlidesJson = JSON.stringify(list)
+  acknowledged = lastServerSlidesJson
+  slides.value = list.map(p => JSON.parse(JSON.stringify(p)) as SlidePage)
+  activeSlideId.value = slides.value.some(p => p.id === activeId) ? activeId : (slides.value[0]?.id ?? '')
+  selectedId.value = null
+  selectedImageId.value = null
+  selectedShapeId.value = null
+  selectedTableId.value = null
+  selectedChartId.value = null
+  selectedSmartArtId.value = null
+  generation = { runId, pageIds: slides.value.map(p => p.id) }
+  if (theme) deckTheme.value = theme
+  if (meta.design) designState.value = meta.design
+  refreshUsedLayoutsFromPages(slides.value)
+  ensureSlideImages(slides.value)
+  if (!props.initialImport) {
+    if (!persistDeckDraft(slides.value, activeSlideId.value)) {
+      toast.warning('页面已写入画布，但本地草稿保存空间不足，请及时导出')
+    }
+    touchRecent('slide', DECK_TITLE, props.docId)
+  }
+}
+
+/** 新统一创作/重设计/插页/续写共用原子提交：Rust 在同一锁内核验版本、锚点、操作幂等与 expectedPage。 */
+async function commitScopedPage(
+  page: SlidePage,
+  runId: string,
+  theme: SlideTheme | undefined,
+  meta: CommitPageMeta,
+): Promise<void> {
+  if (disposed || !props.active) throw new Error('请回到生成中的演示文稿再继续')
+  if (isEditingPage()) throw new Error('请完成当前编辑后继续生成')
+  if (!meta.operationId || !page.id) throw new Error('提交缺少 operationId 或页面稳定 ID')
+
+  // 先把防抖窗口中的手工编辑同步到 Rust，保证后续锚点与版本比较基于最新内容。
+  if (syncTimer) {
+    clearTimeout(syncTimer)
+    syncTimer = null
+    const flushed = await updateSlideDeck(DECK_ID, slides.value, activeSlideId.value).catch(() => null)
+    if (flushed) {
+      currentRevision = flushed.revision ?? currentRevision
+      lastServerSlidesJson = JSON.stringify(flushed.slides)
+    }
+  }
+  if (disposed || !props.active || isEditingPage()) throw new Error('画布已改变，请核对后重试')
+
+  let current = slides.value
+  // 追加/插入的本地幂等短路：同 ID 页面已在文稿中（重试或晚到回执）不重复插入，也不覆盖用户对其的手工编辑。
+  if ((meta.mode === 'append' || meta.mode === 'insert') && current.some(p => p.id === page.id)) {
+    persistDeckDraft(current, activeSlideId.value)
+    return
+  }
+
+  // 新建整份的第一页：在替换占位稿前保留原稿副本（每次 runId 只备份一次）。
+  if (meta.mode === 'create' && !backedUpRunIds.has(runId)) {
+    backedUpRunIds.add(runId)
+    if (hasContent.value) {
+      const backup = createId('slide')
+      if (!persistDeckDraft(current, activeSlideId.value, backup) ||
+        !touchRecent('slide', `${DECK_TITLE}（生成前副本）`, backup, true)) {
+        throw new Error('无法保存原稿副本，已停止生成。请检查本地空间')
+      }
+      toast.info('已在最近文件中保留生成前副本')
+    }
+  }
+
+  const expectedRevision = currentRevision > 0 ? currentRevision : undefined
+  let { payload, optimistic } = buildScopedRequest(page, meta, current, expectedRevision)
+
+  const tryInvoke = async () => commitSlidePages(DECK_ID, payload)
+
+  let outcome = null as Awaited<ReturnType<typeof commitSlidePages>>
+  try {
+    outcome = await tryInvoke()
+  } catch (cause) {
+    const msg = cause instanceof Error ? cause.message : String(cause)
+    const retriable = msg.includes('conflict:revision') || msg.includes('conflict:anchor')
+    if (!retriable) throw cause
+    // 版本/邻接锚点因并发插入漂移：拉取最新快照重新解析一次锚点（不放宽目标页 expectedPage 手工修改检查）。
+    const fresh = await getSlideDeck(DECK_ID).catch(() => null)
+    if (!fresh) throw cause
+    currentRevision = fresh.revision ?? currentRevision
+    applyRemoteDeck(fresh)
+    current = fresh.slides
+    if (meta.mode === 'append' || meta.mode === 'insert') {
+      if (typeof meta.beforeId === 'string') {
+        const bi = current.findIndex(p => p.id === meta.beforeId)
+        if (bi >= 0) {
+          payload = { ...payload, beforeSlideId: current[bi]?.id ?? null, afterSlideId: current[bi + 1]?.id ?? null }
+        }
+      } else if (meta.beforeId === null) {
+        payload = { ...payload, beforeSlideId: null, afterSlideId: current[0]?.id ?? null }
+      }
+      payload = { ...payload, ...(currentRevision > 0 ? { expectedRevision: currentRevision } : {}) }
+      const rebuilt = buildScopedRequest(page, meta, current, currentRevision > 0 ? currentRevision : undefined)
+      optimistic = rebuilt.optimistic
+    } else {
+      payload = { ...payload, ...(currentRevision > 0 ? { expectedRevision: currentRevision } : {}) }
+      optimistic = buildScopedRequest(page, meta, current, undefined).optimistic
+    }
+    outcome = await tryInvoke()
+  }
+
+  if (disposed || !props.active || isEditingPage()) {
+    if (!disposed) scheduleSync()
+    throw new Error('提交期间画布已进入手工编辑，请核对后重试')
+  }
+
+  if (outcome && Array.isArray(outcome.state?.slides)) {
+    applyCommittedSnapshot(outcome.state.slides, page.id, outcome.state.revision ?? outcome.revision, runId, theme, meta)
+  } else {
+    // 浏览器简易 IPC mock 未返回 outcome 时，应用与契约一致的本地结果（真实 Tauri 始终返回 outcome）。
+    applyCommittedSnapshot(optimistic, page.id, undefined, runId, theme, meta)
+  }
+  await nextTick()
+}
+
 /** 一个生成页对应一次提交。重试按持久化的运行及页面标识去重，不覆盖手工修改。 */
 async function commitPage(
   page: SlidePage,
@@ -1564,7 +1866,9 @@ async function commitPage(
   runId: string,
   expected?: SlidePage,
   theme?: SlideTheme,
+  meta?: CommitPageMeta,
 ): Promise<void> {
+  if (meta) return commitScopedPage(page, runId, theme, meta)
   if (disposed || !props.active) throw new Error('请回到生成中的演示文稿再继续')
   if (isEditingPage()) {
     throw new Error('请完成当前编辑后继续生成')
@@ -1627,6 +1931,7 @@ async function submitPage(
     generation = { runId: run.runId, pageIds: pages.map(item => item.id) }
     if (run.starting) deckTheme.value = run.theme ?? null
   }
+  lastServerSlidesJson = submitted
   acknowledged = submitted
   slides.value = pages
   selectSlide(page.id)
@@ -1644,6 +1949,19 @@ function startShow(from: 'current' | 'first'): void {
   showIndex.value =
     from === 'first' ? 0 : Math.max(0, slides.value.findIndex((slide) => slide.id === activeSlideId.value))
   showOpen.value = true
+}
+
+const slideDeckHooks: SlideCreationHooks = {
+  getSlides: () => slides.value,
+  getActiveSlideId: () => activeSlideId.value,
+  getDesign: () => designState.value,
+  updateDesign: (next) => {
+    designState.value = next
+    void saveSlideDesign(DECK_ID, next).catch(() => undefined)
+    persistDeckDraft(slides.value, activeSlideId.value)
+  },
+  getSnapshotRevision: () => (currentRevision > 0 ? currentRevision : null),
+  isEditorActive: () => props.active,
 }
 
 function handleAiRequest(instruction: string): void {
@@ -1665,7 +1983,12 @@ async function exportPptx(): Promise<boolean> {
   exporting.value = true
   try {
     const pptx = new pptxgen()
-    pptx.layout = 'LAYOUT_16x9'
+    // LAYOUT_WIDE = 13.3333×7.5 in = 960×540 pt，与 960×540 逻辑画布严格 1:1（1 逻辑单位 = 1 pt = 12,700 EMU）。
+    // 修复旧 LAYOUT_16x9（405pt 高）把逻辑像素直接当 pt 导致重开字号放大 4/3 的失真；importSlides 在 LAYOUT_WIDE 下 factor 精确为 1。
+    pptx.layout = 'LAYOUT_WIDE'
+    const inch = (logicalPx: number) => logicalPx / 72
+    const fontFaceFor = (el: SlideTextElement) =>
+      /[㐀-鿿]/.test(el.text) && (!el.fontFamily || el.fontFamily === 'Arial') ? 'Microsoft YaHei' : slideFontFace(el.fontFamily)
     for (const page of slides.value) {
       const slide = pptx.addSlide()
       slide.background = { color: (page.background || '#ffffff').replace('#', '') }
@@ -1673,10 +1996,10 @@ async function exportPptx(): Promise<boolean> {
         if (asset.kind === 'shape') {
           const shape = asShape(asset)
           const box = {
-            x: (shape.x / CANVAS_WIDTH) * 10,
-            y: (shape.y / CANVAS_HEIGHT) * 5.625,
-            w: (shape.width / CANVAS_WIDTH) * 10,
-            h: (shape.height / CANVAS_HEIGHT) * 5.625,
+            x: inch(shape.x),
+            y: inch(shape.y),
+            w: inch(shape.width),
+            h: inch(shape.height),
           }
           if (shape.kind === 'line') {
             slide.addShape(pptx.ShapeType.line, {
@@ -1703,21 +2026,22 @@ async function exportPptx(): Promise<boolean> {
           }
         } else if (asset.kind === 'image') {
           const image = asImage(asset)
-          const w = (image.width / CANVAS_WIDTH) * 10
-          const h = (image.height / CANVAS_HEIGHT) * 5.625
+          const w = inch(image.width)
+          const h = inch(image.height)
           slide.addImage({
             data: image.src,
-            x: (image.x / CANVAS_WIDTH) * 10,
-            y: (image.y / CANVAS_HEIGHT) * 5.625,
+            x: inch(image.x),
+            y: inch(image.y),
             w,
             h,
-            sizing: { type: 'cover', w, h },
+            sizing: { type: image.fit === 'contain' ? 'contain' : 'cover', w, h },
             transparency: Math.round((1 - (image.opacity ?? 1)) * 100),
           })
         } else if (asset.kind === 'table') {
           const table = asTable(asset)
           const fill = (table.fill ?? '#ffffff').replace('#', '')
           const textColor = (table.textColor ?? '#1f2328').replace('#', '')
+          const headerTextColor = (table.headerTextColor ?? table.textColor ?? '#1f2328').replace('#', '')
           const borderColor = (table.borderColor ?? '#d5dae1').replace('#', '')
           const headerFill = (table.headerFill ?? '#eef1f6').replace('#', '')
           const rows = table.cells.map((row, rowIndex) =>
@@ -1726,7 +2050,7 @@ async function exportPptx(): Promise<boolean> {
               options: {
                 bold: Boolean(table.header) && rowIndex === 0,
                 fill: { color: Boolean(table.header) && rowIndex === 0 ? headerFill : fill },
-                color: textColor,
+                color: Boolean(table.header) && rowIndex === 0 ? headerTextColor : textColor,
                 fontSize: table.fontSize ?? 14,
                 border: { type: 'solid' as const, color: borderColor, pt: 1 },
                 valign: 'middle' as const,
@@ -1734,12 +2058,12 @@ async function exportPptx(): Promise<boolean> {
             })),
           )
           slide.addTable(rows, {
-            x: (table.x / CANVAS_WIDTH) * 10,
-            y: (table.y / CANVAS_HEIGHT) * 5.625,
-            w: (table.width / CANVAS_WIDTH) * 10,
-            h: (table.height / CANVAS_HEIGHT) * 5.625,
-            colW: Array.from({ length: table.cols }, () => (table.width / CANVAS_WIDTH) * 10 / table.cols),
-            rowH: Array.from({ length: table.rows }, () => (table.height / CANVAS_HEIGHT) * 5.625 / table.rows),
+            x: inch(table.x),
+            y: inch(table.y),
+            w: inch(table.width),
+            h: inch(table.height),
+            colW: Array.from({ length: table.cols }, () => inch(table.width) / table.cols),
+            rowH: Array.from({ length: table.rows }, () => inch(table.height) / table.rows),
             border: { type: 'solid', color: borderColor, pt: 1 },
             fill: { color: fill },
             color: textColor,
@@ -1760,10 +2084,10 @@ async function exportPptx(): Promise<boolean> {
             values: series.values,
           }))
           slide.addChart(type, data, {
-            x: (chart.x / CANVAS_WIDTH) * 10,
-            y: (chart.y / CANVAS_HEIGHT) * 5.625,
-            w: (chart.width / CANVAS_WIDTH) * 10,
-            h: (chart.height / CANVAS_HEIGHT) * 5.625,
+            x: inch(chart.x),
+            y: inch(chart.y),
+            w: inch(chart.width),
+            h: inch(chart.height),
             showTitle: Boolean(chart.title?.trim()),
             title: chart.title,
             showLegend: chart.legend !== false,
@@ -1780,10 +2104,10 @@ async function exportPptx(): Promise<boolean> {
         } else {
           const element = asSmartArt(asset)
           const layout = smartartLayout(element)
-          const toX = (x: number) => ((element.x + x) / CANVAS_WIDTH) * 10
-          const toY = (y: number) => ((element.y + y) / CANVAS_HEIGHT) * 5.625
-          const toW = (w: number) => (w / CANVAS_WIDTH) * 10
-          const toH = (h: number) => (h / CANVAS_HEIGHT) * 5.625
+          const toX = (x: number) => inch(element.x + x)
+          const toY = (y: number) => inch(element.y + y)
+          const toW = (w: number) => inch(w)
+          const toH = (h: number) => inch(h)
           for (const rect of layout.rects) {
             slide.addShape(
               rect.radius > 0 ? pptx.ShapeType.roundRect : pptx.ShapeType.rect,
@@ -1828,20 +2152,20 @@ async function exportPptx(): Promise<boolean> {
               bold: Boolean(text.bold),
               align: text.align ?? 'left',
               valign: 'top',
-              fontFace: 'Arial',
+              fontFace: 'Microsoft YaHei',
             })
           }
         }
       }
       for (const element of page.elements) {
         slide.addText(element.text, {
-          x: (element.x / CANVAS_WIDTH) * 10,
-          y: (element.y / CANVAS_HEIGHT) * 5.625,
-          w: (element.width / CANVAS_WIDTH) * 10,
-          h: Math.max(0.3, (element.fontSize * 1.5) / CANVAS_HEIGHT * 5.625),
+          x: inch(element.x),
+          y: inch(element.y),
+          w: inch(element.width),
+          h: Math.max(0.24, inch(element.fontSize * 1.5)),
           fontSize: element.fontSize,
           color: element.fill.replace('#', ''),
-          fontFace: slideFontFace(element.fontFamily),
+          fontFace: fontFaceFor(element),
           bold: Boolean(element.bold),
           italic: Boolean(element.italic),
           underline: element.underline ? { style: 'sng' } : undefined,
@@ -1910,7 +2234,7 @@ async function exportPptx(): Promise<boolean> {
     />
 
     <div class="flex min-h-0 flex-1">
-      <OfficeAiPanel ref="aiPanelRef" :active="active" :resource-id="DECK_ID" mode="slide" side="left" :commit-page="commitPage" :has-content="hasContent" :undo-pages="undoPages" :edit-image="editImage" />
+      <OfficeAiPanel ref="aiPanelRef" :active="active" :resource-id="DECK_ID" mode="slide" side="left" :commit-page="commitPage" :has-content="hasContent" :undo-pages="undoPages" :edit-image="editImage" :slide-deck-hooks="slideDeckHooks" />
 
       <div class="flex min-h-0 min-w-0 flex-1 flex-col">
         <div class="flex min-h-0 flex-1">

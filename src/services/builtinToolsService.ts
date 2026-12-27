@@ -42,7 +42,7 @@ const mockTools: BuiltinTool[] = [
     id: 'office',
     name: 'Office 文档操作',
     description: '读取并修改当前打开的 Word / 幻灯片 / 表格内容。',
-    tools: ['office_get_document', 'office_apply_ops', 'slide_get', 'sheet_get_values'],
+    tools: ['office_get_document', 'office_apply_ops', 'slide_get', 'slide_apply_ops', 'slide_apply_pages', 'sheet_get_values', 'sheet_apply_cells'],
     enabled: true,
     requirement: '仅在打开了 Office 文档的窗口生效',
   },

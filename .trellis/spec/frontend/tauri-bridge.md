@@ -555,32 +555,78 @@ Document creation opens in its own Tauri window, mirroring the settings-window p
   红框包住整张缩略图，活动页自动滚入可视区。
 #### Conversational slide creation
 
-- `OfficeAiPanel` receives `commitPage(page, index, runId, expected?, theme?)` from
-  `SlideEditor`. Only the built-in desktop agent can start a deck. Existing slide edits
-  continue through ACP. Keep the canvas mounted throughout planning. Render outline,
-  template, sample and progress controls in `SlideCreationCard` inside the chat.
-- `useSlideCreation` owns the active stage. A planning reply is either a question
-  or an ordered page list. A 1-based `reuse` entry must reference a unique existing
-  page. Only apply the new outline when all items validate. A late completion after
-  abort must never commit. Failed requests retain the last complete outline.
-- Require outline confirmation before template selection. Derive choices from
-  `templateChoices(spec, batch)` for both the chat ordinal and the displayed buttons.
-  Preview and generation share `buildDesignedDeck`. Sample pages stay in memory
-  until generation starts. The text completion API does not inspect screenshots.
-- `slideCreationKey(resourceId)` stores the conversation and progress. The slide
-  draft owns page data and generation metadata (runId and ordered pageIds).
-  A restored generating run starts paused. A retried page with matching run and
-  ID must preserve user edits. Reject unexpected document, order or count changes.
-  Clear both keys when discarding the draft. Imported files require explicit export.
-- `slide_deck_update` accepts optional `expectedSlides`. Omit for ordinary sync.
-  For generation compare against the Rust snapshot under lock, validate a single
-  page change, then push undo history. A mismatch fails without advancing progress.
-  Preserve nonempty drafts in recent files before starting. Flush pending edits
-  before undo and reject undo if it would overwrite subsequent manual changes.
-- Run `node tests/slideCreationBrowser.mjs <vite-port>`, `node --test tests/slideQc.test.mjs`
-  and `cargo test --manifest-path src-tauri/Cargo.toml slide --lib`. The browser
-  harness mounts the panel and editor with mocked model replies and Tauri IPC. Test real desktop IPC
-  separately, including switching documents and editing during generation.
+- Unified routing: `OfficeAiPanel` (and ribbon `runSlideAction`) calls
+  `submitCreation(text, sources, hasContent)` before `proposeImage` and before ACP
+  `send`. `slideIntent.ts` `routeSlideIntent` classifies `create` / `continue` /
+  `insert` / `redesign` / `review` / `image` / `direct`. Explicit blank inserts
+  (`explicitBlank: true`, position from `第 N 页前/后` or end of deck) commit atomically
+  without the outline model; precise text edits (`把X改为Y`/`标题改为`/…) return `false`
+  from `submit` so ACP direct editing still handles them.
+- `useSlideCreation` persists a `DraftOperation` (`kind`, `mode` `create|append|insert|replace`,
+  `operationId`, `targetPageIds`, `expectedPages`, `plannedPageIds`, `committedPageIds`)
+  under `slideCreationKey(resourceId)` and keeps target page stable IDs on `replace`.
+  Continuation/insert/redesign display ONLY new/target outline pages (`selectAdditionalRawPages`
+  filters `reuse`), then after confirm reuse the confirmed theme/style into `preview`
+  (still offering `更换模板` back to `template`). New decks confirm outline → `templateChoices`
+  cards (carrying `data-layout-ref`/`data-template-sha256`) → `preview` → `generate` → rule review → `done`.
+  Never `structuredClone` reactive Vue proxies from `slides.value`; use JSON deep clones.
+- Atomic commits go through `slide_deck_apply_pages` (`commitSlidePages(deckId, request)` →
+  `{ state, applied, operationId, revision, affectedSlideIds }`) with `mode`
+  (`append`/`insert`/`replace`/`replace_placeholder`), `operationId` idempotency
+  (checked BEFORE revision/anchor checks), `expectedRevision`, `expectedPage`,
+  `expectedSlideIds`, and three-state neighbors `beforeSlideId`/`afterSlideId`
+  (omitted = don't assert, explicit `null` = assert boundary, string = adjacent ID).
+  `SlideEditor.commitScopedPage` flushes debounce sync first, retries once after
+  `getSlideDeck` on `conflict:revision`/`conflict:anchor` (never relaxing `expectedPage`
+  manual-edit protection), and applies returned `outcome.state` while suppressing watcher echo.
+- MCP non-blank `add_slide` (`office.rs handle_slide_apply`) does NOT create empty slides or
+  duplicate `add_slide`+`add_text` ops: it queues/dedupes a design request, emits
+  `office://slide-design-request` (frontend also listens on window `'lightr:slide-design-request'`)
+  and returns `delegated: true, status: 'awaiting_outline_confirmation'`. Frontend
+  `handleDesignRequest` persists `handledRequestIds` and calls `slide_design_ack` before planning;
+  completion calls `slide_design_complete`. Explicit `blank: true` inserts directly.
+  `slide_apply_pages` is exposed via MCP sidecar, companion bridge, `builtin_tools` and `office.rs`.
+- Undo (`slide_deck_undo` over `slidePagesV1` entries) peeks/validates before popping:
+  `insert`/`replace`/`replace_placeholder` only revert target pages still matching `after`,
+  preserving other-page manual edits and later appends; conflicts keep the entry on stack.
+  `slide_deck_register` with unchanged content must not bump `revision` or steal `ACTIVE_SLIDES`.
+- Retry UX: generation errors land on `stage='paused'` with `error`; card `重试` maps to `resume`
+  (breakpoint continuation from `state.progress` with stable page IDs and cached `pageAt`),
+  deduplicated by server `appliedOps` and client local ID short-circuit. Failed outline planning
+  records `failedStart` so `重试` re-runs that `startOperation` instead of a stale `lastAction`.
+- `ppt-master` resources are vendored byte-for-byte under `src/assets/ppt-master/` (44 assets + `manifest.json`
+  + `VENDOR.md`, MIT LICENSE embedded in `pptMasterBundle.ts`) and never read from a dev-machine path at runtime.
+  Layout/skin composition (`composeTemplateSvg`) and constrained SVG conversion (`slideSvg.ts`)
+  are shared by template cards, sample preview and final generation; replacing `PPT_MASTER_FILES`
+  entries changes compiled output immediately (`cache` keyed by SVG string). `computePictureBoundsSvg`
+  returns **SVG viewBox(1280×720) coordinates** (never pre-multiply x/y by 0.75 — conversion to logical
+  happens once in `slideSvg`/`plannedPictureSize`) strictly inside the source slot so column images never
+  cross rails or overlap adjacent text; full-bleed slots (`w>=1280`) stay full-frame and keep scrim order.
+  Pictures render with `fit: 'cover'|'contain'` (never stretched) matching `fitSlideImage` pre-crop box. Complex `<path>`,
+  rejected/timeout/stale agent SVG and missing images fall back to native templates or bounded local
+  raster and record visible, revertible `page.design.fallbacks` (`revertSlideFallback`).
+- Screenshots vs vision model: local rule checks (`reviewDeckVisuals`) run automatically and NEVER send
+  screenshots. `runVisualReview` sends contact sheet / page images to `lightrAgentService.complete` ONLY when
+  its `visionReview` argument is explicitly `true` for that run AND model `supportsVision === true`.
+  Consent sources are ONLY: (a) explicit checkbox `media.visionReview` set via `setMedia` in the current batch's
+  `preview` (used solely for that batch's `generate` review; reset on `startOperation`/`resetBatchIds`/`restore`,
+  never auto-restored after reload); (b) a strict affirmative chat instruction (`routeSlideIntent` returns
+  `visionReview: true` ONLY for clause-start affirmative imperatives/permissions after stripping quoted spans;
+  negation, question, quote or ordinary local review all return `visionReview: false`); (c) the explicit
+  one-shot `视觉模型复核` button (`action('vision-review')` passes `true` for that single run only and never
+  writes `state.media.visionReview`). `runReviewOnly` uses `visionOverride === true` and never falls back to
+  `state.media.visionReview`. Explicit denial/local-only text (`isVisionDenyInstruction`, e.g. "不要用视觉模型审查",
+  "只做本地检查，不允许发送截图") sets `revokeVisionConsent: true` and `revokeVisionReviewConsent()` persists
+  `media.visionReview: false` (and syncs `design.media`) so later turns without a fresh checkbox never auto-restore.
+  Rust `lightr_agent_complete` re-gates non-empty `images` on `allow_images == Some(true)`, active model
+  `supports_vision == Some(true)`, ≤8 `image/png`/`image/jpeg` items with decoded magic-byte checks; otherwise
+  report explicitly states `未进行视觉模型截图审查`.
+- Run (start a CLEAN Vite on a fresh port to avoid HMR `?t=` module-split breaking `lightrAgentService` mocks):
+  `node --test tests/slideSvg.test.mjs tests/pptMasterAssets.test.mjs tests/slideVisualPlan.test.mjs tests/slideReview.test.mjs tests/slideQc.test.mjs tests/slideIntent.test.mjs`,
+  `node tests/slideUnifiedAgentBrowser.mjs <vite-port>` (R1–R5 E2E), `node tests/slideVisionConsentBrowser.mjs <vite-port>`
+  (截图授权隐私回归), `node tests/slideCreationBrowser.mjs <vite-port>`,
+  and `cargo test --manifest-path src-tauri/Cargo.toml --lib <filter>` (set isolated `CARGO_TARGET_DIR` if a running
+  app locks `src-tauri/target` sidecars). `node scripts/sync-ppt-master.mjs --check` verifies vendored hashes.
 
 #### Slide artwork and scoped image edits
 
@@ -624,8 +670,10 @@ Document creation opens in its own Tauri window, mirroring the settings-window p
   （SSRF），限 8MB，统一压到 1280px / JPEG 82 后转 dataURL；作者/来源/授权
   写进 `SlideSpec.imageCredit` → 页面小字署名 + 演讲者备注。在素材卡片勾选联网配图，或对话中单独发送「联网配图」开启检索。
   检索失败时按无图版式排版。功能区「AI 配图」保留当前页的独立入口。
-- 演讲者备注在画布下方编辑，随草稿保存；pptx 导出写 `slide.addNotes()`，并导出
-  背景色、字体、粗斜体下划线、对齐、图片与矩形/椭圆/直线形状。`SlideShow.vue`
+- 演讲者备注在画布下方编辑，随草稿保存；pptx 导出使用 `LAYOUT_WIDE`（960×540pt，1 逻辑单位=1pt，
+  坐标 `px/72` 英寸、字号不缩放，`importSlides` 回读字号/坐标 1:1），写 `slide.addNotes()`（含模板
+  `sourcePath`/sha256/`ppt-master` commit 溯源与署名），原生导出 `addChart`/`addTable`（表头文字用
+  `headerTextColor`）、文本、形状、图片（支持 `fit: cover|contain`）与中文字体 `ea`。`SlideShow.vue`
   提供黑底全屏放映，方向键/空格翻页、Esc 退出。状态栏显示页码、备注开关、放映、
   上下页和 30–200% 缩放；画布支持 **Ctrl + 鼠标滚轮**缩放（30–200%，按指针位置
   锚定滚动，阻止 WebView 默认缩放）。
