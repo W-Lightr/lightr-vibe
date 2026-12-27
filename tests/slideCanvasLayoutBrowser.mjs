@@ -1,8 +1,10 @@
 // Real-Vue browser regression for slide canvas layout:
 // - Selecting/deselecting image or shape keeps the canvas and slide bounding boxes unchanged.
 // - Asset toolbar lives in a reserved row above the slide and never covers it.
-// - Default zoom fits available width with 10px left/right margins, keeps 16:9 and follows window resize.
-// - Short viewports scroll vertically; manual zoom stays usable and narrow screens scroll horizontally.
+// - Default zoom fits the smaller of available width/height with >=10px margins on all sides,
+//   stays centered, follows window/sidebar/notes changes, and creates no scrollbars.
+// - Short viewports and narrow screens fit completely below the manual 30% zoom floor.
+// - Manual zoom can scroll to all four edges; double-clicking the percentage or the fit button restores auto-fit.
 // Run against a clean Vite server: node tests/slideCanvasLayoutBrowser.mjs [port]
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
@@ -179,17 +181,6 @@ try {
 
   await page.waitForSelector('.slide-paper canvas')
   await page.waitForFunction(() => !document.querySelector('.restore-overlay'))
-  await page.waitForFunction(() => {
-    const canvas = document.querySelector('.slide-canvas')
-    const paper = document.querySelector('.slide-paper')
-    if (!canvas || !paper) return false
-    const c = canvas.getBoundingClientRect()
-    const p = paper.getBoundingClientRect()
-    return p.width > 100
-      && Math.abs(c.width - p.width - 20) < 1.5
-      && Math.abs(p.x - c.x - 10) < 1.5
-  })
-  await page.waitForTimeout(200)
 
   const measure = () => page.evaluate(() => {
     const box = el => {
@@ -201,11 +192,14 @@ try {
     const slot = document.querySelector('.asset-bar-slot')
     const bar = document.querySelector('.asset-bar')
     if (!canvas || !paper || !slot) throw new Error('slide layout elements missing')
+    const styles = getComputedStyle(canvas)
     return {
       canvas: box(canvas),
       paper: box(paper),
       slot: box(slot),
       bar: bar ? box(bar) : null,
+      paddingX: (parseFloat(styles.paddingLeft) || 0) + (parseFloat(styles.paddingRight) || 0),
+      paddingY: (parseFloat(styles.paddingTop) || 0) + (parseFloat(styles.paddingBottom) || 0),
       overflow: {
         scrollWidth: canvas.scrollWidth,
         clientWidth: canvas.clientWidth,
@@ -214,6 +208,36 @@ try {
       },
     }
   })
+
+  async function waitForFit(previousWidth) {
+    await page.waitForFunction(prev => {
+      const canvas = document.querySelector('.slide-canvas')
+      const paper = document.querySelector('.slide-paper')
+      if (!canvas || !paper) return false
+      const c = canvas.getBoundingClientRect()
+      const p = paper.getBoundingClientRect()
+      const styles = getComputedStyle(canvas)
+      const padX = (parseFloat(styles.paddingLeft) || 0) + (parseFloat(styles.paddingRight) || 0)
+      const padY = (parseFloat(styles.paddingTop) || 0) + (parseFloat(styles.paddingBottom) || 0)
+      const availW = canvas.clientWidth - padX
+      const availH = canvas.clientHeight - padY
+      if (availW <= 0 || availH <= 0 || p.width < 50) return false
+      const scale = Math.min(availW / 960, availH / 540)
+      const left = p.x - c.x
+      const right = c.right - p.right
+      const top = p.y - c.y
+      const bottom = c.bottom - p.bottom
+      const changed = prev == null || Math.abs(p.width - prev) > 1
+      return changed
+        && Math.abs(p.width - 960 * scale) < 1.5
+        && Math.abs(p.height - 540 * scale) < 1.5
+        && left >= 9.5 && right >= 9.5 && top >= 9.5 && bottom >= 9.5
+        && Math.abs(left - right) < 1 && Math.abs(top - bottom) < 1
+        && canvas.scrollWidth <= canvas.clientWidth + 1
+        && canvas.scrollHeight <= canvas.clientHeight + 1
+    }, previousWidth ?? null)
+    await page.waitForTimeout(60)
+  }
 
   function assertCloseBox(actual, expected, label) {
     for (const key of ['x', 'y', 'width', 'height']) {
@@ -225,14 +249,53 @@ try {
   }
 
   function assertFit(snapshot, label) {
-    const { canvas, paper, slot } = snapshot
+    const { canvas, paper, slot, paddingX, paddingY, overflow } = snapshot
+    const availableWidth = canvas.width - paddingX
+    const availableHeight = canvas.height - paddingY
+    const expectedScale = Math.min(availableWidth / 960, availableHeight / 540)
+    const expectedWidth = 960 * expectedScale
+    const expectedHeight = 540 * expectedScale
+    assert.ok(
+      Math.abs(paper.width - expectedWidth) < 1.25,
+      `${label}: slide width ${paper.width} should follow min available ratio ${expectedWidth}`,
+    )
+    assert.ok(
+      Math.abs(paper.height - expectedHeight) < 1.25,
+      `${label}: slide height ${paper.height} should follow min available ratio ${expectedHeight}`,
+    )
+    assert.ok(paper.width <= availableWidth + 0.25, `${label}: slide must not exceed available width`)
+    assert.ok(paper.height <= availableHeight + 0.25, `${label}: slide must not exceed available height`)
     const left = paper.x - canvas.x
     const right = canvas.right - paper.right
-    assert.ok(Math.abs(left - 10) < 0.75, `${label}: left margin ${left} should be 10px`)
-    assert.ok(Math.abs(right - 10) < 0.75, `${label}: right margin ${right} should be 10px`)
-    assert.ok(Math.abs(canvas.width - paper.width - 20) < 1.25, `${label}: slide width should fill available width minus 20px`)
+    const top = paper.y - canvas.y
+    const bottom = canvas.bottom - paper.bottom
+    for (const [side, margin] of [['left', left], ['right', right], ['top', top], ['bottom', bottom]]) {
+      assert.ok(margin >= 9.5, `${label}: ${side} margin ${margin} should stay >= 10px`)
+    }
+    assert.ok(Math.abs(left - right) < 0.75, `${label}: slide should be centered horizontally (${left} vs ${right})`)
+    assert.ok(Math.abs(top - bottom) < 0.75, `${label}: slide should be centered vertically (${top} vs ${bottom})`)
     assert.ok(Math.abs(paper.width / paper.height - 16 / 9) < 0.005, `${label}: slide must keep 16:9`)
     assert.ok(Math.abs(slot.height - 34) < 0.5, `${label}: asset toolbar slot height should stay 34px`)
+    assert.ok(
+      overflow.scrollWidth <= overflow.clientWidth + 1,
+      `${label}: auto-fit should not create horizontal overflow`,
+    )
+    assert.ok(
+      overflow.scrollHeight <= overflow.clientHeight + 1,
+      `${label}: auto-fit should not create vertical overflow`,
+    )
+  }
+
+  async function setZoomValue(percent) {
+    await page.locator('.zoom-range').evaluate((el, value) => {
+      el.value = String(value)
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+    }, percent)
+    await page.waitForFunction(
+      expected => document.querySelector('.zoom-value')?.textContent?.trim() === `${expected}%`,
+      percent,
+    )
+    await page.waitForTimeout(80)
   }
 
   async function clickSlidePoint(x, y) {
@@ -262,14 +325,11 @@ try {
     await page.waitForFunction(() => !document.querySelector('.asset-bar'))
   }
 
-  // 1) Default fit-to-width: 10px side margins, 16:9, no toolbar, no horizontal overflow.
+  // 1) Default fit-to-viewport: both axes fit, >=10px margins, centered, no scrolling.
+  await waitForFit()
   const baseline = await measure()
   assertFit(baseline, 'initial fit')
   assert.equal(baseline.bar, null, 'no toolbar should render when nothing is selected')
-  assert.ok(
-    baseline.overflow.scrollWidth <= baseline.overflow.clientWidth + 1,
-    'auto-fit should not create horizontal overflow',
-  )
 
   // 2) Select image -> toolbar appears but canvas/slide geometry stays identical.
   await clickSlidePoint(230, 180)
@@ -312,88 +372,154 @@ try {
   assertCloseBox(shapeCleared.paper, baseline.paper, 'shape cleared paper')
   assertCloseBox(shapeCleared.slot, baseline.slot, 'shape cleared slot')
 
-  // 6) Window resize follows auto-fit width and keeps 10px margins.
+  // 6) Window resize follows auto-fit and keeps centered >=10px margins.
   await page.setViewportSize({ width: 1180, height: 780 })
-  await page.waitForFunction(prevWidth => {
-    const canvas = document.querySelector('.slide-canvas')
-    const paper = document.querySelector('.slide-paper')
-    if (!canvas || !paper) return false
-    const c = canvas.getBoundingClientRect()
-    const p = paper.getBoundingClientRect()
-    return Math.abs(p.width - prevWidth) > 8
-      && Math.abs(c.width - p.width - 20) < 1.5
-      && Math.abs(p.x - c.x - 10) < 1.5
-  }, baseline.paper.width)
+  await waitForFit(baseline.paper.width)
   const resized = await measure()
   assertFit(resized, 'resized fit')
   assert.ok(resized.paper.width < baseline.paper.width - 8, 'auto-fit should shrink with the window')
 
-  // 7) Short viewport keeps fit width and allows vertical scrolling without horizontal overflow.
+  // 7) Short viewport fits height too instead of keeping width-fit and scrolling by default.
   await page.setViewportSize({ width: 1180, height: 480 })
-  await page.waitForFunction(() => {
-    const canvas = document.querySelector('.slide-canvas')
-    return canvas && canvas.scrollHeight > canvas.clientHeight + 1
-  })
+  await waitForFit(resized.paper.width)
   const shortViewport = await measure()
   assertFit(shortViewport, 'short viewport fit')
+  const shortAvailableHeight = shortViewport.canvas.height - shortViewport.paddingY
   assert.ok(
-    shortViewport.overflow.scrollHeight > shortViewport.overflow.clientHeight + 1,
-    'short viewport should allow vertical scrolling',
+    Math.abs(shortViewport.paper.height - shortAvailableHeight) < 1.25,
+    'short viewport should be limited by available height',
   )
-  assert.ok(
-    shortViewport.overflow.scrollWidth <= shortViewport.overflow.clientWidth + 1,
-    'auto-fit should not add horizontal scroll on short viewports',
-  )
-  const scrolledTop = await page.evaluate(() => {
+  assert.ok(shortViewport.paper.width < resized.paper.width - 8, 'short viewport should shrink slide width to fit height')
+  const defaultScroll = await page.evaluate(() => {
     const canvas = document.querySelector('.slide-canvas')
     canvas.scrollTop = 60
-    return canvas.scrollTop
+    return { scrollTop: canvas.scrollTop, scrollLeft: canvas.scrollLeft }
   })
-  assert.ok(scrolledTop > 0, 'short viewport should scroll vertically')
+  assert.equal(defaultScroll.scrollTop, 0, 'auto-fit short viewport should not scroll vertically by default')
+  assert.equal(defaultScroll.scrollLeft, 0, 'auto-fit short viewport should not scroll horizontally by default')
+
+  // 8) Notes toggle resizes the canvas and refits while staying centered with no overflow.
+  await page.locator('button[title="显示 / 隐藏备注"]').click()
+  await page.waitForFunction(() => !document.querySelector('.notes-bar'))
+  await waitForFit(shortViewport.paper.width)
+  const notesHidden = await measure()
+  assertFit(notesHidden, 'notes hidden fit')
+  assert.ok(notesHidden.paper.height > shortViewport.paper.height + 8, 'hiding notes should let the fitted slide grow')
+  assert.ok(notesHidden.paper.width > shortViewport.paper.width + 8, 'hiding notes should refit width to the taller canvas')
+
+  await page.locator('button[title="显示 / 隐藏备注"]').click()
+  await page.waitForSelector('.notes-bar')
+  await waitForFit(notesHidden.paper.width)
+  const notesShown = await measure()
+  assertFit(notesShown, 'notes shown fit')
+  assert.ok(
+    Math.abs(notesShown.paper.width - shortViewport.paper.width) < 1.5,
+    'showing notes again should restore the same fitted slide size',
+  )
 
   // Restore a comfortable viewport before exercising manual zoom.
   await page.setViewportSize({ width: 1180, height: 780 })
-  await page.waitForFunction(() => {
-    const canvas = document.querySelector('.slide-canvas')
-    return canvas && canvas.scrollHeight <= canvas.clientHeight + 1
-  })
+  await waitForFit(notesShown.paper.width)
   const restoredViewport = await measure()
   assertFit(restoredViewport, 'restored viewport fit')
 
-  // 8) Manual zoom works and keeps 16:9.
-  const zoomBefore = (await page.locator('.zoom-value').innerText()).trim()
-  await page.locator('button[title="放大"]').click()
-  await page.waitForFunction(prev => {
-    const label = document.querySelector('.zoom-value')?.textContent?.trim()
-    return label && label !== prev
-  }, zoomBefore)
-  await page.waitForTimeout(100)
+  // 9) Manual zoom keeps 16:9 and can scroll to all four slide edges.
+  await setZoomValue(160)
   const manualZoom = await measure()
-  const zoomPercent = Number((await page.locator('.zoom-value').innerText()).replace('%', '').trim())
   assert.ok(manualZoom.paper.width > restoredViewport.paper.width + 5, 'manual zoom-in should enlarge the slide')
   assert.ok(
-    Math.abs(manualZoom.paper.width - 960 * zoomPercent / 100) < 1.25,
+    Math.abs(manualZoom.paper.width - 960 * 160 / 100) < 1.25,
     'manual zoom percent should match rendered slide width',
   )
   assert.ok(Math.abs(manualZoom.paper.width / manualZoom.paper.height - 16 / 9) < 0.005, 'manual zoom must keep 16:9')
+  const scrollEdges = await page.evaluate(() => {
+    const box = el => {
+      const r = el.getBoundingClientRect()
+      return { x: r.x, y: r.y, right: r.right, bottom: r.bottom }
+    }
+    const canvas = document.querySelector('.slide-canvas')
+    const paper = document.querySelector('.slide-paper')
+    canvas.scrollLeft = 0
+    canvas.scrollTop = 0
+    const start = { canvas: box(canvas), paper: box(paper) }
+    canvas.scrollLeft = canvas.scrollWidth - canvas.clientWidth
+    canvas.scrollTop = canvas.scrollHeight - canvas.clientHeight
+    const end = {
+      canvas: box(canvas),
+      paper: box(paper),
+      scrollLeft: canvas.scrollLeft,
+      scrollTop: canvas.scrollTop,
+    }
+    return { start, end }
+  })
+  assert.ok(scrollEdges.end.scrollLeft > 0, 'manual zoom-in should allow horizontal scrolling')
+  assert.ok(scrollEdges.end.scrollTop > 0, 'manual zoom-in should allow vertical scrolling')
+  assert.ok(scrollEdges.start.paper.x >= scrollEdges.start.canvas.x + 9.5, 'left slide edge should remain reachable')
+  assert.ok(scrollEdges.start.paper.y >= scrollEdges.start.canvas.y + 9.5, 'top slide edge should remain reachable')
+  assert.ok(scrollEdges.end.paper.right <= scrollEdges.end.canvas.right + 0.5, 'right slide edge should be reachable')
+  assert.ok(scrollEdges.end.paper.bottom <= scrollEdges.end.canvas.bottom + 0.5, 'bottom slide edge should be reachable')
 
-  // 9) Narrow screens keep horizontal scrolling available instead of covering or clipping tools.
+  // 10) Double-clicking the zoom percentage restores auto-fit and removes overflow.
+  await page.locator('.zoom-value').dblclick()
+  await waitForFit(manualZoom.paper.width)
+  const doubleClickFit = await measure()
+  assertFit(doubleClickFit, 'double-click restore fit')
+  assert.ok(
+    Math.abs(doubleClickFit.paper.width - restoredViewport.paper.width) < 1.5,
+    'double-click restore should return to fitted slide size',
+  )
+  const resetScroll = await page.evaluate(() => {
+    const canvas = document.querySelector('.slide-canvas')
+    return { scrollLeft: canvas.scrollLeft, scrollTop: canvas.scrollTop }
+  })
+  assert.equal(resetScroll.scrollLeft, 0, 'restored fit should reset horizontal scroll')
+  assert.equal(resetScroll.scrollTop, 0, 'restored fit should reset vertical scroll')
+
+  // 11) Fit button also restores auto-fit after manual zoom.
+  await setZoomValue(140)
+  const manualAgain = await measure()
+  assert.ok(manualAgain.paper.width > restoredViewport.paper.width + 5, 'manual zoom should still work before button restore')
+  await page.locator('button[title="适应窗口"]').click()
+  await waitForFit(manualAgain.paper.width)
+  const buttonFit = await measure()
+  assertFit(buttonFit, 'button restore fit')
+  assert.ok(
+    Math.abs(buttonFit.paper.width - restoredViewport.paper.width) < 1.5,
+    'fit button restore should return to fitted slide size',
+  )
+
+  // 12) Narrow screens fit below the manual 30% floor without default overflow; manual zoom still scrolls.
   await page.setViewportSize({ width: 760, height: 700 })
   await page.waitForFunction(() => {
     const canvas = document.querySelector('.slide-canvas')
     return canvas && canvas.getBoundingClientRect().width < 400
   })
+  await waitForFit(buttonFit.paper.width)
   const narrow = await measure()
+  assertFit(narrow, 'narrow screen fit')
+  const narrowZoom = Number((await page.locator('.zoom-value').innerText()).replace('%', '').trim())
+  assert.ok(narrowZoom < 30, `narrow default fit should go below manual 30% floor (got ${narrowZoom}%)`)
   assert.ok(
-    narrow.overflow.scrollWidth > narrow.overflow.clientWidth + 20,
-    'narrow screen should expose horizontal scrolling',
+    Math.abs(narrow.paper.width - (narrow.canvas.width - narrow.paddingX)) < 1.25,
+    'narrow screen should fit available width completely',
+  )
+
+  await setZoomValue(Math.max(60, Math.ceil(narrowZoom) + 30))
+  const narrowManual = await measure()
+  assert.ok(
+    narrowManual.overflow.scrollWidth > narrowManual.overflow.clientWidth + 20,
+    'manual zoom on narrow screen should expose horizontal scrolling',
   )
   const scrolledLeft = await page.evaluate(() => {
     const canvas = document.querySelector('.slide-canvas')
     canvas.scrollLeft = 80
     return canvas.scrollLeft
   })
-  assert.ok(scrolledLeft > 0, 'narrow canvas should scroll horizontally')
+  assert.ok(scrolledLeft > 0, 'narrow canvas should scroll horizontally when manually zoomed')
+  await page.locator('.zoom-value').dblclick()
+  await waitForFit(narrowManual.paper.width)
+  const narrowRestored = await measure()
+  assertFit(narrowRestored, 'narrow restored fit')
 
   console.log('Slide canvas layout browser checks passed')
 } finally {

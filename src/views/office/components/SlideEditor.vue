@@ -608,21 +608,36 @@ function onResizeEnd(): void {
 const scale = computed(() => zoom.value / 100)
 const zoomPercent = computed(() => Math.round(zoom.value))
 
-// 默认按可用宽度自适应：左右各留 10px，高度不足时由滚动容器处理；窄屏触底后允许横向滚动。
-function fitCanvasToWidth(): void {
+// 默认按可用宽高的较小比例完整适配，四边各留至少 10px 并居中；不套用 30% 手动缩放下限，避免小窗口默认溢出。
+function fitCanvasToViewport(): void {
   const container = canvasEl.value
   if (!container) return
   const styles = window.getComputedStyle(container)
   const horizontalPadding =
     (parseFloat(styles.paddingLeft) || 0) + (parseFloat(styles.paddingRight) || 0)
+  const verticalPadding =
+    (parseFloat(styles.paddingTop) || 0) + (parseFloat(styles.paddingBottom) || 0)
   const availableWidth = container.clientWidth - horizontalPadding
-  if (availableWidth <= 0) return
-  const fitted = (availableWidth / CANVAS_WIDTH) * 100
-  zoom.value = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, fitted))
+  const availableHeight = container.clientHeight - verticalPadding
+  if (availableWidth <= 0 || availableHeight <= 0) return
+  const fitted = Math.min(availableWidth / CANVAS_WIDTH, availableHeight / CANVAS_HEIGHT) * 100
+  // 向下取 0.01% 避免小数取整误差让纸张超出可用区域而出现默认滚动条。
+  zoom.value = Math.min(MAX_ZOOM, Math.max(0.01, Math.floor(fitted * 100) / 100))
 }
 
 function handleCanvasResize(): void {
-  if (autoFit.value) fitCanvasToWidth()
+  if (autoFit.value) fitCanvasToViewport()
+}
+
+function restoreAutoFit(): void {
+  autoFit.value = true
+  fitCanvasToViewport()
+  void nextTick(() => {
+    const container = canvasEl.value
+    if (!container) return
+    container.scrollLeft = 0
+    container.scrollTop = 0
+  })
 }
 
 function applyManualZoom(next: number): void {
@@ -1078,7 +1093,7 @@ async function setupDeckSession(): Promise<void> {
 }
 
 onMounted(async () => {
-  fitCanvasToWidth()
+  fitCanvasToViewport()
   window.addEventListener('resize', handleCanvasResize)
   if (canvasEl.value && typeof ResizeObserver !== 'undefined') {
     canvasResizeObserver = new ResizeObserver(handleCanvasResize)
@@ -2255,6 +2270,10 @@ function locate(slideId: string, elementId: string): void {
   selectedId.value = elementId
 }
 
+function isShortNumericLabel(text: string): boolean {
+  return /^\d{1,3}$/.test(text.trim())
+}
+
 async function exportPptx(): Promise<boolean> {
   if (exporting.value) return false
   const snapshot = props.initialImport ? fileSnapshot() : ''
@@ -2431,6 +2450,9 @@ async function exportPptx(): Promise<boolean> {
               align: text.align ?? 'left',
               valign: 'top',
               fontFace: 'Microsoft YaHei',
+              margin: 0,
+              // 仅短编号禁用自动折行；正文保持 wrap="square" 与显式换行。
+              wrap: !isShortNumericLabel(text.text),
             })
           }
         }
@@ -2449,6 +2471,9 @@ async function exportPptx(): Promise<boolean> {
           underline: element.underline ? { style: 'sng' } : undefined,
           align: element.align ?? 'left',
           valign: 'top',
+          margin: 0,
+          // 正文仍允许自动换行；短编号单行显示避免文本框内边距挤成逐字竖排。
+          wrap: !isShortNumericLabel(element.text),
         })
       }
       const credits = new Set(page.images?.map(image => image.credit).filter(Boolean))
@@ -2770,7 +2795,8 @@ async function exportPptx(): Promise<boolean> {
             <button class="zoom-btn" title="缩小" @click="setZoom(zoom - 10)">−</button>
             <input :value="zoomPercent" type="range" min="30" max="200" step="1" class="zoom-range" aria-label="缩放" @input="onZoomInput" />
             <button class="zoom-btn" title="放大" @click="setZoom(zoom + 10)">＋</button>
-            <span class="tnum zoom-value">{{ zoomPercent }}%</span>
+            <span class="tnum zoom-value" title="双击恢复适应画布" @dblclick="restoreAutoFit">{{ zoomPercent }}%</span>
+            <button class="zoom-btn zoom-fit" title="适应窗口" @click="restoreAutoFit">适应</button>
           </div>
         </footer>
       </div>
@@ -2901,7 +2927,7 @@ async function exportPptx(): Promise<boolean> {
 }
 
 .slide-canvas {
-  display: block;
+  display: flex;
   min-width: 0;
   min-height: 0;
   flex: 1;
@@ -3037,7 +3063,8 @@ async function exportPptx(): Promise<boolean> {
 .slide-paper {
   position: relative;
   flex-shrink: 0;
-  margin: 0 auto;
+  /* flex 容器内 margin:auto 在空间充足时四边居中，放大溢出时归零以保留四边完整滚动可达 */
+  margin: auto;
   background: #fff;
   box-shadow:
     0 2px 6px rgb(0 0 0 / 22%),
@@ -3204,7 +3231,15 @@ async function exportPptx(): Promise<boolean> {
 
 .zoom-value {
   min-width: 36px;
+  cursor: pointer;
   text-align: right;
+  user-select: none;
+}
+
+.zoom-fit {
+  width: auto;
+  padding: 0 6px;
+  font-size: 11px;
 }
 
 .restore-overlay {
