@@ -19,3 +19,7 @@ If you're using Codex or another agent-capable tool, additional project-scoped h
 Managed by Trellis. Edits outside this block are preserved; edits inside may be overwritten by a future `trellis update`.
 
 <!-- TRELLIS:END -->
+
+## 版本升级
+
+每次升级应用版本并提交后，在对应的版本提交上创建本地附注标签 `v<版本号>`，并核对标签指向。推送标签和发布版本需用户另行指定。
