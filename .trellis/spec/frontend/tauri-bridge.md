@@ -2479,8 +2479,9 @@ LaunchKind::Bundled { bin_name: &'static str }  // 当前仅 goose-acp
   （task 12-11-office-mcp-packaging）：
 
   ```json
-  ["binaries/goose-acp", "binaries/lightr-ask-mcp", "binaries/lightr-browser-mcp",
-   "binaries/lightr-kb-mcp", "binaries/lightr-office-mcp"]
+  ["binaries/goose-acp", "binaries/lightr-launch", "binaries/lightr-ask-mcp",
+   "binaries/lightr-browser-mcp", "binaries/lightr-kb-mcp", "binaries/lightr-office-mcp",
+   "binaries/lightr-image-mcp"]
   ```
 
 - `prepare-tauri-build.mjs` 在 `pnpm build` 前调用 ensure；
@@ -2529,9 +2530,12 @@ EngineEnvProfile::None | LightrAgent
 goose 的自我认知来自内置 `system.md`；ACP `session/new` 不接收客户端 systemPrompt。
 可用的官方覆盖点是用户模板：`<GOOSE_PATH_ROOT>/config/prompts/system.md`。
 
-- 模板资源：`src-tauri/assets/lightr-system.md`（只改身份行，保留 jinja 占位符）。
-- `lightr_agent::ensure_branded_prompts(root)` 在缺失时写入；已存在则不动，
-  以免覆盖用户自定义；写入失败只告警，不阻断启动。
+- 模板由 `src-tauri/assets/lightr-system.md` 和 `lightr-launch.md` 组成。
+  `ensure_branded_prompts` 只初始化缺失的模板或迁移完全匹配旧默认内容的模板
+  （允许 CRLF/LF 差异），保留用户自定义。失败只告警，不阻断启动。
+- 内置 Agent 通过已授权的 shell 调用 `LIGHTR_LAUNCH`，常驻程序返回 PID 和日志路径，
+  就绪状态需另行验证。Windows 除重定向标准流还要清除原管道句柄的继承位。
+  编译 `lightr-launch` 后运行 `node tests/agentLaunch.mjs` 验证管道不会阻塞工具。
 - 模板还要求模型始终自称 Lightr Agent，不提运行时/模型供应商。
 - `acp.rs::engine_display_override` 对 `LaunchKind::Bundled` 把
   `AgentInfo.name` 覆写为注册表显示名（否则 UI 健康芯片会显示 `goose`）。

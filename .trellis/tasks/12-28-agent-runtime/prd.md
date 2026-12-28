@@ -1,0 +1,1 @@
+Remove sheet/slide citation picker while retaining document imitation and history. Pause Office sidebar following on scroll up, resume at bottom. Enable ordinary Agent launches to return promptly with inspectable status, logs and stop support. Preserve permissions and foreground failures.

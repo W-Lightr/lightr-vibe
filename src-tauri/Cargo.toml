@@ -44,6 +44,10 @@ path = "src/bin/lightr_office_mcp.rs"
 name = "lightr-image-mcp"
 path = "src/bin/lightr_image_mcp.rs"
 
+[[bin]]
+name = "lightr-launch"
+path = "src/bin/lightr-launch.rs"
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

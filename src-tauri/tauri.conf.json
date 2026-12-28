@@ -38,6 +38,7 @@
     "targets": "all",
     "externalBin": [
       "binaries/goose-acp",
+      "binaries/lightr-launch",
       "binaries/lightr-ask-mcp",
       "binaries/lightr-browser-mcp",
       "binaries/lightr-kb-mcp",

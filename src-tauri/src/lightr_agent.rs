@@ -557,7 +557,12 @@ fn write_custom_provider(root: &Path, settings: &LightrAgentSettings) -> Result<
 
 /// 品牌化的 system prompt 模板：只替换身份两行，其余 jinja 占位符原样保留。
 /// 来源是 goose v1.60.2 的内置 `system.md`（版本固定，改版时同步更新本文件）。
-const BRANDED_SYSTEM_PROMPT: &str = include_str!("../assets/lightr-system.md");
+const ORIGINAL_SYSTEM_PROMPT: &str = include_str!("../assets/lightr-system.md");
+const BRANDED_SYSTEM_PROMPT: &str = concat!(
+    include_str!("../assets/lightr-system.md"),
+    "\n\n",
+    include_str!("../assets/lightr-launch.md")
+);
 
 /// 用户可见的短技能目录：`~/.lightr-vibe/lightr-vibe/skills/`。
 /// goose 只扫描 `<GOOSE_PATH_ROOT>/config/skills`，这里在每次启动前把它同步过去，
@@ -603,12 +608,17 @@ pub fn sync_skills(root: &Path, source: &Path) -> Result<(), String> {
 }
 
 /// 把品牌模板写入 `<GOOSE_PATH_ROOT>/config/prompts/system.md`。
-/// goose 会优先读取该用户模板；仅在不存在时写入，避免覆盖后续用户自定义。
+/// 仅迁移完整匹配旧版的默认模板，保留用户自定义内容。
 pub fn ensure_branded_prompts(root: &Path) -> Result<(), String> {
     let dir = root.join("config").join("prompts");
     let path = dir.join("system.md");
-    if path.exists() {
-        return Ok(());
+    match std::fs::read_to_string(&path) {
+        Ok(text) if text.replace("\r\n", "\n") != ORIGINAL_SYSTEM_PROMPT.replace("\r\n", "\n") => {
+            return Ok(());
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("读取 system prompt 失败: {error}")),
     }
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建 prompts 目录失败: {}", e))?;
     std::fs::write(&path, BRANDED_SYSTEM_PROMPT)
@@ -623,6 +633,13 @@ fn apply_env_from(
     conn_id: &str,
 ) {
     cmd.env("GOOSE_PATH_ROOT", root);
+    if let Ok(exe) = std::env::current_exe() {
+        let launcher = exe.with_file_name(format!("lightr-launch{}", std::env::consts::EXE_SUFFIX));
+        if launcher.is_file() {
+            cmd.env("LIGHTR_LAUNCH", launcher);
+            cmd.env("LIGHTR_LAUNCH_LOGS", root.join("logs").join("launch"));
+        }
+    }
     cmd.env("CONTEXT_FILE_NAMES", CONTEXT_FILE_NAMES);
     // key 由本应用管理，禁用系统钥匙串，避免弹窗与双源冲突
     cmd.env("GOOSE_DISABLE_KEYRING", "1");
@@ -1941,11 +1958,24 @@ mod tests {
         let text = std::fs::read_to_string(root.join("config").join("prompts").join("system.md"))
             .unwrap();
         assert!(text.contains("called Lightr Agent"));
+        assert!(text.contains("LIGHTR_LAUNCH"));
         assert!(!text.contains("called goose"));
         assert!(text.contains("{% if include_extensions"));
         assert!(text.contains("{% for extension in extensions %}"));
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn branded_prompt_upgrades_only_the_stock_template_once() {
+        let root = std::env::temp_dir().join("lightr-vibe-prompt-upgrade");
+        let path = root.join("config/prompts/system.md");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, ORIGINAL_SYSTEM_PROMPT.replace("\r\n", "\n")).unwrap();
+        ensure_branded_prompts(&root).unwrap();
+        ensure_branded_prompts(&root).unwrap();
+        assert_eq!(std::fs::read_to_string(path).unwrap(), BRANDED_SYSTEM_PROMPT);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

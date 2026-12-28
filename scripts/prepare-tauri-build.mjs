@@ -8,7 +8,7 @@
  *      （vendored Playwright 哈希 + bundle 与提交版本逐字节一致）。
  *   3. `pnpm build`：生成前端产物（Tauri `frontendDist` 指向 ../dist）。
  *   4. `cargo build --release --bin lightr-ask-mcp ...`：编译伴生 MCP
- *      进程（ask / browser / kb / office / image）；CI 交叉编译时由
+ *      进程（ask / browser / kb / office / image）和后台启动器；CI 交叉编译时由
  *      LIGHTR_TARGET_TRIPLE 指定目标三元组。
  *   5. Windows 本地构建时依次运行 ask、browser 和 image 的 smoke 测试，确认伴生
  *      进程可正常响应；任一失败即退出。
@@ -78,6 +78,7 @@ const isWindows = triple ? triple.includes('windows') : process.platform === 'wi
 const exeSuffix = isWindows ? '.exe' : '';
 
 const companionBins = [
+  'lightr-launch',
   'lightr-ask-mcp',
   'lightr-browser-mcp',
   'lightr-kb-mcp',

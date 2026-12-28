@@ -3,11 +3,9 @@
 // POC 阶段直接建立独立 ACP 会话，通过 lightr-office MCP 读写当前文档 JSON。
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useMessage } from 'naive-ui'
-import { Brain, ChevronRight, FileText, LoaderCircle, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Redo2, Send, Sparkles, Undo2, Wrench } from 'lucide-vue-next'
+import { ArrowDown, Brain, ChevronRight, FileText, LoaderCircle, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Redo2, Send, Sparkles, Undo2, Wrench } from 'lucide-vue-next'
 import appLogo from '../../../../src-tauri/icons/icon.png'
 import { useOfficeAgent, type OfficeAgentMessage } from '../../../composables/useOfficeAgent'
-import type { OfficeReference } from '../../../services/officeReferences'
-import KnowledgeReferences from '../../../components/KnowledgeReferences.vue'
 import MarkdownContent from '../../coding/components/MarkdownContent.vue'
 import VoiceButton from '../../coding/components/VoiceButton.vue'
 import PermissionCard from '../../coding/components/PermissionCard.vue'
@@ -114,15 +112,10 @@ const {
 const busy = computed(() => agentBusy.value || creating.value || editingImage.value)
 const imageActionLabel = computed(() => imageEdit.value
   ? { add: '插入图片', replace: '替换图片', delete: '删除图片' }[imageEdit.value.op] : '')
-const sources = ref<OfficeReference[]>([])
 let disposed = false
 onBeforeUnmount(() => {
   disposed = true
 })
-watch(engine, () => {
-  if (sources.value.length) toast.info('已清除知识引用，请为新 Agent 重新选择')
-  sources.value = []
-}, { flush: 'sync' })
 const canEdit = computed(() => engine.value === 'lightr_agent')
 
 /** Agent 下拉（Codex 风格）：空值代表「Office 默认」。 */
@@ -368,10 +361,7 @@ async function submitPrompt(resume: boolean): Promise<void> {
       }
       // 先走统一创作意图路由（续写/插页/重设计/新建/审查），避免“插入一页配图页”被单图卡片截获；
       // 纯单图增删改 submitCreation 返回 false，再进入单图确认卡片。
-      if (await submitCreation(text, sources.value, !!props.hasContent)) {
-        sources.value = []
-        return
-      }
+      if (await submitCreation(text, [], !!props.hasContent)) return
       if (!creatingDeck.value && proposeImage(text)) return
     } catch (error) {
       prompt.value = text
@@ -408,8 +398,8 @@ async function submitPrompt(resume: boolean): Promise<void> {
       return
     }
     if (!resume) prompt.value = ''
-    if (await send(text, undefined, sources.value)) sources.value = []
-    else if (!resume && !canContinue.value && !prompt.value) prompt.value = text
+    const sent = await send(text)
+    if (!sent && !resume && !canContinue.value && !prompt.value) prompt.value = text
   } catch (error) {
     toast.error(`无法读取当前文件：${String(error)}`)
   } finally {
@@ -474,7 +464,7 @@ async function runPanelAction(instruction: string, display?: string | null): Pro
   preparing.value = true
   try {
     await props.prepareSheet?.()
-    if (await send(text, display, sources.value)) sources.value = []
+    await send(text, display)
   } catch (error) {
     toast.error(`无法同步工作表：${String(error)}`)
   } finally {
@@ -493,10 +483,7 @@ async function runSlideAction(instruction: string) {
   if (canEdit.value) {
     preparing.value = true
     try {
-      if (await submitCreation(instruction, sources.value, !!props.hasContent)) {
-        sources.value = []
-        return
-      }
+      if (await submitCreation(instruction, [], !!props.hasContent)) return
     } catch (error) {
       toast.error(String(error))
       return
@@ -533,15 +520,33 @@ function chooseDraftPill(pill: string): void {
 
 defineExpose({ sendSelectionEdit, runSheetAction, runSlideAction, focusPrompt })
 
-watch(
-  [messages, live, () => creation.stage, () => creation.progress, () => samples.value.length, creationError, imageEdit, imageFailure, imageCanRetry],
-  async () => {
-    await nextTick()
-    const el = scrollEl.value
-    if (el) el.scrollTop = el.scrollHeight
-  },
-  { deep: true },
-)
+const messageList = ref<HTMLDivElement | null>(null)
+const following = ref(true)
+
+function onScroll() {
+  const el = scrollEl.value
+  if (el?.clientHeight) following.value = el.scrollHeight - el.clientHeight - el.scrollTop <= 2
+}
+
+function scrollToBottom() {
+  const el = scrollEl.value
+  if (!el) return
+  following.value = true
+  el.scrollTop = el.scrollHeight
+}
+
+// 仅在布局变化时跟随，覆盖工具卡、异步图片和输入区变高，用户上滚阅读时保留位置。
+watch([scrollEl, messageList], ([el, list], _, onCleanup) => {
+  if (!el || !list) return
+  following.value = true
+  const observer = new ResizeObserver(() => {
+    if (following.value) scrollToBottom()
+    else onScroll()
+  })
+  observer.observe(el)
+  observer.observe(list)
+  onCleanup(() => observer.disconnect())
+}, { flush: 'post' })
 </script>
 
 <template>
@@ -618,7 +623,8 @@ watch(
       <!-- 工作中：顶部流光条，面板收起/展开都能看到状态点脉冲 -->
       <div v-if="status === 'generating'" class="generating-bar" aria-hidden="true" />
 
-    <div ref="scrollEl" class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-5">
+    <div ref="scrollEl" class="min-h-0 flex-1 overflow-y-auto" @scroll.passive="onScroll">
+    <div ref="messageList" class="flex flex-col gap-4 px-4 py-5">
       <div v-if="messages.length === 0 && !creationVisible" class="mt-9 px-2.5 text-center">
         <h2 class="mb-2 text-[15px] font-semibold text-neutral-900">{{ emptyTitle }}</h2>
         <p class="whitespace-pre-line text-caption leading-relaxed text-neutral-500">
@@ -757,7 +763,7 @@ watch(
           <div v-if="item.status === 'error'" class="mt-2">
             <p class="whitespace-pre-wrap break-all text-red-600">{{ item.error }}</p>
             <button
-              v-if="canContinue && !sources.length && item.id === messages[messages.length - 1]?.id"
+              v-if="canContinue && item.id === messages[messages.length - 1]?.id"
               type="button"
               class="mt-2 cursor-pointer rounded-lg border border-line px-3 py-1.5 text-body-sm hover:bg-surface-hover disabled:opacity-50"
               :disabled="busy || !available"
@@ -852,7 +858,18 @@ watch(
       </div>
     </div>
 
-    <div class="shrink-0 px-3 pt-2 pb-3">
+    </div>
+    <div class="relative shrink-0 px-3 pt-2 pb-3">
+      <button
+        v-if="!following"
+        type="button"
+        aria-label="回到最新消息"
+        title="回到最新消息"
+        class="absolute bottom-full left-1/2 mb-2 flex size-8 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full border border-line bg-white text-neutral-500 shadow-elev-1 hover:bg-surface-panel"
+        @click="scrollToBottom"
+      >
+        <ArrowDown class="size-4" />
+      </button>
       <p v-if="engineError || (engine && !available)" role="alert" class="mb-1 text-caption text-red-600">
         {{ engineError || `${agentName} 不可用` }} <button :disabled="busy" class="underline" @click="loadEngines">重新检测</button>
       </p>
@@ -871,7 +888,6 @@ watch(
         <FileText class="size-3.5" />
         仿写
       </button>
-      <KnowledgeReferences v-else v-model="sources" :agent-name="agentName" :disabled="busy" />
       <div class="rounded-2xl border border-line bg-white shadow-[0_6px_30px_rgb(0_0_0/8%)]">
         <textarea
           ref="promptRef"
