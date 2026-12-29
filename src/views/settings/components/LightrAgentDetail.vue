@@ -32,6 +32,18 @@ import { useAgentStore } from '../../../stores/agent'
 import { useEngineStore } from '../../../stores/engine'
 import PrecheckPanel from './PrecheckPanel.vue'
 
+function tokenPresets(sizes: number[]) {
+  return sizes.map(size => ({
+    label: size === 1024 ? '1M' : size + 'K',
+    value: size * 1024,
+  }))
+}
+
+const tokenFields = [
+  { key: 'contextWindow', label: '上下文窗口', presets: tokenPresets([32, 64, 128, 256, 1024]) },
+  { key: 'maxTokens', label: '最大输出', presets: tokenPresets([16, 32, 64, 128, 384]) },
+] as const
+
 const props = defineProps<{
   /** 当前详情聚焦的引擎 wire */
   engineId: EngineWire
@@ -483,16 +495,17 @@ onMounted(load)
 
           <div
             v-if="settings.models.length > 0"
-            class="overflow-hidden rounded-md border border-line"
+            class="overflow-x-auto rounded-md border border-line"
           >
             <!-- 表头 -->
             <div
-              class="grid grid-cols-[44px_minmax(0,1fr)_96px_96px_52px_28px] items-center gap-2 border-b border-line bg-surface-panel px-2 py-1.5 text-micro text-neutral-500"
+              class="grid min-w-[668px] grid-cols-[44px_minmax(0,1fr)_184px_184px_52px_28px] items-center gap-2 border-b border-line bg-surface-panel px-2 py-1.5 text-micro text-neutral-500"
             >
               <span class="text-center">当前</span>
               <span>模型</span>
-              <span class="pr-1 text-right">上下文窗口</span>
-              <span class="pr-1 text-right">最大输出</span>
+              <span v-for="field in tokenFields" :key="field.key" class="pr-1 text-right">
+                {{ field.label }}
+              </span>
               <span class="text-center" title="该模型是否接受图片输入">图片</span>
               <span></span>
             </div>
@@ -501,7 +514,7 @@ onMounted(load)
             <div
               v-for="(row, index) in settings.models"
               :key="index"
-              class="group grid grid-cols-[44px_minmax(0,1fr)_96px_96px_52px_28px] items-center gap-2 border-b border-neutral-100 px-2 py-1.5 transition-colors last:border-b-0"
+              class="group grid min-w-[668px] grid-cols-[44px_minmax(0,1fr)_184px_184px_52px_28px] items-start gap-2 border-b border-neutral-100 px-2 py-1.5 transition-colors last:border-b-0"
               :class="isActive(row.id) ? 'bg-blue-50/50' : 'hover:bg-surface-panel'"
             >
               <button
@@ -528,35 +541,44 @@ onMounted(load)
                 @input="onIdInput(row, $event)"
               />
 
-              <NInputNumber
-                class="w-full"
-                size="small"
-                :show-button="false"
-                :min="1"
-                :precision="0"
-                :value="row.contextWindow ?? null"
-                :input-props="{
-                  class: 'text-right font-mono',
-                  'aria-label': '上下文窗口（tokens）',
-                }"
-                placeholder="默认"
-                @update:value="(value: number | null) => (row.contextWindow = value)"
-              />
-
-              <NInputNumber
-                class="w-full"
-                size="small"
-                :show-button="false"
-                :min="1"
-                :precision="0"
-                :value="row.maxTokens ?? null"
-                :input-props="{
-                  class: 'text-right font-mono',
-                  'aria-label': '最大输出（tokens）',
-                }"
-                placeholder="默认"
-                @update:value="(value: number | null) => (row.maxTokens = value)"
-              />
+              <div v-for="field in tokenFields" :key="field.key" class="min-w-0">
+                <NInputNumber
+                  class="w-full"
+                  size="small"
+                  :show-button="false"
+                  :min="1"
+                  :precision="0"
+                  :value="row[field.key] ?? null"
+                  :input-props="{
+                    class: 'text-right font-mono',
+                    'aria-label': field.label + '（tokens）',
+                  }"
+                  placeholder="默认"
+                  @update:value="(value: number | null) => (row[field.key] = value)"
+                />
+                <div
+                  class="mt-1 grid grid-cols-5 gap-1 whitespace-nowrap"
+                  role="group"
+                  :aria-label="(row.id || '新模型') + ' 的' + field.label + '快捷选择'"
+                >
+                  <button
+                    v-for="preset in field.presets"
+                    :key="preset.value"
+                    type="button"
+                    class="tnum h-5 cursor-pointer rounded-md border text-micro transition-colors focus-visible:ring-2 focus-visible:ring-blue-400/50"
+                    :class="
+                      row[field.key] === preset.value
+                        ? 'border-neutral-900 bg-surface-active font-medium text-neutral-900'
+                        : 'border-line text-neutral-600 hover:bg-surface-hover'
+                    "
+                    :aria-pressed="row[field.key] === preset.value"
+                    :title="preset.value + ' tokens'"
+                    @click="row[field.key] = preset.value"
+                  >
+                    {{ preset.label }}
+                  </button>
+                </div>
+              </div>
 
               <button
                 class="mx-auto flex h-7 w-7 cursor-pointer items-center justify-center rounded-md transition-colors"
