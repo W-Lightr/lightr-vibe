@@ -1,19 +1,67 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { marked } from 'marked'
+import { marked, Renderer, type Tokens } from 'marked'
 
 const props = defineProps<{ content: string }>()
 
-// 轻量 Markdown 渲染：代码块 / 列表 / 引用 / 表格 / 标题
+function codeLanguage({ lang, text }: Tokens.Code): string {
+  const name = lang?.trim().split(/\s+/, 1)[0]
+  // 语言名会直接进入 HTML，只接受常见语言标识符。
+  if (name && /^[\w.+#-]+$/.test(name)) {
+    if (/^(text|txt|plaintext)$/i.test(name)) return '纯文本'
+    return name.toUpperCase()
+  }
+  if (/^\s*[\[{]/.test(text)) {
+    try {
+      JSON.parse(text)
+      return 'JSON'
+    } catch {
+      // 流式回复中 JSON 可能尚未完整。
+    }
+  }
+  return '纯文本'
+}
+
+class ChatRenderer extends Renderer {
+  override code(token: Tokens.Code) {
+    return `<div class="chat-code">
+      <div class="chat-code-header">
+        <span>${codeLanguage(token)}</span>
+        <button type="button" class="chat-code-copy" aria-live="polite">复制代码</button>
+      </div>
+      ${super.code(token)}
+    </div>\n`
+  }
+}
+
 const html = computed(() =>
-  marked.parse(props.content, { async: false, breaks: true }) as string,
+  marked.parse(props.content, { async: false, breaks: true, renderer: new ChatRenderer() }),
 )
+
+async function copyCode(event: MouseEvent) {
+  const button = event.target
+  if (!(button instanceof HTMLButtonElement) || !button.matches('.chat-code-copy')) return
+  const code = button.closest('.chat-code')?.querySelector('pre > code')
+  if (!code || button.disabled) return
+  button.disabled = true
+  try {
+    // 去掉 Marked 为展示补上的末尾换行，保留代码缩进和空行。
+    await navigator.clipboard.writeText((code.textContent ?? '').replace(/\n$/, ''))
+    button.textContent = '已复制'
+  } catch {
+    button.textContent = '复制失败'
+  }
+  setTimeout(() => {
+    button.textContent = '复制代码'
+    button.disabled = false
+  }, 1500)
+}
 
 // 链接外部打开由 main.ts 的全局 capture 监听统一处理（避免本地+全局重复触发开两次）。
 </script>
 
 <template>
-  <div class="md-body" v-html="html" />
+  <div class="md-body" @click="copyCode" v-html="html" />
 </template>
 
 <style>
@@ -65,18 +113,52 @@ const html = computed(() =>
   font-size: 13.5px;
   word-break: break-all;
 }
+.md-body .chat-code {
+  margin: 8px 0;
+  overflow: hidden;
+  border: 1px solid var(--color-line);
+  border-radius: 10px;
+  background: var(--color-surface-panel);
+}
+.md-body .chat-code-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 6px 3px 12px;
+  border-bottom: 1px solid var(--color-line);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-neutral-600);
+  user-select: none;
+}
+.md-body .chat-code-copy {
+  flex: none;
+  padding: 4px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.md-body .chat-code-copy:hover {
+  background: var(--color-surface-hover);
+  color: var(--color-neutral-900);
+}
 .md-body pre {
   margin: 8px 0;
   padding: 10px 12px;
   border-radius: 6px;
-  background: #171717;
+  background: var(--color-surface-panel);
   overflow-x: auto;
+}
+.md-body .chat-code pre {
+  margin: 0;
+  background: var(--color-surface-raised);
+  border-radius: 0;
 }
 .md-body pre code {
   padding: 0;
   border: none;
   background: transparent;
-  color: #e5e5e5;
+  color: var(--color-neutral-800);
   font-size: 13.5px;
   word-break: normal;
 }
