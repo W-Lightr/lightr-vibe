@@ -1,6 +1,47 @@
 <script setup lang="ts">
 import { Moon, Sun } from 'lucide-vue-next'
 import { useAppearance } from '../../../composables/useAppearance'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { useMessage } from 'naive-ui'
+import { closeSettings, listenForPreference, setCloseBehavior, type CloseSettings, type CloseBehavior } from '../../../services/desktopClose'
+import { isTauri } from '../../../utils/isTauri'
+
+const message = useMessage()
+const close = ref<CloseSettings>()
+const saving = ref(false)
+const choices = [
+  { value: 'ask', label: '每次询问' },
+  { value: 'tray', label: '最小化到托盘' },
+  { value: 'exit', label: '退出软件' },
+] as const
+let stop: (() => void) | undefined
+let disposed = false
+onMounted(async () => {
+  if (!isTauri()) return
+  try {
+    stop = await listenForPreference(behavior => {
+      if (close.value) close.value.behavior = behavior
+    })
+    if (disposed) return stop()
+    close.value = await closeSettings()
+  } catch {
+    message.error('无法读取关闭主窗口的设置')
+  }
+})
+onBeforeUnmount(() => { disposed = true; stop?.() })
+
+async function changeBehavior(value: CloseBehavior) {
+  if (!close.value || saving.value) return
+  saving.value = true
+  try {
+    await setCloseBehavior(value)
+    close.value.behavior = value
+  } catch (error) {
+    message.error(String(error))
+  } finally {
+    saving.value = false
+  }
+}
 
 const { isDark, setAppearance } = useAppearance()
 const options = [
@@ -33,6 +74,19 @@ const options = [
             />
           </label>
         </div>
+      </fieldset>
+      <fieldset v-if="close" class="mt-6" :disabled="saving">
+        <legend class="text-body font-medium text-neutral-700">关闭主窗口时</legend>
+        <div class="mt-3 flex flex-wrap gap-2">
+          <button v-for="choice in choices" :key="choice.value" type="button"
+            class="cursor-pointer rounded-lg border border-line bg-surface-raised px-4 py-2 text-body hover:bg-surface-hover disabled:opacity-50"
+            :class="{ 'border-neutral-800 font-medium': close.behavior === choice.value }"
+            :aria-pressed="close.behavior === choice.value"
+            :disabled="choice.value === 'tray' && !close.trayAvailable" @click="changeBehavior(choice.value)">
+            {{ choice.label }}
+          </button>
+        </div>
+        <p v-if="!close.trayAvailable" class="mt-2 text-caption text-neutral-500">当前系统托盘不可用。</p>
       </fieldset>
     </div>
   </div>

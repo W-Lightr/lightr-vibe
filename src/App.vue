@@ -9,6 +9,7 @@ import { listenForRestart } from './services/updateService'
 import { canRestart } from './composables/useRestartGuard'
 import { useWorkspaceStore } from './stores/workspace'
 import UpdatePanel from './components/UpdatePanel.vue'
+import CloseMainDialog from './components/CloseMainDialog.vue'
 import { updatePanelKey } from './components/updatePanelKey'
 
 const updatePanel = shallowRef<InstanceType<typeof UpdatePanel> | null>(null)
@@ -232,7 +233,7 @@ onMounted(async () => {
   if (!appWindow) return
   const workspace = appWindow.label === 'main' ? useWorkspaceStore() : undefined
   stopGuard = await listenForRestart(appWindow.label, () =>
-    !workspace?.dirtyFileTabs.length && canRestart(),
+    !workspace?.dirtyFileTabs.length && !workspace?.generatingSessionIds.length && canRestart(),
   ).catch(() => undefined)
   if (disposed) stopGuard?.()
 })
@@ -274,6 +275,7 @@ onBeforeUnmount(() => {
     <NMessageProvider>
       <NDialogProvider>
         <UpdatePanel v-if="appWindow?.label === 'main'" ref="updatePanel" startup />
+        <CloseMainDialog v-if="appWindow?.label === 'main'" />
         <div class="h-screen overflow-hidden bg-surface-app text-neutral-700">
           <RouterView v-slot="{ Component }">
             <KeepAlive include="CodingWorkspace,OfficeWorkspaceView">

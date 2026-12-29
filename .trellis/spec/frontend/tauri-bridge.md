@@ -1,5 +1,12 @@
 # Tauri Bridge Guidelines
 
+## Desktop close and update reminders
+
+- Keep the available update in the shared transaction when the user selects 稍后. Closing the panel must not call `update_defer`, which clears the transaction. Reopen from TopBar without starting a download.
+- Rust intercepts main-window close only. The targeted `desktop-close-request` boolean is true only for the tray Exit action, which bypasses the preference but still requires cross-window checks. Keep standalone-window close guards intact.
+- `close_settings` returns `{ behavior, trayAvailable }`. Main and settings can persist ask/tray/exit via `set_close_behavior`. Only main calls `close_main({ behavior, remember })` with tray or exit. Unavailable tray must fall back to ask. Do not restore a tray-hidden window on destruction of another window.
+- Exercise `tests/desktopUpdateTrayBrowser.mjs` against Vite and Rust `desktop_close::tests`. Check native menu restore and quit on a desktop before distribution.
+
 ## Scenario: Signed desktop updates
 
 ### 1. Scope / Trigger

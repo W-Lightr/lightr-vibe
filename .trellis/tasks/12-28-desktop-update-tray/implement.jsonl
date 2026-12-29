@@ -1,0 +1,4 @@
+{"file":".trellis/spec/frontend/ui-style.md","reason":"统一主题色和控件状态"}
+{"file":".trellis/spec/frontend/tauri-bridge.md","reason":"桌面命令和窗口生命周期"}
+{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"校验多窗口事件及持久化边界"}
+{"file":".trellis/spec/frontend/quality-guidelines.md","reason":"交互回归和构建检查"}

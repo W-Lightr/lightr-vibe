@@ -9,6 +9,7 @@ mod automation;
 mod browser;
 mod builtin_tools;
 mod delegation;
+mod desktop_close;
 mod engine;
 mod fonts;
 mod fs;
@@ -117,6 +118,9 @@ pub fn run() {
         // capabilities 仅授权 dialog:allow-open）
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
+            desktop_close::close_settings,
+            desktop_close::set_close_behavior,
+            desktop_close::close_main,
             updater::update_status,
             updater::update_check,
             updater::update_download,
@@ -352,14 +356,8 @@ pub fn run() {
             use tauri::{Manager, WindowEvent};
             match (window.label(), event) {
                 ("main", WindowEvent::CloseRequested { api, .. }) => {
-                    // 独立窗口依赖主窗口接收导航请求，不能销毁其编码会话。
-                    if STANDALONE_WINDOW_LABELS
-                        .iter()
-                        .any(|label| window.get_webview_window(label).is_some())
-                    {
-                        api.prevent_close();
-                        let _ = window.hide();
-                    }
+                    api.prevent_close();
+                    desktop_close::request(window.app_handle(), false);
                 }
                 (label, WindowEvent::Destroyed) if is_standalone_window(label) => {
                     if window.label() == "office-window" {
@@ -369,6 +367,9 @@ pub fn run() {
                     if window.label() != "office-window"
                         && window.get_webview_window("office-window").is_some()
                     {
+                        return;
+                    }
+                    if desktop_close::in_tray(window.app_handle()) {
                         return;
                     }
                     if let Some(main) = window.get_webview_window("main") {
@@ -384,6 +385,7 @@ pub fn run() {
         })
         .setup(|app| {
             use tauri::Manager;
+            desktop_close::setup(app.handle());
             // 内置浏览器：记录主线程 id（wry WebView 只能在主线程创建/操作），
             // 并把标签注册表托管到 Tauri state。命令在 Phase 1 注册。
             #[cfg(target_os = "windows")]

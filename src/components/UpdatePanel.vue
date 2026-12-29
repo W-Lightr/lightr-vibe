@@ -18,11 +18,16 @@ const failure = ref('')
 let disposed = false
 let stop: (() => void) | undefined
 let revision = 0
+const announced = new Set<string>()
 
 function receive(value: UpdateStatus) {
   revision++
   status.value = value
   failure.value = ''
+  if (props.startup && value.phase === 'available' && value.version && !announced.has(value.version)) {
+    announced.add(value.version)
+    show.value = true
+  }
   if (value.phase === 'idle' || value.phase === 'latest') show.value = false
 }
 
@@ -33,7 +38,7 @@ async function request(action: UpdateAction) {
   const before = revision
   try {
     const result = await (action === 'install' ? installAfterPreflight() : updateRequest(action))
-    if (action !== 'status' || before === revision) receive(result)
+    if (before === revision || (action !== 'status' && action !== 'check')) receive(result)
   } catch (error) {
     failure.value = String(error instanceof Error ? error.message : error)
   } finally {
@@ -76,14 +81,13 @@ const title = computed(() => {
   }
 })
 const upgradeLabel = computed(() => {
-  if (phase.value === 'available') return title.value + (status.value.manual ? '，查看升级方式' : '，点击下载升级')
+  if (phase.value === 'available') return title.value + '，查看升级详情'
   if (phase.value === 'downloading' || phase.value === 'ready') return title.value
   return ''
 })
 
 function upgrade() {
   show.value = true
-  if (phase.value === 'available' && !status.value.manual) void request('download')
 }
 defineExpose({ upgradeLabel, phase, upgrade })
 </script>
@@ -94,11 +98,11 @@ defineExpose({ upgradeLabel, phase, upgrade })
     v-bind="startup ? { show, maskClosable: false, closeOnEsc: false } : {}"
   >
     <div
-      class="rounded-xl border border-line bg-white p-4 text-body text-neutral-800"
+      class="rounded-xl border border-line bg-surface-raised p-4 text-body text-neutral-800"
       :class="startup ? 'w-[min(440px,90vw)] shadow-xl' : 'mt-3'"
     >
       <div class="flex items-center gap-2" role="status">
-        <RefreshCw class="h-4 w-4 text-neutral-500" :class="{ 'animate-spin': phase === 'checking' }" />
+        <RefreshCw class="h-4 w-4" :class="[phase === 'downloading' ? 'text-blue-600' : 'text-neutral-500', { 'animate-spin': phase === 'checking' }]" />
         <strong class="font-medium">{{ title }}</strong>
         <NButton
           v-if="['idle', 'latest', 'checking', 'error'].includes(phase)"
@@ -112,7 +116,7 @@ defineExpose({ upgradeLabel, phase, upgrade })
           {{ status.manual ? '前往 GitHub 下载并手动安装' : '在 GitHub 查看发布说明' }}
         </a>
       </template>
-      <progress v-if="phase === 'downloading'" class="mt-3 w-full" :value="progress" max="100" aria-label="下载进度" />
+      <progress v-if="phase === 'downloading'" class="update-progress" :value="progress" max="100" aria-label="下载进度" />
       <p v-if="phase === 'ready'" class="mt-3 text-body-sm">签名验证通过。安装会关闭所有窗口并重启应用，请先保存工作。</p>
       <p v-if="failure || status.error" class="mt-2 break-words text-body-sm text-red-600" role="alert">{{ failure || status.error }}</p>
       <div v-if="phase === 'available' || phase === 'ready' || (startup && phase !== 'installing')" class="mt-4 flex justify-end gap-2">
@@ -126,3 +130,36 @@ defineExpose({ upgradeLabel, phase, upgrade })
     </div>
   </component>
 </template>
+
+<style scoped>
+.update-progress {
+  display: block;
+  appearance: none;
+  width: 100%;
+  height: 7px;
+  margin-top: 12px;
+  border: 0;
+  border-radius: 99px;
+  overflow: hidden;
+  background: light-dark(#e1ecfc, #233956);
+  accent-color: #2563eb;
+}
+.update-progress::-webkit-progress-bar { background: transparent; }
+.update-progress::-webkit-progress-value {
+  background: linear-gradient(90deg, #1d4ed8, #3287f5);
+  border-radius: inherit;
+  transition: width 180ms ease;
+}
+.update-progress::-moz-progress-bar { background: #2563eb; border-radius: 99px; }
+.update-progress:indeterminate {
+  background-image: linear-gradient(90deg, #2563eb, #60a5fa);
+  background-size: 35% 100%;
+  background-repeat: no-repeat;
+  animation: progress-sweep 1.3s ease-in-out infinite alternate;
+}
+@keyframes progress-sweep { to { background-position: 100% 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .update-progress:indeterminate { animation: none; }
+  .update-progress::-webkit-progress-value { transition: none; }
+}
+</style>

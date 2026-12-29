@@ -62,6 +62,10 @@ pub struct Job {
 type Active = HashMap<String, Option<oneshot::Sender<()>>>;
 static ACTIVE: LazyLock<Mutex<Active>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
+pub(super) fn generation_active() -> bool {
+    ACTIVE.lock().map(|jobs| !jobs.is_empty()).unwrap_or(true)
+}
+
 fn save(jobs: &[Job]) -> Result<()> {
     let json = serde_json::to_string(jobs).map_err(|_| "保存生图历史失败")?;
     storage::atomic_write(&root()?.join("history.json"), &json)

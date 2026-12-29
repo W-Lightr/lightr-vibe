@@ -49,6 +49,10 @@ struct Transaction {
 #[derive(Default)]
 pub struct Updates(Mutex<Transaction>);
 
+pub(crate) fn installing(app: &AppHandle) -> bool {
+    app.state::<Updates>().0.lock().map(|tx| tx.status.phase == Phase::Installing).unwrap_or(true)
+}
+
 impl Transaction {
     fn begin_check(&mut self) -> bool {
         if matches!(

@@ -2,6 +2,9 @@
 mod api;
 mod channels;
 mod gallery;
+pub(crate) fn generation_active() -> bool {
+    gallery::generation_active()
+}
 #[cfg(test)]
 mod tests;
 

@@ -77,13 +77,14 @@ const appWindow = getAppWindow()
       <button
         v-if="updatePanel?.upgradeLabel"
         type="button"
-        class="tb mr-2"
+        class="mr-2 flex h-6 cursor-pointer items-center gap-1 rounded-md bg-red-600 px-2.5 text-xs font-medium text-white hover:bg-red-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500"
         :title="updatePanel.upgradeLabel"
         :aria-label="updatePanel.upgradeLabel"
         @click="updatePanel.upgrade()"
       >
-        <LoaderCircle v-if="updatePanel.phase === 'downloading'" class="size-4 animate-spin text-blue-600" />
-        <ArrowUpCircle v-else class="size-4.5 text-blue-600" />
+        <LoaderCircle v-if="updatePanel.phase === 'downloading'" class="size-3.5 animate-spin" />
+        <ArrowUpCircle v-else class="size-3.5" />
+        {{ updatePanel.phase === 'downloading' ? '下载中' : updatePanel.phase === 'ready' ? '安装更新' : '升级' }}
       </button>
       <button
         class="tb"

@@ -56,7 +56,11 @@ export async function listenForRestart(label: string, canRestart: () => boolean)
   }
 }
 
-export async function installAfterPreflight() {
+export function installAfterPreflight() {
+  return afterWindowChecks(() => updateRequest('install'))
+}
+
+export async function afterWindowChecks<T>(proceed: () => Promise<T>): Promise<T> {
   const id = createId('update')
   const labels = new Set((await getAllWindows()).map(win => win.label))
   if (!labels.size) throw new Error('无法确认窗口状态，请稍后重试')
@@ -68,7 +72,7 @@ export async function installAfterPreflight() {
     if (!await votes.ready || (await getAllWindows()).some(win => !labels.has(win.label))) {
       throw new Error('请先保存各窗口的修改，等待文档任务完成或关闭无响应窗口，再重试。')
     }
-    return await updateRequest('install')
+    return await proceed()
   } finally {
     clearTimeout(timer)
     stop()
