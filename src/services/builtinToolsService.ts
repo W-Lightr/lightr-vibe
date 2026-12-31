@@ -65,7 +65,7 @@ export const builtinToolsService = {
   async debugInfo(): Promise<AppDebugInfo> {
     if (isTauri()) return invoke<AppDebugInfo>('app_debug_info')
     return {
-      version: '0.1.7',
+      version: '0.1.8',
       identifier: 'com.lightr.vibe',
       platform: 'browser',
       arch: 'web',
